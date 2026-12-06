@@ -376,7 +376,7 @@ glm::vec3 Palette::ground(Material m, float forest_density, float climate,
                           float y, float wx, float wz, float cx,
                           float cz) const {
     if (barren_) {
-        return barren_ground(*data_, m, wx, wz);
+        return barren_ground(*data_, m, wx, wz, y);
     }
     glm::vec3 c;
     if (m == Material::Grass || m == Material::Forest) {

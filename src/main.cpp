@@ -24,6 +24,7 @@
 #include "terrain/water_surface.h"
 #include "terrain/world_recipe.h"
 #include "terrain/worlds/dunes.h"
+#include "terrain/worlds/mars.h"
 #include "ui/debug_ui.h"
 #include "ui/field_maps.h"
 #include "veg/grass_field.h"
@@ -616,6 +617,9 @@ int dump_costa(const std::string& prefix, const terrain::TerrainConfig& cfg) {
     });
     if (terrain::recipe_for(cfg.world).aeolian_sand) {
         std::cout << terrain::erg_report(data);
+    }
+    if (terrain::recipe_for(cfg.world).late_history) {
+        std::cout << terrain::mars_report(data);
     }
     const int res = data.height.resolution();
     const size_t n = data.material.size();

@@ -336,23 +336,31 @@ float sample_map(const std::vector<float>& grid, int res, float size_m, float wx
     return sample_bicubic(grid, res, fx, fz);
 }
 
-// Arena del autómata (m) sobre el marco girado.
-std::vector<float> simulate_sand(const ErgFrame& frame, const Substrate& sub,
-                                 const TerrainConfig& cfg) {
+// Muestrea un grid del mapa (res², dominio de lado cfg.size_m) en las celdas
+// del marco girado.
+std::vector<float> sample_into_frame(const ErgFrame& frame, const std::vector<float>& grid,
+                                     int grid_res, const TerrainConfig& cfg) {
     const int res = frame.res;
-    std::vector<float> bedrock(static_cast<std::size_t>(res) * static_cast<std::size_t>(res));
+    std::vector<float> out(static_cast<std::size_t>(res) * static_cast<std::size_t>(res));
     const auto rows = iota_rows(res);
     std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int j) {
         for (int i = 0; i < res; ++i) {
             const glm::vec2 w = frame.to_world(i, j);
-            bedrock[idx(i, j, res)] = sample_map(sub.height, sub.res, cfg.size_m, w.x, w.y);
+            out[idx(i, j, res)] = sample_map(grid, grid_res, cfg.size_m, w.x, w.y);
         }
     });
+    return out;
+}
+
+// Ejecuta el autómata sobre el marco girado desde la arena inicial units
+// (unidades del autómata) y devuelve la arena (m).
+std::vector<float> run_automaton(const ErgFrame& frame, std::vector<float> bedrock,
+                                 std::vector<std::int32_t> units, const TerrainConfig& cfg) {
+    const int res = frame.res;
     aeolian::WernerParams p = erg_params(cfg, res, frame.cell);
     for (aeolian::WindMode& m : p.modes) {
         m = frame.rotate(m);
     }
-    std::vector<std::int32_t> units = initial_sand(res, cfg.sand_supply_m, p.seed);
     const std::vector<float> bed = periodic_bedrock(std::move(bedrock), res);
     aeolian::run_werner(units, bed, p);
     aeolian::WernerParams calm = p;
@@ -366,6 +374,44 @@ std::vector<float> simulate_sand(const ErgFrame& frame, const Substrate& sub,
         sand[i] = kUnitM * static_cast<float>(units[i]);
     }
     spread_thin_sand(sand, res);
+    return sand;
+}
+
+// Arena del autómata (m) sobre el marco girado, con el manto inicial del erg.
+std::vector<float> simulate_sand(const ErgFrame& frame, const Substrate& sub,
+                                 const TerrainConfig& cfg) {
+    std::vector<std::int32_t> units = initial_sand(frame.res, cfg.sand_supply_m,
+                                                   erg_params(cfg, frame.res, frame.cell).seed);
+    return run_automaton(frame, sample_into_frame(frame, sub.height, sub.res, cfg),
+                         std::move(units), cfg);
+}
+
+// Amplificación a la celda fina: la arena del marco (bicúbica, nunca
+// negativa) sobre el sustrato ed (res², cota real), borde de cresta
+// reconstruido con el último viento que sopló y relajación al reposo.
+std::vector<float> amplify_sand(const ErgFrame& frame, const std::vector<float>& sand_frame,
+                                const std::vector<float>& bed, int res,
+                                const TerrainConfig& cfg) {
+    const float cell = cfg.size_m / static_cast<float>(res - 1);
+    std::vector<float> sand(bed.size());
+    const auto rows = iota_rows(res);
+    std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int z) {
+        for (int x = 0; x < res; ++x) {
+            const float wx = -0.5f * cfg.size_m + static_cast<float>(x) * cell;
+            const float wz = -0.5f * cfg.size_m + static_cast<float>(z) * cell;
+            const glm::vec2 c = frame.to_cell(wx, wz);
+            const float hi = static_cast<float>(frame.res - 1);
+            sand[idx(x, z, res)] = std::max(
+                0.0f, sample_bicubic(sand_frame, frame.res, std::clamp(c.x, 0.0f, hi),
+                                     std::clamp(c.y, 0.0f, hi)));
+        }
+    });
+    const aeolian::WernerParams p = erg_params(cfg, frame.res, frame.cell);
+    const aeolian::WindMode& last = p.modes[aeolian::active_mode(p, p.steps - 1)];
+    const float repose_tan = std::tan(kFineReposeDeg * kPi / 180.0f);
+    aeolian::sharpen_brinks(sand, bed, res, cell, last.to_x, last.to_z, frame.cell,
+                            kBrinkMaxFillM);
+    aeolian::relax_repose(sand, bed, res, cell, repose_tan, kFineRelaxIters);
     return sand;
 }
 
@@ -429,26 +475,14 @@ void build_erg_relief(TerrainData& data, const Noise& noise, const TerrainConfig
     // y relajación al reposo a la celda fina.
     const float datum = cfg.sea_level + cfg.base_altitude_m;
     std::vector<float> bed(hf.data().size());
-    std::vector<float> sand(hf.data().size());
     const auto rows = iota_rows(res);
     std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int z) {
         for (int x = 0; x < res; ++x) {
-            const float wx = hf.world_x(x);
-            const float wz = hf.world_z(z);
-            const glm::vec2 c = frame.to_cell(wx, wz);
-            const float hi = static_cast<float>(frame.res - 1);
-            bed[idx(x, z, res)] = datum + sample_map(sub.height, sub.res, cfg.size_m, wx, wz);
-            sand[idx(x, z, res)] = std::max(
-                0.0f, sample_bicubic(sand_frame, frame.res, std::clamp(c.x, 0.0f, hi),
-                                     std::clamp(c.y, 0.0f, hi)));
+            bed[idx(x, z, res)] =
+                datum + sample_map(sub.height, sub.res, cfg.size_m, hf.world_x(x), hf.world_z(z));
         }
     });
-    const aeolian::WernerParams p = erg_params(cfg, frame.res, frame.cell);
-    const aeolian::WindMode& last = p.modes[aeolian::active_mode(p, p.steps - 1)];
-    const float repose_tan = std::tan(kFineReposeDeg * kPi / 180.0f);
-    aeolian::sharpen_brinks(sand, bed, res, hf.cell_size(), last.to_x, last.to_z, frame.cell,
-                            kBrinkMaxFillM);
-    aeolian::relax_repose(sand, bed, res, hf.cell_size(), repose_tan, kFineRelaxIters);
+    std::vector<float> sand = amplify_sand(frame, sand_frame, bed, res, cfg);
     for (std::size_t i = 0; i < sand.size(); ++i) {
         hf.data()[i] = bed[i] + sand[i];
     }
@@ -463,6 +497,21 @@ void build_erg_relief(TerrainData& data, const Noise& noise, const TerrainConfig
     }
     const float len = std::sqrt(wx * wx + wz * wz);
     data.wind = len > 1e-4f ? glm::vec2{wx / len, wz / len} : glm::vec2{0.0f, 0.0f};
+}
+
+std::vector<float> settle_sand_on_relief(const TerrainConfig& cfg, const std::vector<float>& bed,
+                                        const std::vector<float>& initial_sand_m) {
+    const int res = static_cast<int>(std::lround(std::sqrt(static_cast<double>(bed.size()))));
+    const std::vector<aeolian::WindMode> modes = erg_wind_modes(cfg);
+    const ErgFrame frame = make_frame(cfg, modes.front());
+    const std::vector<float> initial = sample_into_frame(frame, initial_sand_m, res, cfg);
+    std::vector<std::int32_t> units(initial.size());
+    for (std::size_t i = 0; i < units.size(); ++i) {
+        units[i] = static_cast<std::int32_t>(std::lround(std::max(initial[i], 0.0f) / kUnitM));
+    }
+    const std::vector<float> sand_frame =
+        run_automaton(frame, sample_into_frame(frame, bed, res, cfg), std::move(units), cfg);
+    return amplify_sand(frame, sand_frame, bed, res, cfg);
 }
 
 void classify_erg_materials(TerrainData& data) {

@@ -9,6 +9,7 @@
 #include "terrain/macro_priors.h"
 #include "terrain/noise.h"
 #include "terrain/world_recipe.h"
+#include "terrain/worlds/mars.h"
 #include "terrain/worlds/moon.h"
 #include "terrain/worlds/dunes.h"
 
@@ -1393,6 +1394,10 @@ TerrainData generate(const TerrainConfig& cfg,
     } else {
         report("relieve (LEM)");
         build_base_relief(data, noise, cfg);
+        if (recipe.late_history) {
+            report("impactos posteriores");
+            apply_mars_late_impacts(data, cfg);
+        }
     }
     const std::vector<float> lem_relief =
         recipe.exterior_inflow ? data.height.data() : std::vector<float>{};
@@ -1474,6 +1479,12 @@ TerrainData generate(const TerrainConfig& cfg,
     }
     rock_crit = {};
     repose = {};
+    if (recipe.late_history) {
+        // La arena se asienta sobre el relieve ya relajado y con su red de
+        // desprendimientos: ni la erosión térmica ni los derrubios la tocan.
+        report("arena eolica");
+        deposit_mars_sand(data, cfg);
+    }
     // Sin océano no hay banda litoral: exposición nula en todo el dominio.
     const size_t cells = data.height.data().size();
     CoastExposure coast{std::vector<float>(cells, 0.0f),

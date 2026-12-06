@@ -20,6 +20,15 @@ namespace terrain {
 // litología del sustrato y el viento resultante.
 void build_erg_relief(TerrainData& data, const Noise& noise, const TerrainConfig& cfg);
 
+// Arena eólica sobre un relieve ya tallado (otro mundo con campos de dunas
+// locales): el autómata reparte la arena inicial initial_sand_m sobre el
+// sustrato ed (ambos res² del heightfield, cota real y espesor en m) con el
+// régimen de viento de cfg y devuelve el espesor final amplificado a esa
+// celda, con el borde de cresta reconstruido y la avalancha al reposo.
+[[nodiscard]] std::vector<float> settle_sand_on_relief(const TerrainConfig& cfg,
+                                                       const std::vector<float>& bed,
+                                                       const std::vector<float>& initial_sand_m);
+
 // Materiales del erg: arena donde el motor dejó arena; donde aflora el
 // sustrato, pavimento de grava (reg) o roca en los resaltes empinados.
 void classify_erg_materials(TerrainData& data);

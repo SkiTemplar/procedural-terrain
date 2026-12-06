@@ -450,13 +450,13 @@ void main() {
     // plano (0.50->0.34) y sol más fuerte (0.72->1.15, supera 1 → lo comprime
     // el ACES) → más contraste y volumen, menos look lavado. El hemisférico
     // (cielo frío arriba, rebote cálido abajo) se mantiene.
-    const vec3 sun_color = vec3(1.0, 0.94, 0.82);
+    vec3 sun_color = u_sun_rgb;
     float n_dot_l = dot(normal, u_sun_dir);
     float diffuse = mix(max(n_dot_l, 0.0), toon_diffuse(n_dot_l), blend);
     // Sin aire no hay luz difusa que envuelva el terminador: Lambert puro.
     diffuse = mix(diffuse, max(n_dot_l, 0.0), u_airless);
     float sky_facing = normal.y * 0.5 + 0.5;
-    vec3 hemi = mix(vec3(0.30, 0.31, 0.26), vec3(0.56, 0.68, 0.90), sky_facing);
+    vec3 hemi = mix(u_ambient_ground_rgb, u_ambient_sky_rgb, sky_facing);
     // Cielo direccional: la bóveda del lado del sol (aureola de Mie) es más
     // luminosa que la opuesta. Las caras en sombra se separan por su
     // orientación y no solo por su inclinación (antes una umbría entera era
@@ -701,13 +701,13 @@ out vec4 frag_color;
 // transmitancia que ilumina la escena. Tras ACES satura a blanco; el borde se
 // suaviza en el último 15 % del radio (≈ medio píxel a 1080p).
 vec3 sun_disc(vec3 dir) {
-    float r = length(cross(dir, u_sun_dir)) / kSunAngularRadius;
+    float r = length(cross(dir, u_sun_dir)) / u_sun_angular_radius;
     if (r >= 1.0 || dot(dir, u_sun_dir) <= 0.0) {
         return vec3(0.0);
     }
     float limb = 1.0 - 0.6 * (1.0 - sqrt(1.0 - r * r));
     float edge = 1.0 - smoothstep(0.85, 1.0, r);
-    const float solid_angle = 3.14159265 * kSunAngularRadius * kSunAngularRadius;
+    float solid_angle = 3.14159265 * u_sun_angular_radius * u_sun_angular_radius;
     return (kSunIrradiance / solid_angle) * sun_transmittance(u_camera_pos.y)
          * (limb * edge);
 }
@@ -732,6 +732,15 @@ void main() {
         // (difusa = altura del sol) y reflejo rasante del cielo, con la misma
         // perspectiva aérea hasta el punto de corte con el mar.
         float dist = max(u_camera_pos.y, 1.0) / max(-dir.y, 1e-4);
+        if (dot(u_horizon_ground, vec3(1.0)) > 0.0) {
+            // Recorte de tierra firme sin mar: la llanura continúa bajo el
+            // horizonte. Albedo difuso con el mismo sol y ambiente que el
+            // terreno, con la perspectiva aérea hasta el punto de corte.
+            vec3 plain = u_horizon_ground
+                       * (0.60 * u_ambient_sky_rgb + 1.15 * max(u_sun_dir.y, 0.0) * u_sun_rgb);
+            frag_color = vec4(tonemap(atmosphere_segment(plain, u_camera_pos, dir, dist)), 1.0);
+            return;
+        }
         // Reflectancia y nube reflejada como el mar (kSeaReflectance = 0.55,
         // kSeaCloudRefl = 0.12 en water_shaders.h): el horizonte casa.
         float fresnel = 0.04 + 0.96 * pow(1.0 + dir.y, 5.0);

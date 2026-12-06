@@ -14,6 +14,9 @@ namespace {
 // la cual ya es la pared misma (los mismos umbrales que la ecología).
 constexpr float kTalusMinM = 0.3f;
 constexpr float kTalusMaxTan = 1.0f;
+// Espesor de arena eólica desde el que la superficie es arena aunque la cara
+// de avalancha supere la pendiente de la roca desnuda.
+constexpr float kSandCoverM = 0.25f;
 
 } // namespace
 
@@ -38,6 +41,7 @@ void classify_barren_materials(TerrainData& data, const std::vector<float>& talu
     data.snow_line_m = data.max_height_m + 1.0e4f;
     data.treeline_m = data.max_height_m + 1.0e4f;
     const bool has_talus = talus_m.size() == cells;
+    const bool has_sand = data.sand_m.size() == cells;
 
     std::vector<int> rows(static_cast<size_t>(res));
     std::iota(rows.begin(), rows.end(), 0);
@@ -49,6 +53,10 @@ void classify_barren_materials(TerrainData& data, const std::vector<float>& talu
             const float tan_slope =
                 std::sqrt(std::max(0.0f, 1.0f - n.y * n.y)) / std::max(n.y, 1e-3f);
             Material m = Material::Sand;
+            if (has_sand && data.sand_m[i] >= kSandCoverM) {
+                data.material[i] = m;
+                continue;
+            }
             if (has_talus && talus_m[i] >= kTalusMinM && tan_slope < kTalusMaxTan) {
                 m = Material::Gravel;
             } else if (tan_slope > kBareRockTan) {

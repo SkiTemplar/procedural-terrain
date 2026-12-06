@@ -1,0 +1,6 @@
+# Tomas de Marte (presets/marte.json): x z yaw pitch alt. Sol a 24 grados.
+aerea_oblicua   -4500  4500  -45 -18 1500
+borde_canon         0     0    0  -8    3
+ras_crater       2500  3500  -90  -6    2
+dunas_fondo         0     0   90  -8    3
+diorama          7500  7500 -135 -22 2500
