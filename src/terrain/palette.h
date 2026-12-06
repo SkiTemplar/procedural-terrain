@@ -43,11 +43,14 @@ private:
     float snow_span_ = 1.0f; // recorrido nieve sucia → blanca pura
     float rock_low_ = 0.0f;  // arranque del gradiente de roca (sobre el mar)
     float rock_span_ = 1.0f;
+    bool volcanic_ = false;  // el mundo trae edad de superficie (roca volcánica)
 
     // Bilineal de un campo cuadrado res² que cubre el mapa (fallback si falta).
     float field_at(const std::vector<float>& field, int res, float wx, float wz,
                    float fallback) const;
     float lithology_at(float wx, float wz) const;    // bilineal, grid macro
+    float surface_age_at(float wx, float wz) const;  // años; antigua si no hay campo
+    glm::vec3 volcanic_rock(float cx, float cz) const;
     float dryness_at(float wx, float wz) const;      // déficit hídrico [0,1]
     float water_level_near(float wx, float wz) const; // NaN si no hay agua
     bool littoral_near(float wx, float wz) const;     // banda de oleaje

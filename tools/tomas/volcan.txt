@@ -1,0 +1,6 @@
+# Tomas del volcán (presets/volcan.json): x z yaw pitch alt.
+lejana      -4300  4300  -42  12  150
+borde         518   520  -90 -32   60
+colada       2400  1000   31 -35  300
+ladera      -2200     0    0  14    2
+diorama      7500  7500 -135 -22 2500

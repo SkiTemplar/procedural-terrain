@@ -44,6 +44,9 @@ struct EcoInputs {
     float riparian = 0.0f;       // 1 = junto a agua dulce (freático alto)
     float jitter = 0.0f;         // [-1,1] perturbación de microclima
     float edge = 0.0f;           // [-1,1] perturbación del borde de bosque
+    // Años desde que se formó la superficie (colada, piroclasto): el suelo
+    // no ha tenido más tiempo que este para formarse. Por defecto, antigua.
+    float surface_age_yr = 1.0e9f;
 };
 
 // Clima de referencia del mundo, derivado de la config.

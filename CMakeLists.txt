@@ -49,6 +49,9 @@ add_library(terrain_gen STATIC
         src/terrain/worlds/dunes.cpp
         src/terrain/worlds/moon.cpp
         src/terrain/worlds/volcano.cpp
+        src/terrain/volcanism.cpp
+        src/terrain/volcano_erosion.cpp
+        src/terrain/volcano_history.cpp
         src/terrain/worlds/mars.cpp
         src/terrain/worlds/jungle.cpp
         src/terrain/worlds/fjord.cpp

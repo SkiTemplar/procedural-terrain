@@ -59,6 +59,14 @@ struct WorldRecipe {
     // una isla atlántica de cumbres bajas. En un clima árido y cálido no hay
     // nieve que guardar, aunque la meseta esté a 2000 m.
     bool relief_snowfields = true;
+    // Colinillas y detalle de laderas por ruido sobre el macro. Un mundo cuyo
+    // motor ya resuelve el relieve a escala de ladera (coladas con frentes y
+    // levées) lo apaga: el ruido taparía la forma simulada.
+    bool hillslope_noise = true;
+    // Lagos en las cubetas cerradas. El terreno volcánico joven (escorias,
+    // lavas fracturadas) infiltra la escorrentía: sus cráteres y las hoyas
+    // entre coladas quedan secos.
+    bool surface_lakes = true;
 };
 
 [[nodiscard]] constexpr WorldRecipe recipe_for(WorldKind kind) noexcept {
@@ -82,7 +90,8 @@ struct WorldRecipe {
                     .has_atmosphere = false, .has_life = false,
                     .sun_altitude_deg = 14.0f};
         case WorldKind::Volcano:
-            return {.has_ocean = false, .sim_margin = 0.25f};
+            return {.has_ocean = false, .sim_margin = 0.25f, .hillslope_noise = false,
+                    .surface_lakes = false};
         case WorldKind::Mars:
             return {.has_ocean = false, .sim_margin = 0.25f};
         case WorldKind::Jungle:
