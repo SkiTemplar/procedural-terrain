@@ -79,6 +79,9 @@ struct TerrainData {
     // (1 − ET/PET del balance de Budyko con la recarga lateral del TWI):
     // agostado de la hierba en la paleta.
     std::vector<float> dryness;
+    // Espesor de arena eólica (m) por muestra del heightfield: lo que el
+    // motor de dunas depositó sobre el sustrato. Vacío sin motor eólico.
+    std::vector<float> sand_m;
     TerrainConfig config;
 };
 

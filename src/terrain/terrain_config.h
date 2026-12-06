@@ -130,6 +130,14 @@ struct TerrainConfig {
     float wind_dir_deg = 315.0f;
     float wind_focus = 0.6f;
     float shore_width_scale = 1.0f; // escala global de anchura de orillas
+
+    // Mundo de dunas (motor eólico): segundo modo del régimen de viento (DE
+    // dónde sopla, como wind_dir_deg) con su fracción de tiempo relativa al
+    // dominante (0 = régimen unimodal), y espesor medio de arena disponible
+    // sobre el sustrato.
+    float wind2_dir_deg = 45.0f;
+    float wind2_weight = 0.0f;
+    float sand_supply_m = 15.0f;
 };
 
 } // namespace terrain

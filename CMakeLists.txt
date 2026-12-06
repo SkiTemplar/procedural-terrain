@@ -40,6 +40,9 @@ add_library(terrain_gen STATIC
         src/terrain/world_cache.cpp
         src/terrain/worlds/canyon.cpp
         src/terrain/worlds/dunes.cpp
+        src/terrain/aeolian.cpp
+        src/terrain/aeolian_fine.cpp
+        src/terrain/aeolian_metrics.cpp
         src/terrain/worlds/moon.cpp
         src/terrain/worlds/volcano.cpp
         src/terrain/worlds/mars.cpp

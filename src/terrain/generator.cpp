@@ -7,12 +7,14 @@
 #include "terrain/macro_priors.h"
 #include "terrain/noise.h"
 #include "terrain/world_recipe.h"
+#include "terrain/worlds/dunes.h"
 
 #include <glm/glm.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <execution>
+#include <limits>
 #include <numeric>
 #include <vector>
 
@@ -477,6 +479,17 @@ MacroPriors inland_priors(const Noise& noise, const TerrainConfig& cfg,
             std::vector<float>(static_cast<size_t>(macro_res) * macro_res, 0.0f)};
 }
 
+// Hidrología de un mundo sin agua superficial: ninguna lámina, flujo
+// unitario (cada celda solo se drena a sí misma para el índice de humedad).
+Hydrology dry_hydrology(size_t cells) {
+    Hydrology h;
+    h.water_level.assign(cells, std::numeric_limits<float>::quiet_NaN());
+    h.flow.assign(cells, 1.0f);
+    h.lake.assign(cells, 0);
+    h.whitewater.assign(cells, 0);
+    return h;
+}
+
 // Recorta al dominio visible (centro `res`² de un grid `sres`² con `margin`
 // celdas por borde). Un campo vacío se devuelve vacío.
 std::vector<float> crop_center(const std::vector<float>& grid, int sres,
@@ -526,6 +539,13 @@ void build_base_relief(TerrainData& data, const Noise& noise, const TerrainConfi
 
     // ---- Fase A: uplift en grid macro + LEM ----
     const WorldRecipe recipe = recipe_for(cfg.world);
+    if (recipe.aeolian_sand) {
+        // Erg: sustrato de poco relieve (su propio LEM, a la escala de la
+        // llanura) y arena repartida por el motor eólico, que también
+        // amplifica a la resolución fina.
+        build_erg_relief(data, noise, cfg);
+        return;
+    }
     const int macro_res = std::clamp(cfg.resolution / 4, 64, 1024);
     const float macro_cell = cfg.size_m / static_cast<float>(macro_res - 1);
     // Orientación tectónica fija por seed: el uplift es ANISÓTROPO
@@ -1326,36 +1346,43 @@ TerrainData generate(const TerrainConfig& cfg,
         }
     };
 
+    const WorldRecipe recipe = recipe_for(cfg.world);
     report("relieve (LEM)");
     build_base_relief(data, noise, cfg);
-    report("erosion hidraulica");
-    erode(data.height, cfg);
-    report("erosion termica");
-    // Resistencia por formación a resolución fina: la roca dura sostiene más
-    // pendiente que la blanda y su derrubio traba a más ángulo de reposo.
-    std::vector<float> rock_crit = upsample_bilinear(
-        data.lithology, data.litho_res, data.height.resolution());
-    std::vector<float> repose(rock_crit.size());
-    for (size_t i = 0; i < rock_crit.size(); ++i) {
-        repose[i] = kD8MeanSteepness * debris_repose_tan(rock_crit[i]);
-        rock_crit[i] = kD8MeanSteepness * rock_strength_factor(rock_crit[i]);
+    if (recipe.droplet_erosion) {
+        report("erosion hidraulica");
+        erode(data.height, cfg);
     }
-    thermal_erode(data.height, cfg.thermal_iterations, cfg.talus_slope, rock_crit);
-    for (float& c : rock_crit) {
-        c *= cfg.talus_slope; // de factor relativo a tan crítica absoluta
+    std::vector<float> rock_crit;
+    std::vector<float> repose;
+    if (recipe.rock_slope_processes) {
+        report("erosion termica");
+        // Resistencia por formación a resolución fina: la roca dura sostiene
+        // más pendiente que la blanda y su derrubio traba a más reposo.
+        rock_crit = upsample_bilinear(data.lithology, data.litho_res,
+                                      data.height.resolution());
+        repose.resize(rock_crit.size());
+        for (size_t i = 0; i < rock_crit.size(); ++i) {
+            repose[i] = kD8MeanSteepness * debris_repose_tan(rock_crit[i]);
+            rock_crit[i] = kD8MeanSteepness * rock_strength_factor(rock_crit[i]);
+        }
+        thermal_erode(data.height, cfg.thermal_iterations, cfg.talus_slope, rock_crit);
+        for (float& c : rock_crit) {
+            c *= cfg.talus_slope; // de factor relativo a tan crítica absoluta
+        }
+        smooth_peaks(data.height, 2, 1.2f);
+        sharpen_crags(data.height, noise);
+        // Recorta las agujas de un vértice que dejan el LEM/sharpen (feedback
+        // 2026-07-08 "vértices extra"): >6 m sobre TODAS las vecinas.
+        clamp_spikes(data.height, 6.0f);
     }
-    smooth_peaks(data.height, 2, 1.2f);
-    sharpen_crags(data.height, noise);
-    // Recorta las agujas de un vértice que dejan el LEM/sharpen (feedback
-    // 2026-07-08 "vértices extra"): >6 m sobre TODAS las vecinas = artefacto.
-    clamp_spikes(data.height, 6.0f);
-    const WorldRecipe recipe = recipe_for(cfg.world);
     if (recipe.has_ocean) {
         report("costa");
         shape_coast(data, cfg);
     }
     report("hidrologia");
-    data.hydrology = compute_hydrology(data.height, cfg, noise);
+    data.hydrology = recipe.surface_water ? compute_hydrology(data.height, cfg, noise)
+                                          : dry_hydrology(data.height.data().size());
     // Desprendimientos con la red de agua ya hecha: lo que cae a un río, a un
     // lago o a la batida del oleaje se lo lleva el agua (no hay presas de
     // canchal) y la lámina calculada sigue siendo válida.
@@ -1400,6 +1427,9 @@ TerrainData generate(const TerrainConfig& cfg,
                                                   data.wind, data.precip_res);
     report("materiales");
     classify_materials(data, noise, coast, talus_m);
+    if (recipe.aeolian_sand) {
+        classify_erg_materials(data);
+    }
     data.wave_energy = std::move(coast.wave_energy);
 
     return data;

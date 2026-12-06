@@ -42,6 +42,7 @@ private:
     float snow_span_ = 1.0f; // recorrido nieve sucia → blanca pura
     float rock_low_ = 0.0f;  // arranque del gradiente de roca (sobre el mar)
     float rock_span_ = 1.0f;
+    glm::vec3 world_sand_{0.0f}; // arena seca de la receta ({0} = de playa)
 
     // Bilineal de un campo cuadrado res² que cubre el mapa (fallback si falta).
     float field_at(const std::vector<float>& field, int res, float wx, float wz,

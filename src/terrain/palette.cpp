@@ -2,6 +2,7 @@
 
 #include "terrain/mesher.h"
 #include "terrain/stand.h"
+#include "terrain/world_recipe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -40,6 +41,8 @@ constexpr float kConcavityFull = 0.08f; // concavidad que satura canal/arista
 constexpr float kReliefMinFrac = 0.6f;  // cota (× límite del bosque) desde la que se mide
 constexpr float kWetSandBandM = 0.9f; // m sobre el mar que moja el lavado de ola
 constexpr float kBankProbeM = 9.0f;   // paso de la sonda de lámina dulce de la ribera
+constexpr float kDesertVarnish = 0.62f; // oscurecido del barniz del reg respecto a la arena
+constexpr float kDesertDust = 0.55f;    // fracción de arena/barniz sobre el canto gris
 
 // Estratos de roca SIN coherencia global (auditoría 2026-07-09): antes un seno
 // puro de la cota en fase global pintaba las MISMAS bandas horizontales a las
@@ -140,6 +143,8 @@ Palette::Palette(const TerrainData& data)
     sun_ = {std::cos(az) * std::cos(alt), std::sin(alt), std::sin(az) * std::cos(alt)};
     rock_low_ = kRockLowFrac * snow_line_;
     rock_span_ = std::max(snow_line_ - rock_low_, 1.0f);
+    const auto sand = recipe_for(data.config.world).sand_rgb;
+    world_sand_ = {sand[0], sand[1], sand[2]};
 }
 
 // Litología bilineal sobre el grid macro del LEM (mismo patrón que la luz
@@ -292,6 +297,10 @@ glm::vec3 Palette::snow(float y) const {
 // sol. La franja que barre el lavado de la ola queda mojada: más oscura y
 // algo más saturada.
 glm::vec3 Palette::beach_sand(float y, float climate) const {
+    // Arena propia del mundo (receta): la de un erg no es la de una playa.
+    if (world_sand_.r + world_sand_.g + world_sand_.b > 0.0f) {
+        return world_sand_;
+    }
     const glm::vec3 dry = glm::mix(glm::vec3{0.84f, 0.69f, 0.45f},
                                    glm::vec3{0.89f, 0.80f, 0.61f}, climate * climate);
     const float wet = 1.0f - glm::clamp((y - sea_level_) / kWetSandBandM, 0.0f, 1.0f);
@@ -338,6 +347,11 @@ glm::vec3 Palette::ground(Material m, float forest_density, float climate,
         c = rock(y, climate, wx, wz, cx, cz);
     } else if (m == Material::Gravel && !littoral_near(wx, wz)) {
         c = scree(y, climate, cx, cz); // la grava de playa conserva su color
+        if (world_sand_.r + world_sand_.g + world_sand_.b > 0.0f) {
+            // Pavimento de desierto (reg): cantos con barniz de óxidos y el
+            // polvo de la arena del mundo entre ellos, no canchal gris.
+            c = glm::mix(c, world_sand_ * kDesertVarnish, kDesertDust);
+        }
     } else if (m == Material::RiverBed && littoral_near(wx, wz)) {
         // Boca del río en la playa: el cauce corta arena mojada (delta
         // somero), no la grava oscura de un torrente de montaña.
