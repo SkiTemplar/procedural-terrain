@@ -41,7 +41,17 @@ struct Hydrology {
 // 3) Marca ríos donde el flujo supera el umbral y talla su cauce en hf.
 // 4) Agua v2 (riverscape.h): efluentes de lagos con caudal heredado, lecho
 //    monótono aguas abajo, cascadas (rellano + pared + poza) y rápidos.
+// Contorno de un recorte de tierra firme (vacío = el borde entero desagua y no
+// entra nada): lo que el dominio simulado dice del agua que cruza el borde.
+struct CropBoundary {
+    // Caudal exterior (en celdas de acumulación) que entra en cada muestra.
+    std::vector<float> inflow_cells;
+    // 1 = muestra del borde por la que el agua no sale del recorte (en el
+    // dominio simulado su cauce va hacia dentro): no es un desagüe.
+    std::vector<std::uint8_t> sealed;
+};
+
 Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
-                            const Noise& noise);
+                            const Noise& noise, const CropBoundary& boundary = {});
 
 } // namespace terrain

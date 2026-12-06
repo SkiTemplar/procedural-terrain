@@ -47,6 +47,18 @@ struct TerrainData {
     // sigue la MISMA geología que el LEM disecciona, no un ruido aparte.
     std::vector<float> lithology;
     int litho_res = 0;
+    // Serie estratificada del LEM (vacía en los mundos sin estratos), con el
+    // techo en cotas reales del mundo sobre el grid litho_res²: la formación
+    // de una celda es la capa a su cota. La usan la resistencia de la roca y
+    // la paleta, así que el color sigue a las MISMAS capas que talló el LEM.
+    Stratigraphy strata;
+    // Área drenada exterior (m²) que entra en el recorte, en la celda de su
+    // cauce a unas celdas del borde (grid litho_res²; vacío = ninguna). No
+    // va a la caché: solo la usan la hidrología y los tests.
+    std::vector<float> inflow_m2;
+    // Celdas del borde del recorte (grid litho_res²) por las que el agua no
+    // sale: en el dominio simulado su cauce va hacia dentro. Ídem.
+    std::vector<std::uint8_t> border_sealed;
     // Acantilado de costa (grid macro litho_res², 0 = costa suave … 1 =
     // frente acantilado): exposición al oleaje (fetch con la rosa de vientos
     // sobre el prior de continentalidad) × resistencia litológica. Decide

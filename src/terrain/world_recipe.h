@@ -22,6 +22,23 @@ struct WorldRecipe {
     // queda en el borde EXTERIOR: el recorte visible corta crestas y valles
     // reales en vez de caer a cero en sus cuatro lados. 0 = sin margen.
     float sim_margin = 0.0f;
+    // Bancos de estrato remapeados sobre las laderas empinadas (sharpen_crags).
+    // Un mundo cuya serie estratificada ya entra en el LEM lo apaga: sus
+    // cantiles salen de la erosión diferencial, no de un remapeo de cotas.
+    bool crag_terraces = true;
+    // Detalle de laderas por ruido tras el LEM (decenas de metros en las
+    // laderas medias). Con estratos lo apaga: ondularía los cantiles fuera de
+    // sus capas y levantaría presas en el fondo estrecho de los cañones.
+    bool slope_detail = true;
+    // El agua que el LEM drena desde el margen simulado (y desde una cuenca
+    // exterior) entra en la hidrología fina por la celda del borde del
+    // recorte por la que cruza: el río que entra ya trae su caudal.
+    bool exterior_inflow = false;
+    // Neveros anclados al relieve (paleta): con la línea de nieve sobre la
+    // cumbre, el último tercio del relieve guarda neveros en umbría, como en
+    // una isla atlántica de cumbres bajas. En un clima árido y cálido no hay
+    // nieve que guardar, aunque la meseta esté a 2000 m.
+    bool relief_snowfields = true;
 };
 
 [[nodiscard]] constexpr WorldRecipe recipe_for(WorldKind kind) noexcept {
@@ -29,7 +46,12 @@ struct WorldRecipe {
         case WorldKind::MountainRange:
             return {.has_ocean = false, .sim_margin = 0.25f};
         case WorldKind::Canyon:
-            return {.has_ocean = false, .sim_margin = 0.25f};
+            return {.has_ocean = false,
+                    .sim_margin = 0.25f,
+                    .crag_terraces = false,
+                    .slope_detail = false,
+                    .exterior_inflow = true,
+                    .relief_snowfields = false};
         case WorldKind::Dunes:
             return {.has_ocean = false, .sim_margin = 0.25f};
         case WorldKind::Moon:

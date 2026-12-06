@@ -1,5 +1,6 @@
 #pragma once
 
+#include "terrain/lem.h"
 #include "terrain/noise.h"
 #include "terrain/terrain_config.h"
 
@@ -20,6 +21,9 @@ struct MacroPriors {
     std::vector<float> lithology;
     std::vector<float> seabed;  // vacío = LEM clásico (nivel de base a cota 0)
     std::vector<float> cliff;   // acantilado de costa, ya en el grid visible
+    // Procesos opcionales del LEM propios del mundo (estratos, aporte
+    // exterior, concavidad), en el grid simulado.
+    LemOptions lem;
 };
 
 // Lo que recibe el constructor de priors de un tipo de mundo.

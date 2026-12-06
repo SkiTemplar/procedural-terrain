@@ -49,7 +49,9 @@ constexpr int kDz[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
 // Priority-flood (Barnes 2014, versión simple): partiendo del borde, propaga
 // hacia dentro elevando cada celda al menos al nivel de su vecino más bajo ya
 // procesado. Devuelve la superficie "rellenada".
-std::vector<float> fill_depressions(const Heightfield& hf) {
+// `sealed` (opcional): muestras del borde que no son desagüe.
+std::vector<float> fill_depressions(const Heightfield& hf,
+                                    const std::vector<std::uint8_t>& sealed = {}) {
     const int res = hf.resolution();
     const auto idx = [res](int x, int z) {
         return static_cast<size_t>(z) * static_cast<size_t>(res) + static_cast<size_t>(x);
@@ -58,18 +60,31 @@ std::vector<float> fill_depressions(const Heightfield& hf) {
     std::vector<float> filled(hf.data());
     std::vector<bool> processed(filled.size(), false);
     std::priority_queue<Cell, std::vector<Cell>, HigherThan> open;
-
-    for (int x = 0; x < res; ++x) {
-        for (const int z : {0, res - 1}) {
-            open.push({filled[idx(x, z)], x, z});
-            processed[idx(x, z)] = true;
+    bool honor_sealed = sealed.size() == filled.size();
+    const auto seed = [&](int x, int z) {
+        if (honor_sealed && sealed[idx(x, z)]) {
+            return;
         }
-    }
-    for (int z = 1; z < res - 1; ++z) {
-        for (const int x : {0, res - 1}) {
-            open.push({filled[idx(x, z)], x, z});
-            processed[idx(x, z)] = true;
+        open.push({filled[idx(x, z)], x, z});
+        processed[idx(x, z)] = true;
+    };
+    const auto seed_border = [&] {
+        for (int x = 0; x < res; ++x) {
+            for (const int z : {0, res - 1}) {
+                seed(x, z);
+            }
         }
+        for (int z = 1; z < res - 1; ++z) {
+            for (const int x : {0, res - 1}) {
+                seed(x, z);
+            }
+        }
+    };
+    seed_border();
+    if (open.empty()) {
+        // Un borde sellado entero no tiene salida: se ignora la máscara.
+        honor_sealed = false;
+        seed_border();
     }
 
     while (!open.empty()) {
@@ -204,7 +219,8 @@ void apply_backwater(std::vector<float>& level, const Heightfield& hf,
 } // namespace
 
 Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
-                            const Noise& noise) {
+                            const Noise& noise,
+                            const CropBoundary& boundary) {
     const int res = hf.resolution();
     const auto idx = [res](int x, int z) {
         return static_cast<size_t>(z) * static_cast<size_t>(res) + static_cast<size_t>(x);
@@ -244,7 +260,7 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
         }
     }
 
-    std::vector<float> filled = fill_depressions(hf);
+    std::vector<float> filled = fill_depressions(hf, boundary.sealed);
 
     // Orden de proceso: de mayor a menor altura rellenada (el flujo baja).
     std::vector<size_t> order(filled.size());
@@ -256,6 +272,11 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
 
     Hydrology out;
     out.flow.assign(filled.size(), 1.0f);
+    if (boundary.inflow_cells.size() == out.flow.size()) {
+        for (size_t i = 0; i < out.flow.size(); ++i) {
+            out.flow[i] += boundary.inflow_cells[i];
+        }
+    }
     out.water_level.assign(filled.size(), kNoWater);
     out.lake.assign(filled.size(), 0);
 
@@ -367,7 +388,7 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
     // recalcular SIEMPRE antes de detectar lagos. Con el relleno viejo, cada
     // cauce tallado quedaba por debajo de él y salía una tira de "lago"
     // fantasma a lo largo de todos los ríos.
-    filled = fill_depressions(hf);
+    filled = fill_depressions(hf, boundary.sealed);
 
     // Lagos: donde el relleno superó el suelo original.
     for (size_t i = 0; i < filled.size(); ++i) {

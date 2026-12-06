@@ -38,6 +38,8 @@ add_library(terrain_gen STATIC
         src/terrain/water_metrics.cpp
         src/terrain/water_surface.cpp
         src/terrain/world_cache.cpp
+        src/terrain/strata.cpp
+        src/terrain/crop_window.cpp
         src/terrain/worlds/canyon.cpp
         src/terrain/worlds/dunes.cpp
         src/terrain/worlds/moon.cpp

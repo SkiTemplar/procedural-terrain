@@ -2,6 +2,7 @@
 
 #include "terrain/mesher.h"
 #include "terrain/stand.h"
+#include "terrain/world_recipe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -40,6 +41,13 @@ constexpr float kConcavityFull = 0.08f; // concavidad que satura canal/arista
 constexpr float kReliefMinFrac = 0.6f;  // cota (× límite del bosque) desde la que se mide
 constexpr float kWetSandBandM = 0.9f; // m sobre el mar que moja el lavado de ola
 constexpr float kBankProbeM = 9.0f;   // paso de la sonda de lámina dulce de la ribera
+// Suelo árido de una serie estratificada: déficit hídrico desde el que la
+// cubierta se aclara, fracción máxima de suelo desnudo y su sombreado (el
+// regolito suelto es algo más oscuro que la roca fresca).
+constexpr float kAridBareLo = 0.35f;
+constexpr float kAridBareHi = 0.75f;
+constexpr float kAridSoilMax = 0.75f;
+constexpr float kAridSoilShade = 0.92f;
 
 // Estratos de roca SIN coherencia global (auditoría 2026-07-09): antes un seno
 // puro de la cota en fase global pintaba las MISMAS bandas horizontales a las
@@ -198,6 +206,11 @@ float Palette::water_level_near(float wx, float wz) const {
 // fundían en un blanco uniforme. El matiz cálido↔frío por zonas sale de la
 // litología del LEM: formación blanda (sedimentaria) cálida, dura fría.
 glm::vec3 Palette::rock_base(float y, float climate, float cx, float cz) const {
+    // Serie estratificada: el color es el de la capa que aflora a esa cota,
+    // la misma que el LEM erosionó.
+    if (!data_->strata.empty()) {
+        return strata_color(data_->strata, y, cx, cz, data_->height.size());
+    }
     const float alt_k =
         glm::clamp((y - sea_level_ - rock_low_) / rock_span_, 0.0f, 1.0f);
     // La alta no llega al gris neutro: bajo el ambiente azul del cielo un gris
@@ -258,6 +271,11 @@ bool Palette::littoral_near(float wx, float wz) const {
 glm::vec3 Palette::rock(float y, float climate, float wx, float wz,
                         float cx, float cz) const {
     glm::vec3 c = rock_base(y, climate, cx, cz);
+    if (!data_->strata.empty()) {
+        // Las capas ya son reales: sin las bandas genéricas, solo la
+        // laminación interna de cada formación (variación de valor).
+        return c * rock_banding(y, wx, wz);
+    }
     // Banda de salpicadura: la roca lamida por el oleaje queda gris fregado,
     // sin tinte cálido ni formación — ahí no se deposita nada (misma regla
     // física que el clasificador de orilla), y el dithering roca↔grava de la
@@ -324,6 +342,13 @@ glm::vec3 Palette::ground(Material m, float forest_density, float climate,
         const float dryness = glm::clamp(
             alt_dry * 0.30f + 0.30f * deficit + 0.55f * patch, 0.0f, 0.85f);
         c = glm::mix(c, glm::vec3{0.62f, 0.55f, 0.31f}, dryness);
+        if (!data_->strata.empty()) {
+            // Suelo árido sobre la serie: la cubierta rala deja ver el
+            // regolito, que tiene el color de su roca madre.
+            const float bare = glm::smoothstep(kAridBareLo, kAridBareHi, deficit)
+                             * (1.0f - forest_density);
+            c = glm::mix(c, rock_base(y, climate, cx, cz) * kAridSoilShade, kAridSoilMax * bare);
+        }
     } else if (m == Material::Sand) {
         // Arena de ribera (limo y arena fina húmedos junto a un cauce): parda
         // y oscura, no la arena lavada de playa que leía como raya blanca.
@@ -425,8 +450,10 @@ float Palette::snow_cover(const FaceCtx& f) const {
     // Ancla: la línea de nieve estacional o, si queda por encima, el último
     // cuarto del relieve real (en un mundo de cumbres bajas las caras altas
     // en umbría siguen guardando neveros).
-    const float anchor = std::min(
-        snow_line_, sea_level_ + kSnowReliefFrac * (data_->max_height_m - sea_level_));
+    const float anchor = recipe_for(data_->config.world).relief_snowfields
+        ? std::min(snow_line_,
+                   sea_level_ + kSnowReliefFrac * (data_->max_height_m - sea_level_))
+        : snow_line_;
     // Redistribución por el viento: ventisqueros en sotavento y crestas
     // barridas ondulan el límite ±kSnowDriftM a escala de ~400 m; el ruido
     // solo modula la cota efectiva, la regla de balance es la misma.

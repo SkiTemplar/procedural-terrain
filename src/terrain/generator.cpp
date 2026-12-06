@@ -1,6 +1,7 @@
 #include "terrain/generator.h"
 
 #include "terrain/coast.h"
+#include "terrain/crop_window.h"
 #include "terrain/ecology.h"
 #include "terrain/erosion.h"
 #include "terrain/lem.h"
@@ -549,10 +550,26 @@ void build_base_relief(TerrainData& data, const Noise& noise, const TerrainConfi
         noise.fbm(glm::vec3{41.2f, 0.0f, -17.9f}, 1) * 6.2831853f;
     const glm::vec2 wind{std::cos(wind_theta), std::sin(wind_theta)};
     data.wind = wind;
+    // Cota de referencia del macro: en la isla, el nivel de base fluvial del
+    // LEM hundido por la transgresión; en un recorte de tierra firme, la
+    // altitud real del nivel de base exterior.
+    const float datum = recipe.has_ocean ? cfg.sea_level - cfg.coast_flood_m
+                                         : cfg.sea_level + cfg.base_altitude_m;
+    const float uplift_total_m = 2.0f * cfg.mountain_height_m;
     std::vector<float> macro_h =
         run_lem(priors.uplift, priors.lithology, priors.res, macro_cell,
-                2.0f * cfg.mountain_height_m, 150, wind, priors.seabed,
-                &data.lem_stats, /*closed_border=*/priors.margin > 0);
+                uplift_total_m, 150, wind, priors.seabed,
+                &data.lem_stats, /*closed_border=*/priors.margin > 0, priors.lem);
+    if (recipe.exterior_inflow) {
+        data.inflow_m2 = window_inflow_m2(data.lem_stats.drainage_m2, data.lem_stats.receiver,
+                                          priors.res, priors.margin, macro_res);
+        data.border_sealed = window_sealed_border(data.lem_stats.receiver, priors.res,
+                                                  priors.margin, macro_res);
+    }
+    data.lem_stats.drainage_m2 = {};
+    data.lem_stats.receiver = {};
+    data.strata = strata_to_world(priors.lem.strata, priors.uplift, uplift_total_m, datum,
+                                  priors.res, priors.margin, macro_res);
     if (priors.margin > 0) {
         const auto crop = [&](const std::vector<float>& grid) {
             return crop_center(grid, priors.res, priors.margin, macro_res);
@@ -567,6 +584,14 @@ void build_base_relief(TerrainData& data, const Noise& noise, const TerrainConfi
     // formación REAL (la misma que el LEM talló), no por un ruido inventado.
     data.lithology = std::move(priors.lithology);
     data.litho_res = macro_res;
+    if (!data.strata.empty()) {
+        // Con serie estratificada, la formación en planta es la capa que
+        // aflora en la superficie final del LEM.
+        data.lithology.resize(macro_h.size());
+        for (size_t i = 0; i < macro_h.size(); ++i) {
+            data.lithology[i] = data.strata.at(datum + macro_h[i], i).lith;
+        }
+    }
 
     // ---- Fase B: amplificación bicúbica + colinillas ----
     const float to_macro = static_cast<float>(macro_res - 1) / static_cast<float>(res - 1);
@@ -586,11 +611,6 @@ void build_base_relief(TerrainData& data, const Noise& noise, const TerrainConfi
                                                       static_cast<float>(z) * to_macro));
         return std::exp(-a / kBuryDepthM);
     };
-    // Cota de referencia del macro: en la isla, el nivel de base fluvial del
-    // LEM hundido por la transgresión; en un recorte de tierra firme, la
-    // altitud real del nivel de base exterior.
-    const float datum = recipe.has_ocean ? cfg.sea_level - cfg.coast_flood_m
-                                         : cfg.sea_level + cfg.base_altitude_m;
     const auto rows = row_indices(res);
     std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int z) {
         for (int x = 0; x < res; ++x) {
@@ -635,6 +655,9 @@ void build_base_relief(TerrainData& data, const Noise& noise, const TerrainConfi
     // ---- Detalle de laderas amortiguado por pendiente ----
     // Máximo en pendiente media (laderas), casi nulo en fondos de valle
     // (deposición) y en paredes (roca lisa): el detalle no delata el ruido.
+    if (!recipe.slope_detail) {
+        return;
+    }
     const std::vector<float> base(hf.data());
     const float inv_cell = 1.0f / hf.cell_size();
     std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int z) {
@@ -1333,29 +1356,40 @@ TerrainData generate(const TerrainConfig& cfg,
     report("erosion termica");
     // Resistencia por formación a resolución fina: la roca dura sostiene más
     // pendiente que la blanda y su derrubio traba a más ángulo de reposo.
-    std::vector<float> rock_crit = upsample_bilinear(
-        data.lithology, data.litho_res, data.height.resolution());
+    // Con serie estratificada, la formación de cada celda es la capa que
+    // aflora a su cota y la resistencia es la de esa capa.
+    OutcropFields outcrop = outcrop_fields(data.strata, data.height);
+    std::vector<float> rock_crit = outcrop.lith.empty()
+        ? upsample_bilinear(data.lithology, data.litho_res, data.height.resolution())
+        : std::move(outcrop.lith);
     std::vector<float> repose(rock_crit.size());
     for (size_t i = 0; i < rock_crit.size(); ++i) {
         repose[i] = kD8MeanSteepness * debris_repose_tan(rock_crit[i]);
-        rock_crit[i] = kD8MeanSteepness * rock_strength_factor(rock_crit[i]);
+        rock_crit[i] = kD8MeanSteepness
+                     * (outcrop.strength.empty() ? rock_strength_factor(rock_crit[i])
+                                                 : outcrop.strength[i]);
     }
+    outcrop = {};
     thermal_erode(data.height, cfg.thermal_iterations, cfg.talus_slope, rock_crit);
     for (float& c : rock_crit) {
         c *= cfg.talus_slope; // de factor relativo a tan crítica absoluta
     }
+    const WorldRecipe recipe = recipe_for(cfg.world);
     smooth_peaks(data.height, 2, 1.2f);
-    sharpen_crags(data.height, noise);
+    if (recipe.crag_terraces) {
+        sharpen_crags(data.height, noise);
+    }
     // Recorta las agujas de un vértice que dejan el LEM/sharpen (feedback
     // 2026-07-08 "vértices extra"): >6 m sobre TODAS las vecinas = artefacto.
     clamp_spikes(data.height, 6.0f);
-    const WorldRecipe recipe = recipe_for(cfg.world);
     if (recipe.has_ocean) {
         report("costa");
         shape_coast(data, cfg);
     }
     report("hidrologia");
-    data.hydrology = compute_hydrology(data.height, cfg, noise);
+    data.hydrology = compute_hydrology(
+        data.height, cfg, noise,
+        crop_boundary_fine(data.inflow_m2, data.border_sealed, data.litho_res, data.height));
     // Desprendimientos con la red de agua ya hecha: lo que cae a un río, a un
     // lago o a la batida del oleaje se lo lleva el agua (no hay presas de
     // canchal) y la lámina calculada sigue siendo válida.
