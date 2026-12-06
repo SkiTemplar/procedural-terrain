@@ -62,6 +62,7 @@ add_library(terrain_gen STATIC
         src/terrain/meander.cpp
         src/terrain/floodplain.cpp
         src/terrain/worlds/fjord.cpp
+        src/terrain/glacial.cpp
 )
 target_include_directories(terrain_gen PUBLIC src)
 target_link_libraries(terrain_gen PUBLIC glm::glm nlohmann_json::nlohmann_json)

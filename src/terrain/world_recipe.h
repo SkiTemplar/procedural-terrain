@@ -211,7 +211,11 @@ struct WorldRecipe {
                     .exterior_inflow = true,
                     .relief_snowfields = false};
         case WorldKind::Fjord:
-            return {.has_ocean = false, .sim_margin = 0.25f};
+            // Costa glaciar: valles en U tallados por el hielo y ahogados por
+            // la transgresión postglaciar; roca cristalina sin terrazas.
+            return {.has_ocean = true,
+                    .sim_margin = 0.0f,
+                    .crag_terraces = false};
         case WorldKind::Island:
             break;
     }
