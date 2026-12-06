@@ -2,8 +2,9 @@
 # yaw 0 = +x (este), 90 = +z (sur), -90 = -z (norte).
 cenital         0     0   90 -85 6500
 oblicua     -4200  3800  -40 -22  700
-aerea_baja  -3600  2200   30 -16  220
-rio_ras     -2461  3008   20  -3    6
-orilla      -2461  2715   90  -4    3
-sotobosque   1500 -3000   45  -5    3
+curva_aerea  -550  -850  -35 -28  150
+playa        -117 -1140  200  -5  2.5
+playa_agua   -117 -1195   75  -4  9.5
+orilla_corte -117 -1240  -90  -2   11
+herradura    3300   900    0 -22  120
 diorama      7500  7500 -135 -24 2600

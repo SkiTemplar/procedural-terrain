@@ -19,12 +19,26 @@ constexpr float kCoarseCellM = 40.0f;
 constexpr float kBandWidths = 0.5f;
 // La orilla que se erosiona se muestrea a esta fracción de anchura del eje.
 constexpr float kBankProbeWidths = 0.75f;
-// Sección asimétrica en las curvas: el flujo secundario lleva el thalweg
-// hacia la orilla exterior en proporción a la curvatura adimensional W·C
-// (orilla exterior escarpada, barra de punta tendida en la interior). Tope
-// del desplazamiento como fracción del semiancho.
-constexpr float kThalwegShiftGain = 1.5f;
+// Sección asimétrica en las curvas: el thalweg va hacia la orilla que el cauce
+// erosiona, en proporción a la tasa adimensional de migración (el exceso de
+// velocidad junto a la orilla de Ikeda-Parker-Sawai, que arrastra el desfase
+// aguas abajo de la curvatura). Con la curvatura local el lado hondo quedaba
+// a veces contra la barra recién depositada. Orilla que retrocede escarpada,
+// barra de punta tendida en la otra. Tope como fracción del semiancho.
+constexpr float kThalwegShiftGain = 1.0f;
 constexpr float kThalwegShiftMax = 0.6f;
+// Forma de cada lado de la sección, cota = calado · r^p: la orilla que
+// retrocede y los tramos rectos son de cajón (talud escarpado, p alto); el
+// lado de la barra de punta se tiende (p bajo) y remata a cota de barra, de
+// modo que en aguas medias asoma una playa ancha en el interior de la curva
+// y apenas un talud en el exterior.
+constexpr float kBankExponent = 4.0f;
+constexpr float kBarExponent = 1.5f;
+// El talud de la orilla que retrocede (y el de un tramo recto) es la llanura
+// vieja cortada, con su bosque: desde esta fracción del semiancho la celda
+// conserva su edad. Solo el lecho y la barra son superficie nueva.
+constexpr float kBankFaceR = 0.85f;
+constexpr float kBarSideMinBend = 0.25f;
 
 std::uint32_t hash_u32(std::uint32_t x) {
     x ^= x >> 16;
@@ -131,7 +145,7 @@ public:
         touch_d_.assign(n, kInf);
         touch_s_.assign(n, 0.0f);
         touch_right_.assign(n, 0.0f);
-        touch_curv_.assign(n, 0.0f);
+        touch_shift_.assign(n, 0.0f);
         coarse_ = std::max(1, static_cast<int>(std::lround(kCoarseCellM / grid.cell_m)));
         coarse_res_ = (grid.res - 1) / coarse_ + 1;
     }
@@ -171,7 +185,7 @@ public:
         return ref / std::max(height_at(probe) - bed, ref);
     }
 
-    void record(const std::vector<glm::vec2>& axis, int k, float t);
+    void record(const std::vector<glm::vec2>& axis, const std::vector<float>& rate, int k, float t);
     void overbank(float dt_yr);
 
     Result finish(std::vector<meander::Cutoff> oxbows, std::vector<glm::vec2> axis, float t) {
@@ -187,7 +201,7 @@ public:
 
 private:
     void rasterize(const std::vector<glm::vec2>& axis, const std::vector<float>& s,
-                   const std::vector<float>& curv, int k);
+                   const std::vector<float>& shift, int k);
 
     Grid grid_;
     Valley valley_;
@@ -201,7 +215,7 @@ private:
     std::vector<float> touch_d_;
     std::vector<float> touch_s_;
     std::vector<float> touch_right_;   // desvío con signo (m, positivo a la derecha)
-    std::vector<float> touch_curv_;    // curvatura del eje en el punto más cercano (1/m)
+    std::vector<float> touch_shift_;   // tasa adimensional de migración en el punto más cercano
     std::vector<std::size_t> touched_;
     std::vector<std::size_t> prev_channel_;
     int coarse_ = 1;
@@ -210,7 +224,7 @@ private:
 };
 
 void Recorder::rasterize(const std::vector<glm::vec2>& axis, const std::vector<float>& s,
-                         const std::vector<float>& curv, int k) {
+                         const std::vector<float>& shift, int k) {
     const float reach = half_w_ + kBandWidths * 2.0f * half_w_;
     const int last = grid_.res - 1;
     touched_.clear();
@@ -245,13 +259,14 @@ void Recorder::rasterize(const std::vector<glm::vec2>& axis, const std::vector<f
                 touch_s_[i] = s[a] + t * seg;
                 const glm::vec2 off = c - (pa + t * ab);
                 touch_right_[i] = (off.x * ab.y - off.y * ab.x) / seg;
-                touch_curv_[i] = std::lerp(curv[a], curv[a + 1], t);
+                touch_shift_[i] = std::lerp(shift[a], shift[a + 1], t);
             }
         }
     }
 }
 
-void Recorder::record(const std::vector<glm::vec2>& axis, int k, float t) {
+void Recorder::record(const std::vector<glm::vec2>& axis, const std::vector<float>& rate, int k,
+                      float t) {
     std::vector<float> s(axis.size(), 0.0f);
     for (std::size_t i = 1; i < axis.size(); ++i) {
         s[i] = s[i - 1] + glm::length(axis[i] - axis[i - 1]);
@@ -262,16 +277,15 @@ void Recorder::record(const std::vector<glm::vec2>& axis, int k, float t) {
     const float top = valley_.bankfull(axis.front()) - p_.trench_depth_m;
     const float drop = valley_.bankfull(axis.front()) - valley_.bankfull(axis.back());
     const float bed_slope = s.back() > 0.0f ? drop / s.back() : 0.0f;
-    // Curvatura suavizada (la de tres nodos lleva el ruido del remuestreo).
-    const std::vector<float> raw = meander::curvature(axis);
-    std::vector<float> curv = raw;
+    // Tasa de migración suavizada (lleva el ruido del remuestreo del eje).
+    std::vector<float> shift = rate;
     for (int pass = 0; pass < 4; ++pass) {
-        const std::vector<float> prev = curv;
+        const std::vector<float> prev = shift;
         for (std::size_t i = 1; i + 1 < prev.size(); ++i) {
-            curv[i] = 0.25f * prev[i - 1] + 0.5f * prev[i] + 0.25f * prev[i + 1];
+            shift[i] = 0.25f * prev[i - 1] + 0.5f * prev[i] + 0.25f * prev[i + 1];
         }
     }
-    rasterize(axis, s, curv, k);
+    rasterize(axis, s, shift, k);
 
     std::vector<std::size_t> channel;
     for (const std::size_t i : touched_) {
@@ -281,11 +295,19 @@ void Recorder::record(const std::vector<glm::vec2>& axis, int k, float t) {
         }
         // Sección con el thalweg desplazado a la orilla exterior de la curva.
         const float n = std::clamp(touch_right_[i] / half_w_, -1.0f, 1.0f);
-        const float n0 = std::clamp(kThalwegShiftGain * 2.0f * half_w_ * touch_curv_[i],
-                                    -kThalwegShiftMax, kThalwegShiftMax);
+        const float n0 = std::clamp(kThalwegShiftGain * touch_shift_[i], -kThalwegShiftMax,
+                                    kThalwegShiftMax);
         const float r = n < n0 ? (n0 - n) / (n0 + 1.0f) : (n - n0) / (1.0f - n0);
-        z_[i] = top - bed_slope * touch_s_[i] + p_.trench_depth_m * r * r;
-        born_[i] = t;
+        const float bend = std::abs(n0) / kThalwegShiftMax;
+        const bool bar_side = n0 != 0.0f && (n < n0) == (n0 > 0.0f);
+        const float exponent = bar_side ? std::lerp(kBankExponent, kBarExponent, bend)
+                                        : kBankExponent;
+        const float rise = p_.trench_depth_m - (bar_side ? bend * p_.bar_below_bankfull_m : 0.0f);
+        z_[i] = top - bed_slope * touch_s_[i] + rise * std::pow(r, exponent);
+        const bool bank_face = r > kBankFaceR && !(bar_side && bend >= kBarSideMinBend);
+        if (!bank_face || born_[i] > t - 2.0f * p_.record_interval_yr) {
+            born_[i] = t;
+        }
         last_d_[i] = r * half_w_;
         chan_rec_[i] = k;
         channel.push_back(i);
@@ -375,7 +397,7 @@ Result simulate(const Grid& grid, std::vector<float> z0, const Valley& valley, c
     const int overbank_every =
         std::max(1, static_cast<int>(std::lround(p.overbank_interval_yr / mp.dt_yr)));
     const float t0 = channel.time_yr;
-    rec.record(channel.axis, 0, 0.0f);
+    rec.record(channel.axis, meander::migration_rate(channel.axis, mp), 0, 0.0f);
     for (int k = 1; k <= steps; ++k) {
         for (meander::Cutoff& c : meander::step(channel, mp, erodibility, disturbance)) {
             c.time_yr -= t0;
@@ -383,7 +405,7 @@ Result simulate(const Grid& grid, std::vector<float> z0, const Valley& valley, c
         }
         const float t = channel.time_yr - t0;
         if (k % record_every == 0) {
-            rec.record(channel.axis, k / record_every, t);
+            rec.record(channel.axis, meander::migration_rate(channel.axis, mp), k / record_every, t);
         }
         if (k % overbank_every == 0) {
             rec.overbank(static_cast<float>(overbank_every) * mp.dt_yr);

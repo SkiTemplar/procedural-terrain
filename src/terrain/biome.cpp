@@ -361,6 +361,10 @@ float bare_soil_fraction(const GroundLook& look, float dryness, float surface_ag
     return std::min(bare, kMaxBare);
 }
 
+float cover_succession(Biome b, float surface_age_yr, float stage_frac) noexcept {
+    return succession(surface_age_yr, biome_traits(b).succession_yr * stage_frac);
+}
+
 GroundLook ground_look(Biome b) noexcept {
     const BiomeTraits& t = biome_traits(b);
     return {t.grass_color, t.floor_color, t.litter_color, t.bare_soil,

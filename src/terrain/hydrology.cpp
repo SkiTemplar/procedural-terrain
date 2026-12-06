@@ -32,6 +32,16 @@ constexpr float kMaxGorgeCutM = 6.0f;
 // Altura sobre la lámina a partir de la cual una celda es orilla y no cauce
 // en un río aluvial en equilibrio (WorldRecipe::graded_rivers).
 constexpr float kGradedBankM = 0.3f;
+// Talud de reposo de la orilla aluvial (limo y arena): el corte vertical que
+// deja el tallado se desploma hasta él. Alcance del desplome desde el agua.
+constexpr float kBankReposeTan = 0.6f;
+constexpr int kBankCollapseCells = 12;
+constexpr int kBankCollapseIterations = 40;
+// Un lago de la llanura aluvial queda esto por encima de la lámina del río
+// vecino (la lluvia local lo sostiene sobre el freático) y una charca menor
+// que este tamaño no aguanta la estación seca.
+constexpr float kLakePerchM = 0.3f;
+constexpr int kMinTableLakeCells = 600;
 // Calado mínimo que el remanso deja sobre el lecho más hondo que el cauce
 // puede tallar (con 0.5 m la sección siempre lleva lámina, ver paso 3).
 constexpr float kBackwaterMinSheetM = 0.5f;
@@ -214,6 +224,182 @@ void apply_backwater(std::vector<float>& level, const Heightfield& hf,
                 if (j != kNone && level[j] != inf && sc + step_m(k) < length) {
                     stack.emplace_back(j, sc + step_m(k));
                 }
+            }
+        }
+    }
+}
+
+// Desplome de las orillas del río en equilibrio. El tallado del cauce deja
+// un corte vertical donde acaba (y en planta, el diente de la rejilla macro
+// de la que viene la orilla): donde una celda supera el talud de reposo sobre
+// una vecina, parte del exceso baja a ella (conserva volumen), como en un
+// desplome de ribera. Solo a kBankCollapseCells de la lámina del río.
+void collapse_banks(Heightfield& hf, const std::vector<float>& water_level,
+                    const std::vector<std::uint8_t>& lake) {
+    const int res = hf.resolution();
+    const float cell = hf.cell_size();
+    std::vector<float>& h = hf.data();
+    const auto inner = [res](int x, int z) {
+        return x >= 1 && z >= 1 && x < res - 1 && z < res - 1;
+    };
+    std::vector<int> dist(h.size(), -1);
+    std::vector<size_t> active;
+    for (size_t i = 0; i < h.size(); ++i) {
+        if (!std::isnan(water_level[i]) && !lake[i]) {
+            dist[i] = 0;
+            active.push_back(i);
+        }
+    }
+    for (size_t head = 0; head < active.size(); ++head) {
+        const size_t i = active[head];
+        if (dist[i] >= kBankCollapseCells) {
+            continue;
+        }
+        const int x = static_cast<int>(i % static_cast<size_t>(res));
+        const int z = static_cast<int>(i / static_cast<size_t>(res));
+        for (int n = 0; n < 8; ++n) {
+            const int nx = x + kDx[n];
+            const int nz = z + kDz[n];
+            if (!inner(nx, nz)) {
+                continue;
+            }
+            const size_t ni = static_cast<size_t>(nz) * static_cast<size_t>(res)
+                            + static_cast<size_t>(nx);
+            if (dist[ni] < 0) {
+                dist[ni] = dist[i] + 1;
+                active.push_back(ni);
+            }
+        }
+    }
+    std::vector<float> delta(h.size(), 0.0f);
+    for (int it = 0; it < kBankCollapseIterations; ++it) {
+        bool moved = false;
+        for (const size_t i : active) {
+            const int x = static_cast<int>(i % static_cast<size_t>(res));
+            const int z = static_cast<int>(i / static_cast<size_t>(res));
+            if (!inner(x, z)) {
+                continue;
+            }
+            float worst = 0.0f;
+            size_t to = i;
+            for (int n = 0; n < 8; ++n) {
+                const size_t j = static_cast<size_t>(z + kDz[n]) * static_cast<size_t>(res)
+                               + static_cast<size_t>(x + kDx[n]);
+                if (dist[j] < 0) {
+                    continue;
+                }
+                const float reach = cell * (kDx[n] != 0 && kDz[n] != 0 ? 1.4142f : 1.0f);
+                const float excess = h[i] - h[j] - kBankReposeTan * reach;
+                if (excess > worst) {
+                    worst = excess;
+                    to = j;
+                }
+            }
+            if (to != i) {
+                delta[i] -= 0.25f * worst;
+                delta[to] += 0.25f * worst;
+                moved = true;
+            }
+        }
+        if (!moved) {
+            break;
+        }
+        for (const size_t i : active) {
+            h[i] += delta[i];
+            delta[i] = 0.0f;
+        }
+    }
+}
+
+// Lagos de la llanura aluvial a la cota del freático. El aluvión es
+// permeable y el nivel de un meandro abandonado sigue al del río vecino: el
+// relleno de depresiones lo dejaba lleno hasta el vertedero, metros por
+// encima del cauce que tiene al lado. Cada lago baja a la lámina del río más
+// cercano (más kLakePerchM, lo que sostiene la lluvia); lo que queda en seco
+// deja de ser lago (cicatriz de meandro con suelo) y las charcas residuales
+// de menos de kMinTableLakeCells se purgan.
+void settle_lakes_on_water_table(const Heightfield& hf, Hydrology& out) {
+    const int res = hf.resolution();
+    const std::vector<float>& h = hf.data();
+    const auto inside = [res](int x, int z) { return x >= 0 && z >= 0 && x < res && z < res; };
+    const auto at = [res](int x, int z) {
+        return static_cast<size_t>(z) * static_cast<size_t>(res) + static_cast<size_t>(x);
+    };
+    // Lámina del río más cercano por frente de onda desde el agua del río.
+    std::vector<float> table(h.size(), std::numeric_limits<float>::quiet_NaN());
+    std::vector<size_t> queue;
+    for (size_t i = 0; i < h.size(); ++i) {
+        if (!std::isnan(out.water_level[i]) && !out.lake[i]) {
+            table[i] = out.water_level[i];
+            queue.push_back(i);
+        }
+    }
+    if (queue.empty()) {
+        return;
+    }
+    for (size_t head = 0; head < queue.size(); ++head) {
+        const size_t i = queue[head];
+        const int x = static_cast<int>(i % static_cast<size_t>(res));
+        const int z = static_cast<int>(i / static_cast<size_t>(res));
+        for (int n = 0; n < 8; ++n) {
+            const int nx = x + kDx[n];
+            const int nz = z + kDz[n];
+            if (inside(nx, nz) && std::isnan(table[at(nx, nz)])) {
+                table[at(nx, nz)] = table[i];
+                queue.push_back(at(nx, nz));
+            }
+        }
+    }
+    // Componentes de lago (8-conexas) con un predicado de pertenencia.
+    std::vector<std::uint8_t> seen(h.size(), 0);
+    std::vector<size_t> component;
+    const auto collect = [&](size_t start) {
+        component.assign(1, start);
+        seen[start] = 1;
+        for (size_t head = 0; head < component.size(); ++head) {
+            const size_t i = component[head];
+            const int x = static_cast<int>(i % static_cast<size_t>(res));
+            const int z = static_cast<int>(i / static_cast<size_t>(res));
+            for (int n = 0; n < 8; ++n) {
+                const int nx = x + kDx[n];
+                const int nz = z + kDz[n];
+                if (inside(nx, nz) && !seen[at(nx, nz)] && out.lake[at(nx, nz)]) {
+                    seen[at(nx, nz)] = 1;
+                    component.push_back(at(nx, nz));
+                }
+            }
+        }
+    };
+    const auto drain = [&](size_t i) {
+        out.lake[i] = 0;
+        out.water_level[i] = kNoWater;
+    };
+    for (size_t start = 0; start < h.size(); ++start) {
+        if (!out.lake[start] || seen[start]) {
+            continue;
+        }
+        collect(start);
+        float level = out.water_level[start];
+        for (const size_t i : component) {
+            level = std::min(level, table[i] + kLakePerchM);
+        }
+        for (const size_t i : component) {
+            if (h[i] >= level - 0.05f) {
+                drain(i);
+            } else {
+                out.water_level[i] = level;
+            }
+        }
+    }
+    std::fill(seen.begin(), seen.end(), std::uint8_t{0});
+    for (size_t start = 0; start < h.size(); ++start) {
+        if (!out.lake[start] || seen[start]) {
+            continue;
+        }
+        collect(start);
+        if (static_cast<int>(component.size()) < kMinTableLakeCells) {
+            for (const size_t i : component) {
+                drain(i);
             }
         }
     }
@@ -830,6 +1016,15 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
     // por el centro). Sin esto la orilla del agua era el festón de los discos
     // y quedaba cauce seco por debajo de la lámina.
     if (graded) {
+        collapse_banks(hf, out.water_level, out.lake);
+        // Lo que el desplome ha levantado sobre la lámina deja de ser agua.
+        for (size_t i = 0; i < out.water_level.size(); ++i) {
+            if (!std::isnan(out.water_level[i]) && !out.lake[i]
+                && hf.data()[i] >= out.water_level[i] - 0.05f) {
+                out.water_level[i] = kNoWater;
+                flood_reach[i] = 0.0f;
+            }
+        }
         std::queue<size_t> frontier;
         for (size_t i = 0; i < out.water_level.size(); ++i) {
             if (flood_reach[i] > 0.0f) {
@@ -860,6 +1055,10 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
                 frontier.push(ni);
             }
         }
+    }
+
+    if (graded) {
+        settle_lakes_on_water_table(hf, out);
     }
 
     // ---- Agua v2: cascadas y rápidos ----
@@ -997,7 +1196,12 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
             }
             // Bajo el nivel del mar manda el remanso: un estuario puede llevar
             // más de max_sheet de calado, pero su lámina nunca baja del mar.
-            const float upper = std::max(hf.data()[i] + max_sheet, cfg.sea_level);
+            // El río en equilibrio tampoco tiene tope: su lámina es horizontal
+            // a lo ancho del cauce y el calado es el de la sección (con tope,
+            // la lámina copiaba el lecho y quedaba inclinada de orilla a
+            // orilla, metros por debajo de la barra en el lado hondo).
+            const float upper = graded ? std::numeric_limits<float>::infinity()
+                                       : std::max(hf.data()[i] + max_sheet, cfg.sea_level);
             out.water_level[i] = std::max(
                 std::clamp(out.water_level[i], hf.data()[i] + min_sheet, upper),
                 cfg.sea_level);

@@ -19,6 +19,7 @@ namespace {
 
 // Celdas de margen sin árboles a cada lado de la lámina de agua (~7 m).
 constexpr int kRiparianCells = 3;
+constexpr float kOldSurfaceYr = 1.0e9f; // sin campo de edad: superficie antigua
 
 // ¿Hay lámina de agua (ríos, lagos) a kRiparianCells o menos de (x, z)?
 bool near_water(const std::vector<float>& water_level, int res, int x, int z) {
@@ -218,6 +219,7 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
         visuals.push_back(species_visual(static_cast<terrain::Species>(s)));
     }
     const bool has_biomes = data.biome.size() == data.material.size();
+    const bool alluvial = terrain::recipe_for(cfg.world).graded_rivers;
     const std::vector<float> riparian =
         has_biomes ? terrain::riparian_niche(data) : std::vector<float>{};
     const terrain::EcoClimate eco_climate = terrain::make_eco_climate(cfg);
@@ -308,6 +310,16 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                 tree_p *= traits.tree_density;
                 tuft_p *= traits.grass_cover;
                 bush_p += traits.shrub_density;
+            }
+            // Sucesión primaria sobre aluvión reciente: la barra recién
+            // depositada está desnuda, luego llega la hierba y después el
+            // matorral, bastante antes que el dosel (que ya limita la
+            // ecología con la misma edad de superficie).
+            if (vegetated && alluvial) {
+                const float age = field_nearest(data.surface_age_yr, data.litho_res, cfg.size_m,
+                                                hf.world_x(x), hf.world_z(z), kOldSurfaceYr);
+                tuft_p *= terrain::cover_succession(biome, age, terrain::kAlluvialHerbFrac);
+                bush_p *= terrain::cover_succession(biome, age, terrain::kAlluvialShrubFrac);
             }
             // Ribera despejada: un árbol a menos de kRiparianCells de la lámina
             // de agua tapaba con su copa (radio 3-5 m) un cauce de pocos metros

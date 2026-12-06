@@ -178,4 +178,15 @@ struct GroundLook {
 [[nodiscard]] float bare_soil_fraction(const GroundLook& look, float dryness,
                                        float surface_age_yr, float canopy) noexcept;
 
+// Un depósito aluvial reciente (barra de arena y limo) lo cierra la cubierta
+// herbácea en esta fracción del tiempo de sucesión del bioma, y el matorral
+// en esta otra: la hierba llega en pocos años, mucho antes que el dosel.
+inline constexpr float kAlluvialHerbFrac = 0.15f;
+inline constexpr float kAlluvialShrubFrac = 0.40f;
+
+// Avance [0, 1] de una etapa de la sucesión primaria sobre una superficie de
+// edad `surface_age_yr`: `stage_frac` es la fracción del tiempo de sucesión
+// del bioma que tarda esa etapa en cerrarse (1 = el dosel).
+[[nodiscard]] float cover_succession(Biome b, float surface_age_yr, float stage_frac) noexcept;
+
 } // namespace terrain

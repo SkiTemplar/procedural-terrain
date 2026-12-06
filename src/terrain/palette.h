@@ -45,6 +45,7 @@ private:
     float rock_span_ = 1.0f;
     bool volcanic_ = false;  // el mundo trae edad de superficie (roca volcánica)
     glm::vec3 world_sand_{0.0f}; // arena seca de la receta ({0} = de playa)
+    float herb_succession_frac_ = 1.0f; // etapa herbácea sobre aluvión reciente
 
     // Bilineal de un campo cuadrado res² que cubre el mapa (fallback si falta).
     float field_at(const std::vector<float>& field, int res, float wx, float wz,
@@ -56,6 +57,7 @@ private:
     float water_level_near(float wx, float wz) const; // NaN si no hay agua
     bool littoral_near(float wx, float wz) const;     // banda de oleaje
     float fresh_water_fraction(float wx, float wz) const; // lámina dulce cerca [0,1]
+    float wet_fringe(float y, float wx, float wz) const;  // franja mojada de ribera [0,1]
     glm::vec3 rock_base(float y, float climate, float cx, float cz) const;
     glm::vec3 rock(float y, float climate, float wx, float wz,
                    float cx, float cz) const;

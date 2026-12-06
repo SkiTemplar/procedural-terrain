@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace terrain {
 
@@ -43,6 +44,11 @@ constexpr float kConcavityFull = 0.08f; // concavidad que satura canal/arista
 constexpr float kReliefMinFrac = 0.6f;  // cota (× límite del bosque) desde la que se mide
 constexpr float kWetSandBandM = 0.9f; // m sobre el mar que moja el lavado de ola
 constexpr float kBankProbeM = 9.0f;   // paso de la sonda de lámina dulce de la ribera
+// Franja mojada de una ribera dulce: la capilaridad de la arena y el vaivén
+// de la lámina empapan el suelo hasta esta altura sobre el agua.
+constexpr float kWetBankM = 0.8f;
+constexpr glm::vec3 kWetSoilTint{0.66f, 0.62f, 0.56f}; // el suelo mojado oscurece
+constexpr float kWetProbeMinBare = 0.05f; // suelo desnudo desde el que se sondea el agua
 // Sombreado del suelo desnudo: el regolito suelto es algo más oscuro que la
 // roca fresca de la que sale.
 constexpr float kBareSoilShade = 0.92f;
@@ -166,6 +172,9 @@ Palette::Palette(const TerrainData& data)
     volcanic_ = data.config.world == WorldKind::Volcano && !data.surface_age_yr.empty();
     const auto sand = recipe_for(data.config.world).sand_rgb;
     world_sand_ = {sand[0], sand[1], sand[2]};
+    if (recipe_for(data.config.world).graded_rivers) {
+        herb_succession_frac_ = kAlluvialHerbFrac;
+    }
 }
 
 // Litología bilineal sobre el grid macro del LEM (mismo patrón que la luz
@@ -291,6 +300,22 @@ float Palette::fresh_water_fraction(float wx, float wz) const {
     return static_cast<float>(wet) / 9.0f;
 }
 
+// Suelo empapado junto al agua dulce: 1 a ras de la lámina más alta de la
+// sonda, 0 a kWetBankM por encima (o sin agua cerca).
+float Palette::wet_fringe(float y, float wx, float wz) const {
+    float level = -std::numeric_limits<float>::infinity();
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            const float wl = water_level_near(wx + kBankProbeM * static_cast<float>(dx),
+                                              wz + kBankProbeM * static_cast<float>(dz));
+            if (!std::isnan(wl)) {
+                level = std::max(level, wl);
+            }
+        }
+    }
+    return 1.0f - glm::clamp((y - level) / kWetBankM, 0.0f, 1.0f);
+}
+
 bool Palette::littoral_near(float wx, float wz) const {
     const auto& hf = data_->height;
     const auto& wave = data_->wave_energy;
@@ -377,7 +402,9 @@ glm::vec3 Palette::ground(Material m, float forest_density, float climate,
         // también en el suelo, no solo ausencia de árboles. Hierba y suelo
         // de bosque son los del bioma (pradera atlántica, pasto pajizo de
         // estepa, verde de selva), mezclados en el ecotono.
-        const GroundLook look = ground_look_at(*data_, cx, cz);
+        GroundLook look = ground_look_at(*data_, cx, cz);
+        // Sobre aluvión la hierba cierra el suelo mucho antes que el dosel.
+        look.succession_yr *= herb_succession_frac_;
         const float stand_density =
             forest_density * (1.0f - stand_gap(cx, cz, forest_density));
         c = glm::mix(look.grass, look.floor, stand_density);
@@ -403,7 +430,11 @@ glm::vec3 Palette::ground(Material m, float forest_density, float climate,
         const float bare =
             bare_soil_fraction(look, deficit, surface_age_at(cx, cz), forest_density);
         if (bare > 0.0f) {
-            c = glm::mix(c, rock_base(y, climate, cx, cz) * kBareSoilShade, bare);
+            glm::vec3 soil = rock_base(y, climate, cx, cz) * kBareSoilShade;
+            if (bare > kWetProbeMinBare) {
+                soil = glm::mix(soil, soil * kWetSoilTint, wet_fringe(y, wx, wz));
+            }
+            c = glm::mix(c, soil, bare);
         }
     } else if (m == Material::Sand) {
         // Arena de ribera (limo y arena fina húmedos junto a un cauce): parda
@@ -415,6 +446,9 @@ glm::vec3 Palette::ground(Material m, float forest_density, float climate,
             ? 0.0f
             : glm::smoothstep(0.0f, 0.45f, fresh_water_fraction(wx, wz));
         c = glm::mix(beach_sand(y, climate), kBankSilt, silt_k);
+        if (silt_k > 0.0f) {
+            c = glm::mix(c, c * kWetSoilTint, wet_fringe(y, wx, wz));
+        }
     } else if (m == Material::Rock) {
         c = rock(y, climate, wx, wz, cx, cz);
     } else if (m == Material::Gravel && !littoral_near(wx, wz)) {

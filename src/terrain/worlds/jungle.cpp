@@ -67,6 +67,14 @@ constexpr float kHistoryYr = 6000.0f;
 // La barra de punta crece hasta cerca de cauce lleno (es la que construye la
 // llanura): queda por encima de la lámina de aguas medias.
 constexpr float kBarBelowBankfullM = 1.0f;
+// Calado de cauce lleno de la sección: el calado medio de régimen de un río
+// de este caudal (~5000 m³/s de cauce lleno). La lámina de aguas medias queda
+// unos metros por debajo de las barras y asoman playas en las curvas.
+constexpr float kTrenchDepthM = 6.5f;
+// Calado del eje de un meandro recién abandonado (la poza de la curva, algo
+// más honda que el calado medio): con el freático a la cota del río, es lo
+// que tarda en colmatarse lo que decide cuántos lagos en herradura quedan.
+constexpr float kOxbowDepthM = 8.0f;
 // Colmatación por desbordamiento de un río de aguas blancas (mucha carga en
 // suspensión): un meandro abandonado pierde la mitad de su calado en uno o
 // dos siglos y es una cicatriz con bosque en unos quinientos años (Ucayali,
@@ -207,6 +215,8 @@ floodplain::Params history_params(std::uint32_t seed) {
     fp.duration_yr = kHistoryYr;
     fp.record_interval_yr = kMeanderDtYr;
     fp.bar_below_bankfull_m = kBarBelowBankfullM;
+    fp.trench_depth_m = kTrenchDepthM;
+    fp.thalweg_depth_m = kOxbowDepthM;
     fp.overbank_rate_per_yr = kOverbankRatePerYr;
     fp.overbank_far_fraction = kOverbankFarFraction;
     return fp;

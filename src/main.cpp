@@ -660,6 +660,40 @@ void print_water_report(const terrain::TerrainData& data) {
 
 // Dump de verificación de costa (criterio §7-A del plan): mapa de materiales
 // con lámina de agua y mapa de energía de oleaje, sin abrir ventana.
+// Sección transversal de diagnóstico: con PT_SECCION="x0,z0,x1,z1,n" en el
+// entorno imprime n muestras de cota, lámina, lago y material entre los dos
+// puntos (coordenadas de mundo, m). Sirve para medir el perfil de una orilla.
+void print_section(const terrain::TerrainData& data) {
+    const char* spec = std::getenv("PT_SECCION");
+    if (spec == nullptr) {
+        return;
+    }
+    float x0 = 0.0f;
+    float z0 = 0.0f;
+    float x1 = 0.0f;
+    float z1 = 0.0f;
+    int count = 0;
+    if (std::sscanf(spec, "%f,%f,%f,%f,%d", &x0, &z0, &x1, &z1, &count) != 5 || count < 2) {
+        std::cerr << "PT_SECCION mal formada: " << spec << std::endl;
+        return;
+    }
+    const auto& hf = data.height;
+    const int res = hf.resolution();
+    const float half = hf.size() * 0.5f;
+    std::cout << "--- seccion (dist m, cota, lamina, lago, material) ---" << std::endl;
+    for (int k = 0; k < count; ++k) {
+        const float t = static_cast<float>(k) / static_cast<float>(count - 1);
+        const float wx = std::lerp(x0, x1, t);
+        const float wz = std::lerp(z0, z1, t);
+        const int x = std::clamp(static_cast<int>(std::round((wx + half) / hf.cell_size())), 0, res - 1);
+        const int z = std::clamp(static_cast<int>(std::round((wz + half) / hf.cell_size())), 0, res - 1);
+        const size_t i = static_cast<size_t>(z) * static_cast<size_t>(res) + static_cast<size_t>(x);
+        std::cout << "  " << t * std::hypot(x1 - x0, z1 - z0) << " " << hf.data()[i] << " "
+                  << data.hydrology.water_level[i] << " " << int(data.hydrology.lake[i]) << " "
+                  << static_cast<int>(data.material[i]) << std::endl;
+    }
+}
+
 int dump_costa(const std::string& prefix, const terrain::TerrainConfig& cfg) {
     // Cada fase con el tiempo transcurrido desde el arranque: el coste de una
     // fase es la diferencia con la siguiente.
@@ -676,6 +710,7 @@ int dump_costa(const std::string& prefix, const terrain::TerrainConfig& cfg) {
     }
     const int res = data.height.resolution();
     const size_t n = data.material.size();
+    print_section(data);
 
     std::vector<glm::u8vec3> img(n);
     const auto to8 = [](const glm::vec3& c) {
