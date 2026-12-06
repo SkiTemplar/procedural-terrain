@@ -1,0 +1,186 @@
+// Tests de T3 (agua): tiempo de viaje de la ola hasta la orilla (eikonal con
+// la celeridad lineal) y cinta de los ríos sobre el eje suavizado. Mundos
+// sintéticos pequeños: cada test aísla una propiedad física o geométrica.
+#include "terrain/generator.h"
+#include "terrain/river_ribbon.h"
+#include "terrain/shore_waves.h"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <vector>
+
+namespace {
+
+constexpr float kPeriod = terrain::kShoreWavePeriodS;
+
+// Integral de dx/c(h) a lo largo de un perfil de calado h(x) = slope·x.
+float analytic_travel(float slope, float distance_m) {
+    const int steps = 4000;
+    const float dx = distance_m / static_cast<float>(steps);
+    float t = 0.0f;
+    for (int i = 0; i < steps; ++i) {
+        const float x = (static_cast<float>(i) + 0.5f) * dx;
+        t += dx / terrain::wave_celerity(slope * x, kPeriod);
+    }
+    return t;
+}
+
+} // namespace
+
+TEST(OleajeCosta, CeleridadTieneLosLimitesDeAguasProfundasYSomeras) {
+    const float deep = 9.81f * kPeriod / 6.2831853f;
+    EXPECT_NEAR(terrain::wave_celerity(500.0f, kPeriod), deep, 0.02f * deep);
+    const float shallow = std::sqrt(9.81f * 0.2f);
+    EXPECT_NEAR(terrain::wave_celerity(0.2f, kPeriod), shallow, 0.03f * shallow);
+    // Monótona: la ola se frena al subir el fondo.
+    EXPECT_LT(terrain::wave_celerity(1.0f, kPeriod), terrain::wave_celerity(4.0f, kPeriod));
+}
+
+TEST(OleajeCosta, TiempoDeViajeEnPlayaPlanaSigueLaIntegralDeLaCeleridad) {
+    // Playa recta: tierra en x < 20, fondo con pendiente 1:30 mar adentro.
+    constexpr int kRes = 128;
+    constexpr float kCellM = 4.0f;
+    constexpr float kSlope = 1.0f / 30.0f;
+    std::vector<float> depth(static_cast<std::size_t>(kRes) * kRes);
+    for (int z = 0; z < kRes; ++z) {
+        for (int x = 0; x < kRes; ++x) {
+            depth[static_cast<std::size_t>(z) * kRes + x] =
+                kSlope * kCellM * (static_cast<float>(x) - 20.0f);
+        }
+    }
+    const std::vector<float> tau = terrain::wave_travel_time(depth, kRes, kCellM, kPeriod);
+    const int z = kRes / 2;
+    EXPECT_FLOAT_EQ(tau[static_cast<std::size_t>(z) * kRes + 10], 0.0f) << "tierra";
+    float prev = 0.0f;
+    for (int x = 21; x < 60; ++x) {
+        const float t = tau[static_cast<std::size_t>(z) * kRes + x];
+        if (t >= terrain::kShoreTravelCapS) {
+            break; // más allá del tope manda el mar abierto
+        }
+        EXPECT_GT(t, prev) << "τ crece mar adentro en x = " << x;
+        prev = t;
+    }
+    EXPECT_GT(prev, 20.0f) << "el tope cortó demasiado cerca de la orilla";
+    for (const int x : {30, 45, 60}) {
+        const float d = kCellM * static_cast<float>(x - 20);
+        const float expected = analytic_travel(kSlope, d);
+        const float got = tau[static_cast<std::size_t>(z) * kRes + x];
+        if (expected < terrain::kShoreTravelCapS) {
+            EXPECT_NEAR(got, expected, 0.08f * expected) << "x = " << x;
+        }
+    }
+}
+
+TEST(OleajeCosta, FrentesAlrededorDeUnIsloteSonCircularesYSeAcotan) {
+    // Islote redondo en un fondo de 4 m: las isócronas deben ser círculos
+    // (vecindad de 16 sin sesgo de rejilla) y el mar lejano queda en el tope.
+    constexpr int kRes = 160;
+    constexpr float kCellM = 3.0f;
+    constexpr float kRadius = 10.0f; // celdas
+    const float c = kRes * 0.5f;
+    std::vector<float> depth(static_cast<std::size_t>(kRes) * kRes, 4.0f);
+    for (int z = 0; z < kRes; ++z) {
+        for (int x = 0; x < kRes; ++x) {
+            const float r = std::hypot(static_cast<float>(x) - c, static_cast<float>(z) - c);
+            if (r < kRadius) {
+                depth[static_cast<std::size_t>(z) * kRes + x] = -1.0f;
+            }
+        }
+    }
+    const std::vector<float> tau = terrain::wave_travel_time(depth, kRes, kCellM, kPeriod);
+    const float ring = kRadius + 25.0f;
+    float lo = std::numeric_limits<float>::max();
+    float hi = 0.0f;
+    for (int a = 0; a < 32; ++a) {
+        const float ang = 6.2831853f * static_cast<float>(a) / 32.0f;
+        const int x = static_cast<int>(std::lround(c + ring * std::cos(ang)));
+        const int z = static_cast<int>(std::lround(c + ring * std::sin(ang)));
+        const float t = tau[static_cast<std::size_t>(z) * kRes + x];
+        lo = std::min(lo, t);
+        hi = std::max(hi, t);
+    }
+    EXPECT_LT((hi - lo) / hi, 0.06f) << "anisotropía de los frentes: " << lo << " .. " << hi;
+    const float expected = 25.0f * kCellM / terrain::wave_celerity(4.0f, kPeriod);
+    EXPECT_NEAR(0.5f * (lo + hi), expected, 0.1f * expected);
+    EXPECT_FLOAT_EQ(tau[0], terrain::kShoreTravelCapS) << "mar abierto fuera del tope";
+}
+
+namespace {
+
+// Río en escalera D8 a lo largo de la recta z = 40 + x/2 (pasos ortogonal +
+// diagonal alternos), con lámina en un disco de una celda alrededor de cada
+// celda de eje y caudal creciente aguas abajo (+x).
+terrain::TerrainData staircase_river() {
+    constexpr int kRes = 96;
+    terrain::TerrainData data;
+    data.height = terrain::Heightfield(kRes, 2.5f * static_cast<float>(kRes - 1));
+    data.config.sea_level = -50.0f;
+    // Umbral escalado a 96²: ~17.6 celdas; solo el eje (caudal ≥ 1000) es río.
+    data.config.river_flow_threshold = 2000.0f;
+    const auto n = static_cast<std::size_t>(kRes) * kRes;
+    auto& hydro = data.hydrology;
+    hydro.water_level.assign(n, std::numeric_limits<float>::quiet_NaN());
+    hydro.flow.assign(n, 1.0f);
+    hydro.lake.assign(n, 0);
+    hydro.whitewater.assign(n, 0);
+    for (std::size_t i = 0; i < n; ++i) {
+        data.height.data()[i] = 10.0f;
+    }
+    for (int x = 4; x < kRes - 4; ++x) {
+        const int z = 20 + (x + 1) / 2;
+        const float level = 8.0f - 0.01f * static_cast<float>(x);
+        for (int dz = -1; dz <= 1; ++dz) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                const std::size_t j = static_cast<std::size_t>(z + dz) * kRes + (x + dx);
+                hydro.water_level[j] = std::isnan(hydro.water_level[j])
+                    ? level : std::min(hydro.water_level[j], level);
+                data.height.data()[j] = std::min(data.height.data()[j], level - 0.5f);
+            }
+        }
+        hydro.flow[static_cast<std::size_t>(z) * kRes + x] = 1000.0f + 100.0f * static_cast<float>(x);
+    }
+    return data;
+}
+
+} // namespace
+
+TEST(CintaRio, ElEjeSuavizadoBorraElZigzagDeLaRejilla) {
+    const terrain::TerrainData data = staircase_river();
+    const terrain::RiverRibbon ribbon = terrain::compute_river_ribbon(data);
+    const int res = data.height.resolution();
+    const float cell = data.height.cell_size();
+    // Distancia de cada celda de eje a la recta media z = 20.25 + x/2 frente
+    // a su desvío respecto al eje suavizado: si el suavizado ha borrado el
+    // zigzag, el eje es esa recta y los dos valores coinciden.
+    float worst = 0.0f;
+    float raw_worst = 0.0f;
+    for (int x = 20; x < res - 20; ++x) {
+        const int z = 20 + (x + 1) / 2;
+        const std::size_t i = static_cast<std::size_t>(z) * res + x;
+        ASSERT_GT(ribbon.half_width_m[i], 0.0f) << "celda de eje sin cinta en x = " << x;
+        const float ideal = (static_cast<float>(z) - (20.25f + 0.5f * static_cast<float>(x)))
+                          / std::sqrt(1.25f) * cell;
+        raw_worst = std::max(raw_worst, std::abs(ideal));
+        worst = std::max(worst, std::abs(std::abs(ribbon.lateral_m[i]) - std::abs(ideal)));
+    }
+    EXPECT_GT(raw_worst, 0.2f * cell) << "el caso no tiene zigzag";
+    EXPECT_LT(worst, 0.06f * cell) << "el eje suavizado no sigue la recta del cauce";
+}
+
+TEST(CintaRio, LagosYCeldasSecasNoLlevanCinta) {
+    terrain::TerrainData data = staircase_river();
+    const int res = data.height.resolution();
+    const std::size_t lake_cell = static_cast<std::size_t>(70) * res + 10;
+    data.hydrology.water_level[lake_cell] = 9.0f;
+    data.hydrology.lake[lake_cell] = 1;
+    const terrain::RiverRibbon ribbon = terrain::compute_river_ribbon(data);
+    EXPECT_FLOAT_EQ(ribbon.half_width_m[lake_cell], 0.0f);
+    EXPECT_FLOAT_EQ(ribbon.half_width_m[static_cast<std::size_t>(5) * res + 80], 0.0f);
+    // La cinta nunca pasa del semiancho tallado (una celda como mínimo).
+    for (const float w : ribbon.half_width_m) {
+        EXPECT_LE(w, std::max(data.height.cell_size(), 1.0f) * 0.95f + 1e-4f);
+    }
+}

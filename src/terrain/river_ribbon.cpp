@@ -1,0 +1,249 @@
+#include "terrain/river_ribbon.h"
+
+#include "terrain/hydraulic_geometry.h"
+
+#include <glm/geometric.hpp>
+#include <glm/vec2.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <deque>
+#include <limits>
+
+namespace terrain {
+
+namespace {
+
+constexpr int kDx[8] = {-1, 0, 1, -1, 1, -1, 0, 1};
+constexpr int kDz[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
+constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
+// Tramo para la pendiente de la lámina (celdas a cada lado del eje).
+constexpr int kSlopeReachCells = 8;
+
+// Grafo del eje: celdas con lámina de río (no lago) y caudal de río. La
+// receptora es la vecina de más caudal entre las que tienen más que la
+// propia (el caudal solo crece aguas abajo); el donante principal, la celda
+// de más caudal que la tiene por receptora.
+struct AxisGraph {
+    std::vector<std::size_t> cell;        // índice de muestra por nodo
+    std::vector<std::uint32_t> node_of;   // por muestra: nodo o kNone
+    std::vector<std::uint32_t> receiver;
+    std::vector<std::uint32_t> donor;
+};
+
+bool river_water(const TerrainData& data, std::size_t i) {
+    const auto& hydro = data.hydrology;
+    return !std::isnan(hydro.water_level[i]) && !hydro.lake[i]
+        && hydro.water_level[i] > data.config.sea_level + 0.05f;
+}
+
+AxisGraph build_axis(const TerrainData& data) {
+    const int res = data.height.resolution();
+    const auto& flow = data.hydrology.flow;
+    const float threshold = data.config.river_flow_threshold
+                          * static_cast<float>(res) * static_cast<float>(res)
+                          / (1024.0f * 1024.0f);
+    AxisGraph g;
+    g.node_of.assign(flow.size(), kNone);
+    for (std::size_t i = 0; i < flow.size(); ++i) {
+        if (flow[i] >= threshold && river_water(data, i)) {
+            g.node_of[i] = static_cast<std::uint32_t>(g.cell.size());
+            g.cell.push_back(i);
+        }
+    }
+    g.receiver.assign(g.cell.size(), kNone);
+    g.donor.assign(g.cell.size(), kNone);
+    for (std::size_t k = 0; k < g.cell.size(); ++k) {
+        const std::size_t i = g.cell[k];
+        const int x = static_cast<int>(i % static_cast<std::size_t>(res));
+        const int z = static_cast<int>(i / static_cast<std::size_t>(res));
+        float best = flow[i];
+        for (int d = 0; d < 8; ++d) {
+            const int nx = x + kDx[d];
+            const int nz = z + kDz[d];
+            if (nx < 0 || nz < 0 || nx >= res || nz >= res) {
+                continue;
+            }
+            const std::size_t j = static_cast<std::size_t>(nz) * res + nx;
+            if (g.node_of[j] != kNone && flow[j] > best) {
+                best = flow[j];
+                g.receiver[k] = g.node_of[j];
+            }
+        }
+    }
+    for (std::size_t k = 0; k < g.cell.size(); ++k) {
+        const std::uint32_t r = g.receiver[k];
+        if (r != kNone && (g.donor[r] == kNone || flow[g.cell[k]] > flow[g.cell[g.donor[r]]])) {
+            g.donor[r] = static_cast<std::uint32_t>(k);
+        }
+    }
+    return g;
+}
+
+// Difusión del eje a lo largo de su cadena: borra los quiebros de 45° del D8
+// sin mezclar ríos (cada nodo solo ve a su receptora y a su donante
+// principal; el afluente se ancla en la celda de confluencia).
+std::vector<glm::vec2> smooth_axis(const TerrainData& data, const AxisGraph& g) {
+    const auto& hf = data.height;
+    const int res = hf.resolution();
+    const float max_shift = kRibbonMaxShift * hf.cell_size();
+    std::vector<glm::vec2> p0(g.cell.size());
+    for (std::size_t k = 0; k < g.cell.size(); ++k) {
+        const int x = static_cast<int>(g.cell[k] % static_cast<std::size_t>(res));
+        const int z = static_cast<int>(g.cell[k] / static_cast<std::size_t>(res));
+        p0[k] = {hf.world_x(x), hf.world_z(z)};
+    }
+    std::vector<glm::vec2> p = p0;
+    std::vector<glm::vec2> next(p.size());
+    for (int pass = 0; pass < kRibbonSmoothPasses; ++pass) {
+        for (std::size_t k = 0; k < p.size(); ++k) {
+            const std::uint32_t r = g.receiver[k];
+            const std::uint32_t d = g.donor[k];
+            if (r == kNone || d == kNone) {
+                next[k] = p[k]; // nacimiento o salida: extremo fijo
+                continue;
+            }
+            glm::vec2 q = 0.25f * p[r] + 0.5f * p[k] + 0.25f * p[d];
+            const glm::vec2 shift = q - p0[k];
+            const float len = glm::length(shift);
+            if (len > max_shift) {
+                q = p0[k] + shift * (max_shift / len);
+            }
+            next[k] = q;
+        }
+        std::swap(p, next);
+    }
+    return p;
+}
+
+// Semiancho de la lámina en un nodo del eje: anchura de cauce lleno con la
+// pendiente de la lámina en ±kSlopeReachCells, la fracción de llenado y el
+// tope del semiancho tallado (con su suelo de una celda).
+float node_half_width(const TerrainData& data, const AxisGraph& g, std::size_t k) {
+    const float cell = data.height.cell_size();
+    const auto& wl = data.hydrology.water_level;
+    std::uint32_t up = static_cast<std::uint32_t>(k);
+    std::uint32_t down = up;
+    int n_up = 0;
+    int n_down = 0;
+    while (n_up < kSlopeReachCells && g.donor[up] != kNone) {
+        up = g.donor[up];
+        ++n_up;
+    }
+    while (n_down < kSlopeReachCells && g.receiver[down] != kNone) {
+        down = g.receiver[down];
+        ++n_down;
+    }
+    const float span = std::max(static_cast<float>(n_up + n_down), 1.0f) * cell;
+    const float slope = std::max(0.0f, wl[g.cell[up]] - wl[g.cell[down]]) / span;
+    const float q_bf = hydraulics::bankfull_discharge_m3s(data.hydrology.flow[g.cell[k]]
+                                                          * cell * cell);
+    const float w_bf = hydraulics::bankfull_width_m(q_bf, slope);
+    const float carved = 0.95f * std::max(cell, 0.5f * w_bf);
+    return std::min(std::max(kRibbonFillFrac * 0.5f * w_bf, kRibbonMinHalfM), carved);
+}
+
+// Distancia con signo al tramo a→b (positivo a la izquierda de a→b) y su
+// valor absoluto.
+glm::vec2 signed_offset(glm::vec2 p, glm::vec2 a, glm::vec2 b) {
+    const glm::vec2 ab = b - a;
+    const float len2 = std::max(glm::dot(ab, ab), 1e-6f);
+    const float t = std::clamp(glm::dot(p - a, ab) / len2, 0.0f, 1.0f);
+    const glm::vec2 d = p - (a + t * ab);
+    const float side = ab.x * d.y - ab.y * d.x >= 0.0f ? 1.0f : -1.0f;
+    const float dist = glm::length(d);
+    return {side * dist, dist};
+}
+
+} // namespace
+
+RiverRibbon compute_river_ribbon(const TerrainData& data) {
+    const auto& hf = data.height;
+    const int res = hf.resolution();
+    const std::size_t n = hf.data().size();
+    RiverRibbon out;
+    out.lateral_m.assign(n, 0.0f);
+    out.half_width_m.assign(n, 0.0f);
+    if (data.hydrology.water_level.size() != n || res < 3) {
+        return out;
+    }
+    const AxisGraph g = build_axis(data);
+    if (g.cell.empty()) {
+        return out;
+    }
+    const std::vector<glm::vec2> axis = smooth_axis(data, g);
+    std::vector<float> half(g.cell.size());
+    for (std::size_t k = 0; k < g.cell.size(); ++k) {
+        half[k] = node_half_width(data, g, k);
+    }
+
+    // Cada muestra de río (y su anillo de orilla seca, que también es vértice
+    // de la malla) hereda el nodo de eje más cercano por BFS: FIFO en orden de
+    // fila, determinista.
+    std::vector<std::uint32_t> source(n, kNone);
+    std::deque<std::size_t> queue;
+    for (std::size_t k = 0; k < g.cell.size(); ++k) {
+        source[g.cell[k]] = static_cast<std::uint32_t>(k);
+        queue.push_back(g.cell[k]);
+    }
+    while (!queue.empty()) {
+        const std::size_t i = queue.front();
+        queue.pop_front();
+        if (!river_water(data, i)) {
+            continue; // la orilla seca recibe nodo pero no lo propaga
+        }
+        const int x = static_cast<int>(i % static_cast<std::size_t>(res));
+        const int z = static_cast<int>(i / static_cast<std::size_t>(res));
+        for (int d = 0; d < 8; ++d) {
+            const int nx = x + kDx[d];
+            const int nz = z + kDz[d];
+            if (nx < 0 || nz < 0 || nx >= res || nz >= res) {
+                continue;
+            }
+            const std::size_t j = static_cast<std::size_t>(nz) * res + nx;
+            if (source[j] != kNone || data.hydrology.lake[j]) {
+                continue;
+            }
+            source[j] = source[i];
+            queue.push_back(j);
+        }
+    }
+
+    for (std::size_t i = 0; i < n; ++i) {
+        // Lagos y remanso a cota de mar se pintan enteros.
+        const bool other_water = !std::isnan(data.hydrology.water_level[i]) && !river_water(data, i);
+        if (source[i] == kNone || other_water) {
+            continue;
+        }
+        const int x = static_cast<int>(i % static_cast<std::size_t>(res));
+        const int z = static_cast<int>(i / static_cast<std::size_t>(res));
+        const glm::vec2 p{hf.world_x(x), hf.world_z(z)};
+        // Tramos del eje alrededor del nodo fuente, aguas arriba y abajo.
+        std::uint32_t k = source[i];
+        for (int s = 0; s < kRibbonSearchSteps && g.donor[k] != kNone; ++s) {
+            k = g.donor[k];
+        }
+        float best = std::numeric_limits<float>::max();
+        float lateral = 0.0f;
+        float width = half[source[i]];
+        for (int s = 0; s < 2 * kRibbonSearchSteps && g.receiver[k] != kNone; ++s) {
+            const std::uint32_t r = g.receiver[k];
+            const glm::vec2 o = signed_offset(p, axis[k], axis[r]);
+            if (o.y < best) {
+                best = o.y;
+                lateral = o.x;
+                width = 0.5f * (half[k] + half[r]);
+            }
+            k = r;
+        }
+        if (best == std::numeric_limits<float>::max()) {
+            continue; // nodo aislado sin tramo: lámina entera
+        }
+        out.lateral_m[i] = lateral;
+        out.half_width_m[i] = width;
+    }
+    return out;
+}
+
+} // namespace terrain
