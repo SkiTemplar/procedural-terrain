@@ -278,7 +278,10 @@ Biome classify_biome(const BiomeClimate& c) noexcept {
         return tropical_biome(ai);
     }
     if (growing_months(c.warm_month_c, c.annual_range_c) < kBorealMonths) {
-        return ai < kSteppeAi ? Biome::Steppe : Biome::Boreal;
+        if (ai < kSteppeAi) {
+            return Biome::Steppe;
+        }
+        return ai < kWoodlandAi ? Biome::Woodland : Biome::Boreal;
     }
     return temperate_biome(ai, cold_month);
 }

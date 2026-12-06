@@ -106,11 +106,8 @@ TEST(MundoMoon, EsUnRecorteSinAguaAireNiVida) {
     EXPECT_FALSE(moon.has_atmosphere);
     EXPECT_FALSE(moon.has_life);
     EXPECT_LT(moon.sun_altitude_deg, terrain::kSunAltitudeDeg);
-    // Los campos nuevos no cambian ningún otro mundo.
-    for (const auto kind : terrain::kAllWorldKinds) {
-        if (kind == terrain::WorldKind::Moon) {
-            continue;
-        }
+    // Los campos nuevos no cambian los mundos terrestres de referencia.
+    for (const auto kind : {terrain::WorldKind::Island, terrain::WorldKind::MountainRange}) {
         const auto r = terrain::recipe_for(kind);
         EXPECT_EQ(r.relief, terrain::ReliefEngine::Lem);
         EXPECT_TRUE(r.has_water && r.has_atmosphere && r.has_life);

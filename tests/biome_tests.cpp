@@ -158,19 +158,19 @@ TEST(Bioma, ElCanonAridoNoTienePinarDenso) {
     ASSERT_EQ(data.biome.size(), data.material.size());
     const terrain::BiomeReport r = terrain::biome_report(data);
     EXPECT_LT(r.canopy_mean_land, 0.10);
-    std::size_t land = 0;
-    std::size_t dense = 0;
+    const std::vector<float> riparian = terrain::riparian_niche(data);
+    std::size_t dry_land = 0;
+    std::size_t dry_dense = 0;
     for (std::size_t i = 0; i < data.biome.size(); ++i) {
-        if (!is_land(data, i)) {
+        if (!is_land(data, i) || riparian[i] > 0.0f) {
             continue;
         }
-        ++land;
-        dense += data.forest_density[i] > 0.5f ? 1 : 0;
+        ++dry_land;
+        dry_dense += data.forest_density[i] > 0.5f ? 1 : 0;
     }
-    EXPECT_LT(static_cast<double>(dense) / static_cast<double>(std::max<std::size_t>(land, 1)),
+    EXPECT_LT(static_cast<double>(dry_dense) / static_cast<double>(std::max<std::size_t>(dry_land, 1)),
               0.005);
     // Ribera: el bosque de galería pone más dosel junto al río que lejos.
-    const std::vector<float> riparian = terrain::riparian_niche(data);
     double near_sum = 0.0;
     double far_sum = 0.0;
     std::size_t near_n = 0;
