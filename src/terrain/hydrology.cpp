@@ -369,9 +369,11 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
     // fantasma a lo largo de todos los ríos.
     filled = fill_depressions(hf);
 
-    // Lagos: donde el relleno superó el suelo original.
+    // Lagos: donde el relleno superó el suelo original (si el suelo del mundo
+    // retiene el agua: el volcánico joven la infiltra).
+    const bool lakes = recipe_for(cfg.world).surface_lakes;
     for (size_t i = 0; i < filled.size(); ++i) {
-        if (filled[i] > hf.data()[i] + kLakeEpsilon && filled[i] > cfg.sea_level) {
+        if (lakes && filled[i] > hf.data()[i] + kLakeEpsilon && filled[i] > cfg.sea_level) {
             out.water_level[i] = filled[i];
         }
     }

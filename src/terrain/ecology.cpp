@@ -100,6 +100,10 @@ constexpr float kMaxSnowSlope = 1.15f;  // ~49°: la nieve no agarra
 // mediana en tierra es ~0.4-0.55 y el p90 ~0.75-1.0.
 constexpr float kSoilProdMax = 2.0f;
 constexpr float kSoilScaleM = 0.5f;  // H0
+// Ritmo de formación de suelo sobre roca volcánica fresca a producción
+// máxima (clima templado húmedo): ~0.1 m en 500 años, ~0.5 m en 5000.
+constexpr float kPedogenesisMPerYr = 2.0e-4f;
+constexpr float kAlluviumBuildYr = 500.0f;  // tiempo de formar una ribera con suelo
 // En laderas con suelo E ∝ −∇²z (Roering 1999): la convexidad de ladera
 // (~50 m, no la de surco) acelera la denudación de crestas y espolones; las
 // vaguadas acumulan coluvión.
@@ -242,11 +246,19 @@ float soil_thickness(const EcoInputs& in, const EcoClimate& climate,
         kSoilProdMax * (0.45f + 0.55f * smooth01(0.0f, kTreelineIsothermC, t_air));
     const float e = std::max(in.denudation, 0.0f)
                   * glm::clamp(1.0f + kCurvGain * in.convexity, 0.2f, 3.0f);
-    const float regolith =
+    float regolith =
         e < p0 ? kSoilScaleM * std::log(p0 / std::max(e, 0.01f)) : 0.0f;
+    // Superficie joven: sin denudación, dH/dt = P·exp(−H/H0) integra a
+    // H(t) = H0·ln(1 + P·t/H0); el equilibrio es solo el techo.
+    const float p_rate = kPedogenesisMPerYr * p0 / kSoilProdMax;
+    regolith = std::min(regolith,
+                        kSoilScaleM * std::log1p(p_rate * in.surface_age_yr / kSoilScaleM));
     const float retention = 1.0f - smooth01(0.75f * climate.rock_slope,
                                             1.05f * climate.rock_slope, in.slope);
-    return (regolith + std::max(in.alluvium_m, 0.0f)) * retention;
+    // El aluvión y el depósito de ribera sobre una superficie joven no pueden
+    // ser más antiguos que ella: se acumulan en siglos.
+    const float settled = std::min(in.surface_age_yr / kAlluviumBuildYr, 1.0f);
+    return (regolith + std::max(in.alluvium_m, 0.0f) * settled) * retention;
 }
 
 // Balance hídrico anual: lluvia frente a PET (Thornthwaite, modulada por la
@@ -614,6 +626,16 @@ EcoInputs EcoProbe::inputs_at(int x, int z) const {
     in.convexity = convexity_at(x, z);
     in.denudation = grid_at(denudation_, d.litho_res, x, z, 0.0f);
     in.alluvium_m = grid_at(d.lem_stats.alluvium_m, d.litho_res, x, z, 0.0f);
+    // La edad es categórica (cada superficie tiene su fecha): vecino más
+    // cercano. Interpolada, el margen de una colada joven heredaba la edad
+    // media con la superficie vieja de al lado y criaba bosque.
+    const int ares = d.litho_res;
+    if (ares >= 2 && d.surface_age_yr.size() == static_cast<std::size_t>(ares) * ares) {
+        const float k = static_cast<float>(ares - 1) / static_cast<float>(hf.resolution() - 1);
+        const auto ax = static_cast<std::size_t>(std::lround(static_cast<float>(x) * k));
+        const auto az = static_cast<std::size_t>(std::lround(static_cast<float>(z) * k));
+        in.surface_age_yr = d.surface_age_yr[az * static_cast<std::size_t>(ares) + ax];
+    }
     return in;
 }
 

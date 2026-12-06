@@ -22,6 +22,14 @@ struct WorldRecipe {
     // queda en el borde EXTERIOR: el recorte visible corta crestas y valles
     // reales en vez de caer a cero en sus cuatro lados. 0 = sin margen.
     float sim_margin = 0.0f;
+    // Colinillas y detalle de laderas por ruido sobre el macro. Un mundo cuyo
+    // motor ya resuelve el relieve a escala de ladera (coladas con frentes y
+    // levées) lo apaga: el ruido taparía la forma simulada.
+    bool hillslope_noise = true;
+    // Lagos en las cubetas cerradas. El terreno volcánico joven (escorias,
+    // lavas fracturadas) infiltra la escorrentía: sus cráteres y las hoyas
+    // entre coladas quedan secos.
+    bool surface_lakes = true;
 };
 
 [[nodiscard]] constexpr WorldRecipe recipe_for(WorldKind kind) noexcept {
@@ -35,7 +43,8 @@ struct WorldRecipe {
         case WorldKind::Moon:
             return {.has_ocean = false, .sim_margin = 0.25f};
         case WorldKind::Volcano:
-            return {.has_ocean = false, .sim_margin = 0.25f};
+            return {.has_ocean = false, .sim_margin = 0.25f, .hillslope_noise = false,
+                    .surface_lakes = false};
         case WorldKind::Mars:
             return {.has_ocean = false, .sim_margin = 0.25f};
         case WorldKind::Jungle:

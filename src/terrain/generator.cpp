@@ -534,14 +534,6 @@ void build_base_relief(TerrainData& data, const Noise& noise, const TerrainConfi
     const float theta =
         noise.fbm(glm::vec3{7.7f, 0.0f, 13.1f}, 1) * 3.14159f;
     const glm::vec2 axis{std::cos(theta), std::sin(theta)};
-    MacroPriors priors = make_priors(
-        {noise, cfg, macro_res, macro_cell, axis, recipe.sim_margin});
-    // El campo de acantilados pasa al TerrainData: el aplanado de costa y
-    // la anchura de orilla se anclan en él (exposición+resistencia), no
-    // en el sector global de clima (rank 19).
-    data.coast_cliff = std::move(priors.cliff);
-    // El uplift acumulado dobla la cota objetivo: la incisión del propio LEM
-    // rebaja hasta dejar cumbres del orden de mountain_height.
     // Viento dominante fijo por seed (independiente del rumbo tectónico, como
     // en la Tierra): activa la precipitación orográfica del LEM — flancos de
     // barlovento diseccionados fino/hondo, sotavento liso con sombra de lluvia.
@@ -549,10 +541,24 @@ void build_base_relief(TerrainData& data, const Noise& noise, const TerrainConfi
         noise.fbm(glm::vec3{41.2f, 0.0f, -17.9f}, 1) * 6.2831853f;
     const glm::vec2 wind{std::cos(wind_theta), std::sin(wind_theta)};
     data.wind = wind;
-    std::vector<float> macro_h =
-        run_lem(priors.uplift, priors.lithology, priors.res, macro_cell,
-                2.0f * cfg.mountain_height_m, 150, wind, priors.seabed,
-                &data.lem_stats, /*closed_border=*/priors.margin > 0);
+    MacroPriors priors = make_priors(
+        {noise, cfg, macro_res, macro_cell, axis, recipe.sim_margin, wind});
+    // El campo de acantilados pasa al TerrainData: el aplanado de costa y
+    // la anchura de orilla se anclan en él (exposición+resistencia), no
+    // en el sector global de clima (rank 19).
+    data.coast_cliff = std::move(priors.cliff);
+    // El uplift acumulado dobla la cota objetivo: la incisión del propio LEM
+    // rebaja hasta dejar cumbres del orden de mountain_height. Un mundo con
+    // motor de relieve propio (volcán) ya trae el macro simulado.
+    std::vector<float> macro_h;
+    if (!priors.relief.empty()) {
+        macro_h = std::move(priors.relief);
+        data.lem_stats = std::move(priors.relief_stats);
+    } else {
+        macro_h = run_lem(priors.uplift, priors.lithology, priors.res, macro_cell,
+                          2.0f * cfg.mountain_height_m, 150, wind, priors.seabed,
+                          &data.lem_stats, /*closed_border=*/priors.margin > 0);
+    }
     if (priors.margin > 0) {
         const auto crop = [&](const std::vector<float>& grid) {
             return crop_center(grid, priors.res, priors.margin, macro_res);
@@ -562,7 +568,9 @@ void build_base_relief(TerrainData& data, const Noise& noise, const TerrainConfi
         data.lem_stats.alluvium_m = crop(data.lem_stats.alluvium_m);
         data.lem_stats.rain = crop(data.lem_stats.rain);
         data.lem_stats.denudation = crop(data.lem_stats.denudation);
+        priors.surface_age_yr = crop(priors.surface_age_yr);
     }
+    data.surface_age_yr = std::move(priors.surface_age_yr);
     // La litología pasa al TerrainData: la paleta del render tiñe la roca por
     // formación REAL (la misma que el LEM talló), no por un ruido inventado.
     data.lithology = std::move(priors.lithology);
@@ -625,9 +633,11 @@ void build_base_relief(TerrainData& data, const Noise& noise, const TerrainConfi
                         * 0.5f + 0.5f);
             const float land = smoothstep(2.0f, 14.0f, h - cfg.sea_level);
             const float bury = alluvium_burial(x, z);
-            h += bury * land * (1.0f - 0.65f * lowland)
-               * noise.fbm(p_km * 0.35f + glm::vec3{11.3f, 0.0f, -6.1f}, 3)
-               * cfg.base_height_m;
+            if (recipe.hillslope_noise) {
+                h += bury * land * (1.0f - 0.65f * lowland)
+                   * noise.fbm(p_km * 0.35f + glm::vec3{11.3f, 0.0f, -6.1f}, 3)
+                   * cfg.base_height_m;
+            }
             hf.at(x, z) = h;
         }
     });
@@ -635,6 +645,9 @@ void build_base_relief(TerrainData& data, const Noise& noise, const TerrainConfi
     // ---- Detalle de laderas amortiguado por pendiente ----
     // Máximo en pendiente media (laderas), casi nulo en fondos de valle
     // (deposición) y en paredes (roca lisa): el detalle no delata el ruido.
+    if (!recipe.hillslope_noise) {
+        return;
+    }
     const std::vector<float> base(hf.data());
     const float inv_cell = 1.0f / hf.cell_size();
     std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int z) {

@@ -40,6 +40,18 @@ constexpr float kConcavityFull = 0.08f; // concavidad que satura canal/arista
 constexpr float kReliefMinFrac = 0.6f;  // cota (× límite del bosque) desde la que se mide
 constexpr float kWetSandBandM = 0.9f; // m sobre el mar que moja el lavado de ola
 constexpr float kBankProbeM = 9.0f;   // paso de la sonda de lámina dulce de la ribera
+// Roca volcánica (mundo volcán): colada y escoria frescas frente a
+// meteorizadas, con la edad de superficie que da la historia eruptiva.
+constexpr glm::vec3 kFreshLava{0.15f, 0.145f, 0.14f};
+constexpr glm::vec3 kWeatheredLava{0.38f, 0.34f, 0.30f};
+constexpr glm::vec3 kFreshScoria{0.41f, 0.335f, 0.30f};
+constexpr glm::vec3 kWeatheredScoria{0.46f, 0.40f, 0.34f};
+constexpr float kFreshLavaYr = 30.0f;
+constexpr float kWeatheredLavaYr = 20000.0f;
+constexpr float kAncientSurfaceYr = 1.0e9f;
+// Una superficie más joven que esto no sostiene césped alpino: no hay suelo.
+constexpr float kTurfSoilLoYr = 600.0f;
+constexpr float kTurfSoilHiYr = 4000.0f;
 
 // Estratos de roca SIN coherencia global (auditoría 2026-07-09): antes un seno
 // puro de la cota en fase global pintaba las MISMAS bandas horizontales a las
@@ -140,6 +152,7 @@ Palette::Palette(const TerrainData& data)
     sun_ = {std::cos(az) * std::cos(alt), std::sin(alt), std::sin(az) * std::cos(alt)};
     rock_low_ = kRockLowFrac * snow_line_;
     rock_span_ = std::max(snow_line_ - rock_low_, 1.0f);
+    volcanic_ = !data.surface_age_yr.empty();
 }
 
 // Litología bilineal sobre el grid macro del LEM (mismo patrón que la luz
@@ -198,6 +211,9 @@ float Palette::water_level_near(float wx, float wz) const {
 // fundían en un blanco uniforme. El matiz cálido↔frío por zonas sale de la
 // litología del LEM: formación blanda (sedimentaria) cálida, dura fría.
 glm::vec3 Palette::rock_base(float y, float climate, float cx, float cz) const {
+    if (volcanic_) {
+        return volcanic_rock(cx, cz);
+    }
     const float alt_k =
         glm::clamp((y - sea_level_ - rock_low_) / rock_span_, 0.0f, 1.0f);
     // La alta no llega al gris neutro: bajo el ambiente azul del cielo un gris
@@ -223,6 +239,25 @@ glm::vec3 Palette::rock_base(float y, float climate, float cx, float cz) const {
 glm::vec3 Palette::scree(float y, float climate, float cx, float cz) const {
     return glm::mix(rock_base(y, climate, cx, cz), kScreeFresh, kScreeFreshMix)
          * kScreeBrighten;
+}
+
+float Palette::surface_age_at(float wx, float wz) const {
+    return field_at(data_->surface_age_yr, data_->litho_res, wx, wz, kAncientSurfaceYr);
+}
+
+// Roca volcánica por formación y edad (mundo volcán): la colada fresca es
+// casi negra (vidrio y costra sin alterar), el piroclasto gris rojizo (ceniza
+// gris con escoria oxidada en caliente) y ambos se aclaran hacia un
+// pardo grisáceo al meteorizarse en escala logarítmica de edad (décadas a
+// decenas de milenios).
+glm::vec3 Palette::volcanic_rock(float cx, float cz) const {
+    const float age = std::max(surface_age_at(cx, cz), 1.0f);
+    const float weathered = glm::clamp(
+        std::log10(age / kFreshLavaYr) / std::log10(kWeatheredLavaYr / kFreshLavaYr), 0.0f,
+        1.0f);
+    const glm::vec3 lava = glm::mix(kFreshLava, kWeatheredLava, weathered);
+    const glm::vec3 tephra = glm::mix(kFreshScoria, kWeatheredScoria, weathered);
+    return glm::mix(lava, tephra, glm::clamp(lithology_at(cx, cz), 0.0f, 1.0f));
 }
 
 // Fracción de una sonda 3×3 (paso kBankProbeM) con lámina de río o lago.
@@ -258,6 +293,11 @@ bool Palette::littoral_near(float wx, float wz) const {
 glm::vec3 Palette::rock(float y, float climate, float wx, float wz,
                         float cx, float cz) const {
     glm::vec3 c = rock_base(y, climate, cx, cz);
+    // Un edificio de coladas y piroclastos no tiene estratos sedimentarios:
+    // en el cono, bandas por cota serían anillos de curva de nivel.
+    if (volcanic_) {
+        return c;
+    }
     // Banda de salpicadura: la roca lamida por el oleaje queda gris fregado,
     // sin tinte cálido ni formación — ahí no se deposita nada (misma regla
     // física que el clasificador de orilla), y el dithering roca↔grava de la
@@ -424,9 +464,12 @@ float Palette::pick(float k, const FaceCtx& f, std::uint32_t salt) const {
 float Palette::snow_cover(const FaceCtx& f) const {
     // Ancla: la línea de nieve estacional o, si queda por encima, el último
     // cuarto del relieve real (en un mundo de cumbres bajas las caras altas
-    // en umbría siguen guardando neveros).
-    const float anchor = std::min(
-        snow_line_, sea_level_ + kSnowReliefFrac * (data_->max_height_m - sea_level_));
+    // en umbría siguen guardando neveros). En el volcán manda solo el clima:
+    // el cono aislado no tiene circos que guarden neveros bajo la línea.
+    const float anchor =
+        volcanic_ ? snow_line_
+                  : std::min(snow_line_,
+                             sea_level_ + kSnowReliefFrac * (data_->max_height_m - sea_level_));
     // Redistribución por el viento: ventisqueros en sotavento y crestas
     // barridas ondulan el límite ±kSnowDriftM a escala de ~400 m; el ruido
     // solo modula la cota efectiva, la regla de balance es la misma.
@@ -484,7 +527,11 @@ glm::vec3 Palette::mountain_rock(glm::vec3 c, const FaceCtx& f) const {
                                    0.0f, 1.0f);
     const float tan_lim = glm::mix(0.95f, 0.45f, alt_k) + 0.25f * hollow - 0.30f * ridge
         + 0.24f * (value_noise(f.cx * 0.006f + 41.0f, f.cz * 0.006f - 13.0f) - 0.5f);
-    const float turf = 1.0f - glm::smoothstep(tan_lim - 0.12f, tan_lim + 0.12f, r.tan_slope);
+    const float soil_time = volcanic_ ? glm::smoothstep(kTurfSoilLoYr, kTurfSoilHiYr,
+                                                        surface_age_at(f.cx, f.cz))
+                                      : 1.0f;
+    const float turf = soil_time
+                     * (1.0f - glm::smoothstep(tan_lim - 0.12f, tan_lim + 0.12f, r.tan_slope));
     const float talus = glm::smoothstep(0.32f, 0.55f, r.tan_slope)
                       * (1.0f - glm::smoothstep(0.80f, 1.05f, r.tan_slope)) * hollow;
     const glm::vec3 scree_c = glm::mix(c, kScreeFresh, 0.55f) * kScreeBrighten;

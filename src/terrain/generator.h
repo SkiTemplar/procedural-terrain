@@ -54,6 +54,10 @@ struct TerrainData {
     // anchura de orilla — sustituye al antiguo sector de ruido y al banding
     // por clima (N2, ranks 2 y 19).
     std::vector<float> coast_cliff;
+    // Edad de la superficie (años desde que se formó: colada, piroclasto o
+    // derrubio) en el grid macro litho_res². Solo la tienen los mundos que
+    // la simulan (volcán); vacío = superficie antigua en todo el dominio.
+    std::vector<float> surface_age_yr;
     // Cotas reales del mundo generado — anclas de la paleta (los gradientes
     // de color se normalizan contra ellas, nunca contra cotas absolutas).
     float max_height_m = 0.0f;  // cumbre tras erosión

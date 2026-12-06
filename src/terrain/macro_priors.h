@@ -1,5 +1,6 @@
 #pragma once
 
+#include "terrain/lem.h"
 #include "terrain/noise.h"
 #include "terrain/terrain_config.h"
 
@@ -20,6 +21,13 @@ struct MacroPriors {
     std::vector<float> lithology;
     std::vector<float> seabed;  // vacío = LEM clásico (nivel de base a cota 0)
     std::vector<float> cliff;   // acantilado de costa, ya en el grid visible
+    // Relieve macro ya simulado por el motor propio del mundo (m sobre el
+    // nivel de base, mismo grid `res`² con margen). Si no está vacío, el
+    // generador no corre el LEM de estado estacionario: el mundo trae su
+    // relieve, su edad de superficie (años) y su balance de erosión.
+    std::vector<float> relief;
+    std::vector<float> surface_age_yr;
+    LemStats relief_stats;
 };
 
 // Lo que recibe el constructor de priors de un tipo de mundo.
@@ -30,6 +38,7 @@ struct PriorsContext {
     float macro_cell = 0.0f; // metros por celda macro
     glm::vec2 axis{1.0f, 0.0f}; // rumbo tectónico (unitario)
     float margin_frac = 0.0f;   // WorldRecipe::sim_margin
+    glm::vec2 wind{0.0f, 0.0f}; // hacia dónde sopla el viento dominante (unitario)
 };
 
 // Herramientas compartidas por los priors de todos los mundos (definidas en
