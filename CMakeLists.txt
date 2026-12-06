@@ -85,6 +85,7 @@ add_executable(ProceduralTerrain
         src/terrain/chunked_terrain.cpp
         src/terrain/faceted_mesh.cpp
         src/veg/models.cpp
+        src/veg/model_loader.cpp
         src/veg/veg_renderer.cpp
         src/veg/canopy_layer.cpp
         src/veg/grass_field.cpp
@@ -137,6 +138,7 @@ add_executable(terrain_tests
         tests/world_cache_tests.cpp
         tests/shadow_cascade_tests.cpp
         tests/canopy_tests.cpp
+        tests/model_loader_tests.cpp
         tests/world_recipe_tests.cpp
         tests/worlds/canyon_tests.cpp
         tests/worlds/dunes_tests.cpp
@@ -146,6 +148,7 @@ add_executable(terrain_tests
         tests/worlds/jungle_tests.cpp
         tests/worlds/fjord_tests.cpp
         src/veg/canopy_layer.cpp
+        src/veg/model_loader.cpp
         src/app/camera_path.cpp
         src/render/shadow_cascades.cpp
         src/render/terrain_texture_data.cpp

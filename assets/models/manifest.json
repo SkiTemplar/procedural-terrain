@@ -1,0 +1,851 @@
+{
+  "blender": "5.2.2",
+  "generator": "tools/blender/build_kit.py",
+  "species": {
+    "boulder": {
+      "file": "boulder.glb",
+      "height_m": [
+        0.5,
+        3.0
+      ],
+      "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
+      "lod0_budget": 250,
+      "meshes": [
+        {
+          "name": "boulder_v0_lod0",
+          "size": [
+            1.162,
+            0.959,
+            0.996
+          ],
+          "tris": 70
+        },
+        {
+          "name": "boulder_v0_lod1",
+          "size": [
+            1.152,
+            0.959,
+            0.974
+          ],
+          "tris": 28
+        },
+        {
+          "name": "boulder_v1_lod0",
+          "size": [
+            2.135,
+            1.855,
+            2.894
+          ],
+          "tris": 86
+        },
+        {
+          "name": "boulder_v1_lod1",
+          "size": [
+            2.135,
+            1.855,
+            2.894
+          ],
+          "tris": 28
+        },
+        {
+          "name": "boulder_v2_lod0",
+          "size": [
+            3.478,
+            2.755,
+            4.345
+          ],
+          "tris": 74
+        },
+        {
+          "name": "boulder_v2_lod1",
+          "size": [
+            3.453,
+            2.755,
+            4.115
+          ],
+          "tris": 28
+        }
+      ]
+    },
+    "broadleaf_birch": {
+      "file": "broadleaf_birch.glb",
+      "height_m": [
+        8.0,
+        15.0
+      ],
+      "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
+      "lod0_budget": 600,
+      "meshes": [
+        {
+          "name": "broadleaf_birch_v0_lod0",
+          "size": [
+            2.968,
+            9.39,
+            1.978
+          ],
+          "tris": 464
+        },
+        {
+          "name": "broadleaf_birch_v0_lod1",
+          "size": [
+            2.663,
+            9.39,
+            1.907
+          ],
+          "tris": 164
+        },
+        {
+          "name": "broadleaf_birch_v1_lod0",
+          "size": [
+            3.374,
+            11.953,
+            2.779
+          ],
+          "tris": 464
+        },
+        {
+          "name": "broadleaf_birch_v1_lod1",
+          "size": [
+            3.263,
+            11.953,
+            2.452
+          ],
+          "tris": 164
+        },
+        {
+          "name": "broadleaf_birch_v2_lod0",
+          "size": [
+            4.422,
+            14.317,
+            3.316
+          ],
+          "tris": 464
+        },
+        {
+          "name": "broadleaf_birch_v2_lod1",
+          "size": [
+            4.234,
+            14.317,
+            3.191
+          ],
+          "tris": 164
+        }
+      ]
+    },
+    "broadleaf_oak": {
+      "file": "broadleaf_oak.glb",
+      "height_m": [
+        10.0,
+        18.0
+      ],
+      "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
+      "lod0_budget": 600,
+      "meshes": [
+        {
+          "name": "broadleaf_oak_v0_lod0",
+          "size": [
+            9.84,
+            11.593,
+            10.209
+          ],
+          "tris": 572
+        },
+        {
+          "name": "broadleaf_oak_v0_lod1",
+          "size": [
+            9.486,
+            11.593,
+            9.315
+          ],
+          "tris": 178
+        },
+        {
+          "name": "broadleaf_oak_v1_lod0",
+          "size": [
+            12.984,
+            14.733,
+            12.853
+          ],
+          "tris": 572
+        },
+        {
+          "name": "broadleaf_oak_v1_lod1",
+          "size": [
+            12.658,
+            14.733,
+            12.479
+          ],
+          "tris": 178
+        },
+        {
+          "name": "broadleaf_oak_v2_lod0",
+          "size": [
+            16.282,
+            17.351,
+            16.07
+          ],
+          "tris": 572
+        },
+        {
+          "name": "broadleaf_oak_v2_lod1",
+          "size": [
+            14.599,
+            17.351,
+            14.946
+          ],
+          "tris": 178
+        }
+      ]
+    },
+    "cactus_saguaro": {
+      "file": "cactus_saguaro.glb",
+      "height_m": [
+        3.0,
+        9.0
+      ],
+      "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
+      "lod0_budget": 250,
+      "meshes": [
+        {
+          "name": "cactus_saguaro_v0_lod0",
+          "size": [
+            0.784,
+            4.156,
+            0.779
+          ],
+          "tris": 146
+        },
+        {
+          "name": "cactus_saguaro_v0_lod1",
+          "size": [
+            0.773,
+            4.156,
+            0.722
+          ],
+          "tris": 50
+        },
+        {
+          "name": "cactus_saguaro_v1_lod0",
+          "size": [
+            1.769,
+            6.337,
+            1.334
+          ],
+          "tris": 188
+        },
+        {
+          "name": "cactus_saguaro_v1_lod1",
+          "size": [
+            1.666,
+            6.337,
+            1.333
+          ],
+          "tris": 65
+        },
+        {
+          "name": "cactus_saguaro_v2_lod0",
+          "size": [
+            2.541,
+            8.457,
+            2.498
+          ],
+          "tris": 230
+        },
+        {
+          "name": "cactus_saguaro_v2_lod1",
+          "size": [
+            2.509,
+            8.457,
+            2.444
+          ],
+          "tris": 80
+        }
+      ]
+    },
+    "conifer_pine": {
+      "file": "conifer_pine.glb",
+      "height_m": [
+        10.0,
+        20.0
+      ],
+      "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
+      "lod0_budget": 600,
+      "meshes": [
+        {
+          "name": "conifer_pine_v0_lod0",
+          "size": [
+            6.353,
+            11.945,
+            6.571
+          ],
+          "tris": 480
+        },
+        {
+          "name": "conifer_pine_v0_lod1",
+          "size": [
+            6.036,
+            11.945,
+            6.481
+          ],
+          "tris": 160
+        },
+        {
+          "name": "conifer_pine_v1_lod0",
+          "size": [
+            9.516,
+            16.056,
+            9.065
+          ],
+          "tris": 568
+        },
+        {
+          "name": "conifer_pine_v1_lod1",
+          "size": [
+            9.144,
+            16.056,
+            8.575
+          ],
+          "tris": 190
+        },
+        {
+          "name": "conifer_pine_v2_lod0",
+          "size": [
+            10.451,
+            18.797,
+            12.014
+          ],
+          "tris": 568
+        },
+        {
+          "name": "conifer_pine_v2_lod1",
+          "size": [
+            10.079,
+            18.797,
+            11.436
+          ],
+          "tris": 190
+        }
+      ]
+    },
+    "conifer_spruce": {
+      "file": "conifer_spruce.glb",
+      "height_m": [
+        12.0,
+        25.0
+      ],
+      "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
+      "lod0_budget": 600,
+      "meshes": [
+        {
+          "name": "conifer_spruce_v0_lod0",
+          "size": [
+            4.874,
+            14.461,
+            4.83
+          ],
+          "tris": 312
+        },
+        {
+          "name": "conifer_spruce_v0_lod1",
+          "size": [
+            4.52,
+            14.461,
+            5.031
+          ],
+          "tris": 104
+        },
+        {
+          "name": "conifer_spruce_v1_lod0",
+          "size": [
+            6.991,
+            20.059,
+            7.026
+          ],
+          "tris": 312
+        },
+        {
+          "name": "conifer_spruce_v1_lod1",
+          "size": [
+            6.847,
+            20.059,
+            6.833
+          ],
+          "tris": 104
+        },
+        {
+          "name": "conifer_spruce_v2_lod0",
+          "size": [
+            7.125,
+            24.127,
+            7.348
+          ],
+          "tris": 312
+        },
+        {
+          "name": "conifer_spruce_v2_lod1",
+          "size": [
+            7.076,
+            24.127,
+            6.975
+          ],
+          "tris": 104
+        }
+      ]
+    },
+    "dead_snag": {
+      "file": "dead_snag.glb",
+      "height_m": [
+        4.0,
+        10.0
+      ],
+      "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
+      "lod0_budget": 600,
+      "meshes": [
+        {
+          "name": "dead_snag_v0_lod0",
+          "size": [
+            1.671,
+            5.378,
+            1.551
+          ],
+          "tris": 173
+        },
+        {
+          "name": "dead_snag_v0_lod1",
+          "size": [
+            1.667,
+            5.378,
+            1.54
+          ],
+          "tris": 55
+        },
+        {
+          "name": "dead_snag_v1_lod0",
+          "size": [
+            2.759,
+            7.705,
+            1.616
+          ],
+          "tris": 173
+        },
+        {
+          "name": "dead_snag_v1_lod1",
+          "size": [
+            2.737,
+            7.705,
+            1.61
+          ],
+          "tris": 55
+        },
+        {
+          "name": "dead_snag_v2_lod0",
+          "size": [
+            2.766,
+            9.273,
+            2.536
+          ],
+          "tris": 129
+        },
+        {
+          "name": "dead_snag_v2_lod1",
+          "size": [
+            2.605,
+            9.273,
+            2.521
+          ],
+          "tris": 43
+        }
+      ]
+    },
+    "juniper": {
+      "file": "juniper.glb",
+      "height_m": [
+        2.0,
+        5.0
+      ],
+      "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
+      "lod0_budget": 250,
+      "meshes": [
+        {
+          "name": "juniper_v0_lod0",
+          "size": [
+            2.648,
+            2.594,
+            2.798
+          ],
+          "tris": 212
+        },
+        {
+          "name": "juniper_v0_lod1",
+          "size": [
+            2.376,
+            2.594,
+            2.462
+          ],
+          "tris": 74
+        },
+        {
+          "name": "juniper_v1_lod0",
+          "size": [
+            4.398,
+            3.667,
+            4.314
+          ],
+          "tris": 212
+        },
+        {
+          "name": "juniper_v1_lod1",
+          "size": [
+            3.853,
+            3.667,
+            3.871
+          ],
+          "tris": 74
+        },
+        {
+          "name": "juniper_v2_lod0",
+          "size": [
+            5.823,
+            4.642,
+            4.697
+          ],
+          "tris": 212
+        },
+        {
+          "name": "juniper_v2_lod1",
+          "size": [
+            5.163,
+            4.642,
+            4.198
+          ],
+          "tris": 74
+        }
+      ]
+    },
+    "palm": {
+      "file": "palm.glb",
+      "height_m": [
+        8.0,
+        18.0
+      ],
+      "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
+      "lod0_budget": 600,
+      "meshes": [
+        {
+          "name": "palm_v0_lod0",
+          "size": [
+            4.947,
+            9.92,
+            4.916
+          ],
+          "tris": 306
+        },
+        {
+          "name": "palm_v0_lod1",
+          "size": [
+            4.944,
+            9.92,
+            4.912
+          ],
+          "tris": 94
+        },
+        {
+          "name": "palm_v1_lod0",
+          "size": [
+            8.056,
+            13.825,
+            7.001
+          ],
+          "tris": 306
+        },
+        {
+          "name": "palm_v1_lod1",
+          "size": [
+            8.054,
+            13.825,
+            6.999
+          ],
+          "tris": 94
+        },
+        {
+          "name": "palm_v2_lod0",
+          "size": [
+            9.031,
+            16.7,
+            8.802
+          ],
+          "tris": 306
+        },
+        {
+          "name": "palm_v2_lod1",
+          "size": [
+            9.026,
+            16.7,
+            8.798
+          ],
+          "tris": 94
+        }
+      ]
+    },
+    "rock_slab": {
+      "file": "rock_slab.glb",
+      "height_m": [
+        0.2,
+        1.5
+      ],
+      "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
+      "lod0_budget": 250,
+      "meshes": [
+        {
+          "name": "rock_slab_v0_lod0",
+          "size": [
+            2.315,
+            0.504,
+            1.474
+          ],
+          "tris": 44
+        },
+        {
+          "name": "rock_slab_v0_lod1",
+          "size": [
+            2.29,
+            0.504,
+            1.385
+          ],
+          "tris": 16
+        },
+        {
+          "name": "rock_slab_v1_lod0",
+          "size": [
+            4.745,
+            1.006,
+            4.324
+          ],
+          "tris": 48
+        },
+        {
+          "name": "rock_slab_v1_lod1",
+          "size": [
+            4.337,
+            1.006,
+            4.32
+          ],
+          "tris": 16
+        },
+        {
+          "name": "rock_slab_v2_lod0",
+          "size": [
+            6.849,
+            1.333,
+            5.736
+          ],
+          "tris": 38
+        },
+        {
+          "name": "rock_slab_v2_lod1",
+          "size": [
+            6.494,
+            1.333,
+            4.901
+          ],
+          "tris": 16
+        }
+      ]
+    },
+    "shrub_sage": {
+      "file": "shrub_sage.glb",
+      "height_m": [
+        0.5,
+        1.2
+      ],
+      "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
+      "lod0_budget": 250,
+      "meshes": [
+        {
+          "name": "shrub_sage_v0_lod0",
+          "size": [
+            1.144,
+            0.651,
+            1.156
+          ],
+          "tris": 160
+        },
+        {
+          "name": "shrub_sage_v0_lod1",
+          "size": [
+            1.018,
+            0.651,
+            1.034
+          ],
+          "tris": 64
+        },
+        {
+          "name": "shrub_sage_v1_lod0",
+          "size": [
+            1.517,
+            0.934,
+            1.579
+          ],
+          "tris": 160
+        },
+        {
+          "name": "shrub_sage_v1_lod1",
+          "size": [
+            1.385,
+            0.934,
+            1.42
+          ],
+          "tris": 64
+        },
+        {
+          "name": "shrub_sage_v2_lod0",
+          "size": [
+            2.154,
+            1.154,
+            2.086
+          ],
+          "tris": 160
+        },
+        {
+          "name": "shrub_sage_v2_lod1",
+          "size": [
+            1.846,
+            1.154,
+            1.773
+          ],
+          "tris": 64
+        }
+      ]
+    },
+    "tropical_kapok": {
+      "file": "tropical_kapok.glb",
+      "height_m": [
+        30.0,
+        45.0
+      ],
+      "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
+      "lod0_budget": 900,
+      "meshes": [
+        {
+          "name": "tropical_kapok_v0_lod0",
+          "size": [
+            26.943,
+            33.683,
+            28.382
+          ],
+          "tris": 760
+        },
+        {
+          "name": "tropical_kapok_v0_lod1",
+          "size": [
+            24.425,
+            33.683,
+            27.417
+          ],
+          "tris": 234
+        },
+        {
+          "name": "tropical_kapok_v1_lod0",
+          "size": [
+            35.702,
+            39.059,
+            29.918
+          ],
+          "tris": 760
+        },
+        {
+          "name": "tropical_kapok_v1_lod1",
+          "size": [
+            33.043,
+            39.059,
+            28.619
+          ],
+          "tris": 234
+        },
+        {
+          "name": "tropical_kapok_v2_lod0",
+          "size": [
+            34.55,
+            43.977,
+            35.113
+          ],
+          "tris": 760
+        },
+        {
+          "name": "tropical_kapok_v2_lod1",
+          "size": [
+            33.177,
+            43.977,
+            33.158
+          ],
+          "tris": 234
+        }
+      ]
+    },
+    "tropical_understory": {
+      "file": "tropical_understory.glb",
+      "height_m": [
+        6.0,
+        12.0
+      ],
+      "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
+      "lod0_budget": 600,
+      "meshes": [
+        {
+          "name": "tropical_understory_v0_lod0",
+          "size": [
+            5.361,
+            7.213,
+            4.845
+          ],
+          "tris": 392
+        },
+        {
+          "name": "tropical_understory_v0_lod1",
+          "size": [
+            4.981,
+            7.213,
+            4.466
+          ],
+          "tris": 122
+        },
+        {
+          "name": "tropical_understory_v1_lod0",
+          "size": [
+            5.797,
+            9.629,
+            6.1
+          ],
+          "tris": 392
+        },
+        {
+          "name": "tropical_understory_v1_lod1",
+          "size": [
+            5.558,
+            9.629,
+            5.947
+          ],
+          "tris": 122
+        },
+        {
+          "name": "tropical_understory_v2_lod0",
+          "size": [
+            7.031,
+            11.329,
+            8.764
+          ],
+          "tris": 392
+        },
+        {
+          "name": "tropical_understory_v2_lod1",
+          "size": [
+            6.293,
+            11.329,
+            8.318
+          ],
+          "tris": 122
+        }
+      ]
+    }
+  }
+}

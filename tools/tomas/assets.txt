@@ -1,0 +1,5 @@
+# Tomas del kit de assets (presets/isla-canonica.json): nombre x z yaw pitch alt.
+# yaw 0 = +x (este), 90 = +z (sur). alt sobre el suelo.
+a4    900  -900  -45 -10  40
+b3    500 -1300 -100  -8  10
+b4    300 -1500  -60  -6   8
