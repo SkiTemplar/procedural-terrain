@@ -1,0 +1,6 @@
+# Tomas del erg (presets/dunas.json): x z yaw pitch alt. Viento dominante del
+# oeste (hacia +x), sol al suroeste: barlovento al sol, caras de avalancha en sombra.
+aerea_oblicua  -2500  4500  -35 -14  450
+cresta          1200  1840   90  -6    3
+interduna        470  2815    0  -3    2
+diorama         7500  7500 -135 -22 2500

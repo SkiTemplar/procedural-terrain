@@ -101,6 +101,9 @@ struct TerrainData {
     // los mundos con vida.
     std::vector<float> surface_albedo;
     int albedo_res = 0;
+    // Espesor de arena eólica (m) por muestra del heightfield: lo que el
+    // motor de dunas depositó sobre el sustrato. Vacío sin motor eólico.
+    std::vector<float> sand_m;
     TerrainConfig config;
 };
 

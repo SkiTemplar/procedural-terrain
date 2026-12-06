@@ -67,6 +67,19 @@ struct WorldRecipe {
     // lavas fracturadas) infiltra la escorrentía: sus cráteres y las hoyas
     // entre coladas quedan secos.
     bool surface_lakes = true;
+    // Motor eólico (aeolian.h): arena suelta sobre un sustrato rocoso. El LEM
+    // solo talla el sustrato; la arena la reparte el autómata de Werner y la
+    // amplificación conserva crestas y caras de avalancha.
+    bool aeolian_sand = false;
+    // Erosión hidráulica por gotas (texturiza laderas y conos de deyección).
+    bool droplet_erosion = true;
+    // Procesos de ladera rocosa: térmica, desprendimientos, riscos
+    // estratificados y recorte de agujas.
+    bool rock_slope_processes = true;
+    // Ríos y lagos: sin agua superficial la hidrología queda seca.
+    bool surface_water = true;
+    // Color de la arena seca (RGB); {0, 0, 0} = arena de playa según clima.
+    std::array<float, 3> sand_rgb{0.0f, 0.0f, 0.0f};
 };
 
 [[nodiscard]] constexpr WorldRecipe recipe_for(WorldKind kind) noexcept {
@@ -81,7 +94,15 @@ struct WorldRecipe {
                     .exterior_inflow = true,
                     .relief_snowfields = false};
         case WorldKind::Dunes:
-            return {.has_ocean = false, .sim_margin = 0.25f};
+            // Erg hiperárido: ni gotas, ni ríos, ni procesos de pared; arena
+            // ocre rojiza de cuarzo con pátina de óxidos de hierro (Namib).
+            return {.has_ocean = false,
+                    .sim_margin = 0.25f,
+                    .aeolian_sand = true,
+                    .droplet_erosion = false,
+                    .rock_slope_processes = false,
+                    .surface_water = false,
+                    .sand_rgb = {0.83f, 0.55f, 0.34f}};
         case WorldKind::Moon:
             // Sin agua, aire ni vida; el sol bajo de las fotos del Apolo
             // (alunizajes con el sol a 10-20°) marca el relieve.

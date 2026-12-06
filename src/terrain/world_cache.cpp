@@ -14,7 +14,7 @@ namespace terrain {
 namespace {
 
 constexpr std::uint32_t kMagic = 0x43575450; // "PTWC"
-constexpr std::uint32_t kVersion = 4; // 4: albedo del regolito, serie estratificada y edad de superficie
+constexpr std::uint32_t kVersion = 5; // 5: albedo, estratos, edad de superficie y arena eólica
 
 // Escritor/lector binario mínimo: escalares triviales y vectores de ellos.
 // El lector arrastra un flag de error en vez de lanzar.
@@ -103,6 +103,7 @@ void visit_fields(IO& io, Data& d) {
     io.pod(d.strata.res);
     io.vec(d.coast_cliff);
     io.vec(d.surface_age_yr);
+    io.vec(d.sand_m);
     io.pod(d.max_height_m);
     io.pod(d.snow_line_m);
     io.pod(d.treeline_m);

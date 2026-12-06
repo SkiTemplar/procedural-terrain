@@ -75,6 +75,9 @@ json preset_to_json(const TerrainConfig& cfg) {
     j["wind_dir_deg"] = cfg.wind_dir_deg;
     j["wind_focus"] = cfg.wind_focus;
     j["shore_width_scale"] = cfg.shore_width_scale;
+    j["wind2_dir_deg"] = cfg.wind2_dir_deg;
+    j["wind2_weight"] = cfg.wind2_weight;
+    j["sand_supply_m"] = cfg.sand_supply_m;
     return j;
 }
 
@@ -149,6 +152,9 @@ std::optional<Preset> load_preset(const std::string& path) {
         read_or_keep(j, "wind_dir_deg", p.config.wind_dir_deg);
         read_or_keep(j, "wind_focus", p.config.wind_focus);
         read_or_keep(j, "shore_width_scale", p.config.shore_width_scale);
+        read_or_keep(j, "wind2_dir_deg", p.config.wind2_dir_deg);
+        read_or_keep(j, "wind2_weight", p.config.wind2_weight);
+        read_or_keep(j, "sand_supply_m", p.config.sand_supply_m);
         read_or_keep(j, "height_hash", p.height_hash);
         read_or_keep(j, "climate_version", p.climate_version);
         return p;
