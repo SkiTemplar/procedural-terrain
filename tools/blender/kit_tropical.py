@@ -1,4 +1,4 @@
-"""Familia tropical: palmera, ceiba emergente y árbol de sotobosque.
+"""Familia tropical: palmera, ceiba emergente, árbol de sotobosque y helecho.
 
 Uso: blender --background --factory-startup --python tools/blender/kit_tropical.py [-- <carpeta>]
 """
@@ -21,13 +21,14 @@ KAPOK_BARK = (0.55, 0.53, 0.47)
 KAPOK_LEAF = (0.15, 0.33, 0.12)
 UNDER_LEAF = (0.22, 0.47, 0.13)
 UNDER_BARK = (0.36, 0.31, 0.25)
+FERN_FROND = (0.17, 0.42, 0.13)
 
 
 def _offset(rng):
     return Vector((rng.uniform(0, 100), rng.uniform(0, 100), rng.uniform(0, 100)))
 
 
-def _frond(mb, top, az, elev, length, droop, width, segments, zigzag):
+def _frond(mb, top, az, elev, length, droop, width, segments, zigzag, color=PALM_FROND):
     """Hoja pinnada arqueada: nervio central y dos bordes plegados en V (la
     quilla da volumen con una sola capa de caras). Con zigzag los bordes
     alternan anchura y se leen los foliolos."""
@@ -51,12 +52,12 @@ def _frond(mb, top, az, elev, length, droop, width, segments, zigzag):
     for j in range(segments - 1):
         l0, m0, r0 = rows[j]
         l1, m1, r1 = rows[j + 1]
-        tint = kl.scale_color(PALM_FROND, 1.0 + 0.12 * j / segments)
+        tint = kl.scale_color(color, 1.0 + 0.12 * j / segments)
         mb.face((m0, l0, l1, m1), tint)
         mb.face((m0, m1, r1, r0), kl.scale_color(tint, 0.85))
     l0, m0, r0 = rows[-1]
-    mb.face((m0, l0, tip), PALM_FROND)
-    mb.face((m0, tip, r0), kl.scale_color(PALM_FROND, 0.85))
+    mb.face((m0, l0, tip), color)
+    mb.face((m0, tip, r0), kl.scale_color(color, 0.85))
 
 
 def palm(rng, species, variant, lod):
@@ -242,7 +243,32 @@ def understory(rng, species, variant, lod):
     return mb
 
 
+def fern(rng, species, variant, lod):
+    """Helecho de suelo de selva: roseta de frondes largas que salen casi a
+    ras de tierra, suben y se arquean hasta colgar por la punta. Más ancho
+    que alto: es lo que tapa el suelo bajo el dosel."""
+    h = kl.variant_height(species, variant, rng)
+    off = _offset(rng)
+    count = 9 if lod == 0 else 6
+    phase = rng.uniform(0, math.tau)
+    fronds = [{"az": phase + i * math.tau / count + rng.uniform(-0.25, 0.25),
+               "elev": math.radians(rng.uniform(48.0, 72.0)),
+               "len": rng.uniform(1.25, 1.6) * h, "droop": rng.uniform(1.0, 1.35)}
+              for i in range(count)]
+
+    mb = kl.MeshBuilder()
+    mb.target_height = h
+    base = Vector((0, 0, 0.04 * h))
+    for f in fronds:
+        _frond(mb, base, f["az"], f["elev"], f["len"], f["droop"], 0.2 * h,
+               5 if lod == 0 else 3, lod == 0, FERN_FROND)
+    mb.tone(0, 0.08, 1.2, off)
+    mb.shade_vertical(0, 0.0, h, dark=0.7, light=1.1, under=0.85)
+    return mb
+
+
 BUILDERS = {
+    "tropical_fern": fern,
     "palm": palm,
     "tropical_kapok": kapok,
     "tropical_understory": understory,

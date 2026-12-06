@@ -54,6 +54,7 @@ enum class Species : std::uint8_t {
     Palm,
     TropicalKapok,
     TropicalUnderstory,
+    TropicalFern, // helecho de suelo de selva
     DeadSnag,
     Boulder,
 };

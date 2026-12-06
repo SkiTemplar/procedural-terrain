@@ -717,6 +717,71 @@
         }
       ]
     },
+    "tropical_fern": {
+      "file": "tropical_fern.glb",
+      "height_m": [
+        0.6,
+        1.6
+      ],
+      "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
+      "lod0_budget": 250,
+      "meshes": [
+        {
+          "name": "tropical_fern_v0_lod0",
+          "size": [
+            1.388,
+            0.798,
+            2.072
+          ],
+          "tris": 162
+        },
+        {
+          "name": "tropical_fern_v0_lod1",
+          "size": [
+            2.4,
+            0.798,
+            1.762
+          ],
+          "tris": 60
+        },
+        {
+          "name": "tropical_fern_v1_lod0",
+          "size": [
+            2.906,
+            1.156,
+            3.287
+          ],
+          "tris": 162
+        },
+        {
+          "name": "tropical_fern_v1_lod1",
+          "size": [
+            3.122,
+            1.156,
+            2.875
+          ],
+          "tris": 60
+        },
+        {
+          "name": "tropical_fern_v2_lod0",
+          "size": [
+            2.865,
+            1.514,
+            3.764
+          ],
+          "tris": 162
+        },
+        {
+          "name": "tropical_fern_v2_lod1",
+          "size": [
+            2.995,
+            1.514,
+            3.871
+          ],
+          "tris": 60
+        }
+      ]
+    },
     "tropical_kapok": {
       "file": "tropical_kapok.glb",
       "height_m": [

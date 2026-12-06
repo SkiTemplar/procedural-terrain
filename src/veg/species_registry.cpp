@@ -210,6 +210,12 @@ SpeciesVisual species_visual(Species species) {
                              recolored(stretched(make_bush(), {1.6f, 1.8f, 1.6f}), tint, nullptr),
                              1.1f, bush_foliage * tint, 1.0f, false);
         }
+        case Species::TropicalFern: {
+            const glm::vec3 tint{0.6f, 0.9f, 0.55f};
+            return conifer(species,
+                           recolored(stretched(make_bush(), {1.6f, 0.9f, 1.6f}), tint, nullptr),
+                           0.9f, bush_foliage * tint, 0.9f);
+        }
         case Species::DeadSnag:
             return {load_kit_or(species, make_column(0.2f, 0.12f, 6.0f, kBarkGrey)), 0.3f,
                     kBarkGrey, 1.0f, false, false, false};
