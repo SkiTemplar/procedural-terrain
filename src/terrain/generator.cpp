@@ -4,6 +4,7 @@
 #include "terrain/ecology.h"
 #include "terrain/erosion.h"
 #include "terrain/lem.h"
+#include "terrain/macro_priors.h"
 #include "terrain/noise.h"
 #include "terrain/world_recipe.h"
 
@@ -247,19 +248,6 @@ void normalize_to_percentile(std::vector<float>& field, float q) {
         f = std::min(1.0f, f / top);
     }
 }
-
-// Campos de entrada del LEM en el grid macro. `res` es el lado del grid
-// SIMULADO; con `margin` > 0 lleva ese número de celdas de margen por borde
-// alrededor del dominio visible (recorte de tierra firme: el nivel de base
-// queda fuera) y los campos se recortan al centro tras el LEM.
-struct MacroPriors {
-    int res = 0;
-    int margin = 0;
-    std::vector<float> uplift;
-    std::vector<float> lithology;
-    std::vector<float> seabed;  // vacío = LEM clásico (nivel de base a cota 0)
-    std::vector<float> cliff;   // acantilado de costa, ya en el grid visible
-};
 
 // Litología en p_km (0 = roca dura … 1 = blanda), con (u, v) las coordenadas
 // a lo largo y a través del rumbo tectónico.
@@ -507,6 +495,25 @@ std::vector<float> crop_center(const std::vector<float>& grid, int sres,
     return out;
 }
 
+// Priors del LEM según el tipo de mundo. Cada mundo de recorte define los
+// suyos en src/terrain/worlds/.
+MacroPriors make_priors(const PriorsContext& ctx) {
+    switch (ctx.cfg.world) {
+        case WorldKind::Island:
+            return island_priors(ctx.noise, ctx.cfg, ctx.macro_res, ctx.macro_cell,
+                                 ctx.axis);
+        case WorldKind::MountainRange: return priors::inland(ctx);
+        case WorldKind::Canyon: return canyon_priors(ctx);
+        case WorldKind::Dunes: return dunes_priors(ctx);
+        case WorldKind::Moon: return moon_priors(ctx);
+        case WorldKind::Volcano: return volcano_priors(ctx);
+        case WorldKind::Mars: return mars_priors(ctx);
+        case WorldKind::Jungle: return jungle_priors(ctx);
+        case WorldKind::Fjord: return fjord_priors(ctx);
+    }
+    return priors::inland(ctx);
+}
+
 // Pipeline INVERTIDO (Cordonnier 2016 / FastScape): la forma macro sale de un
 // modelo de evolución del paisaje (uplift + stream power a estado
 // estacionario → red dendrítica de valles y divisorias reales), y el ruido
@@ -527,10 +534,8 @@ void build_base_relief(TerrainData& data, const Noise& noise, const TerrainConfi
     const float theta =
         noise.fbm(glm::vec3{7.7f, 0.0f, 13.1f}, 1) * 3.14159f;
     const glm::vec2 axis{std::cos(theta), std::sin(theta)};
-    MacroPriors priors =
-        recipe.has_ocean
-            ? island_priors(noise, cfg, macro_res, macro_cell, axis)
-            : inland_priors(noise, cfg, macro_res, macro_cell, axis, recipe.sim_margin);
+    MacroPriors priors = make_priors(
+        {noise, cfg, macro_res, macro_cell, axis, recipe.sim_margin});
     // El campo de acantilados pasa al TerrainData: el aplanado de costa y
     // la anchura de orilla se anclan en él (exposición+resistencia), no
     // en el sector global de clima (rank 19).
@@ -1286,6 +1291,27 @@ void compute_lighting(TerrainData& data, const TerrainConfig& cfg) {
 }
 
 } // namespace
+
+namespace priors {
+
+float lithology(const Noise& noise, glm::vec2 axis, const glm::vec3& p_km) {
+    return lithology_at(noise, axis, p_km);
+}
+
+float tectonic_relief(const Noise& noise, glm::vec2 axis, glm::vec3 p_km) {
+    return terrain::tectonic_relief(noise, axis, p_km);
+}
+
+void normalize_to_percentile(std::vector<float>& field, float q) {
+    terrain::normalize_to_percentile(field, q);
+}
+
+MacroPriors inland(const PriorsContext& ctx) {
+    return inland_priors(ctx.noise, ctx.cfg, ctx.macro_res, ctx.macro_cell, ctx.axis,
+                         ctx.margin_frac);
+}
+
+} // namespace priors
 
 TerrainData generate(const TerrainConfig& cfg,
                      const std::function<void(const char*)>& progress) {

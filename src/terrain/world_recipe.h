@@ -2,6 +2,7 @@
 
 #include "terrain/terrain_config.h"
 
+#include <array>
 #include <optional>
 #include <string_view>
 
@@ -27,6 +28,20 @@ struct WorldRecipe {
     switch (kind) {
         case WorldKind::MountainRange:
             return {.has_ocean = false, .sim_margin = 0.25f};
+        case WorldKind::Canyon:
+            return {.has_ocean = false, .sim_margin = 0.25f};
+        case WorldKind::Dunes:
+            return {.has_ocean = false, .sim_margin = 0.25f};
+        case WorldKind::Moon:
+            return {.has_ocean = false, .sim_margin = 0.25f};
+        case WorldKind::Volcano:
+            return {.has_ocean = false, .sim_margin = 0.25f};
+        case WorldKind::Mars:
+            return {.has_ocean = false, .sim_margin = 0.25f};
+        case WorldKind::Jungle:
+            return {.has_ocean = false, .sim_margin = 0.25f};
+        case WorldKind::Fjord:
+            return {.has_ocean = false, .sim_margin = 0.25f};
         case WorldKind::Island:
             break;
     }
@@ -36,14 +51,28 @@ struct WorldRecipe {
 [[nodiscard]] constexpr std::string_view world_kind_name(WorldKind kind) noexcept {
     switch (kind) {
         case WorldKind::MountainRange: return "cordillera";
+        case WorldKind::Canyon: return "canon";
+        case WorldKind::Dunes: return "dunas";
+        case WorldKind::Moon: return "luna";
+        case WorldKind::Volcano: return "volcan";
+        case WorldKind::Mars: return "marte";
+        case WorldKind::Jungle: return "selva";
+        case WorldKind::Fjord: return "fiordos";
         case WorldKind::Island: break;
     }
     return "isla";
 }
 
+// Todos los tipos de mundo, en el orden del enum.
+inline constexpr std::array kAllWorldKinds{
+    WorldKind::Island, WorldKind::MountainRange,
+    WorldKind::Canyon, WorldKind::Dunes, WorldKind::Moon, WorldKind::Volcano, 
+    WorldKind::Mars, WorldKind::Jungle, WorldKind::Fjord,
+};
+
 [[nodiscard]] constexpr std::optional<WorldKind> parse_world_kind(
     std::string_view name) noexcept {
-    for (const WorldKind k : {WorldKind::Island, WorldKind::MountainRange}) {
+    for (const WorldKind k : kAllWorldKinds) {
         if (world_kind_name(k) == name) {
             return k;
         }

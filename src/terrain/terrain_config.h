@@ -10,6 +10,13 @@ namespace terrain {
 enum class WorldKind : std::uint8_t {
     Island,        // isla oceánica: mar en los cuatro bordes (mundo original)
     MountainRange, // recorte de cordillera interior: sin mar, bordes abiertos
+    Canyon, // cañón, mesas y badlands: estratos horizontales y río exógeno
+    Dunes, // mar de arena: dunas por transporte eólico
+    Moon, // superficie lunar: cráteres de impacto, sin agua ni aire
+    Volcano, // edificio volcánico: cono, coladas y caldera
+    Mars, // Marte: cráteres degradados, cañones y dunas
+    Jungle, // llanura tropical: río con meandros, humedal y selva
+    Fjord, // costa glaciar: valles en U inundados por el mar
 };
 
 // Parámetros del pipeline de generación. Pocos y con significado físico;

@@ -38,6 +38,13 @@ add_library(terrain_gen STATIC
         src/terrain/water_metrics.cpp
         src/terrain/water_surface.cpp
         src/terrain/world_cache.cpp
+        src/terrain/worlds/canyon.cpp
+        src/terrain/worlds/dunes.cpp
+        src/terrain/worlds/moon.cpp
+        src/terrain/worlds/volcano.cpp
+        src/terrain/worlds/mars.cpp
+        src/terrain/worlds/jungle.cpp
+        src/terrain/worlds/fjord.cpp
 )
 target_include_directories(terrain_gen PUBLIC src)
 target_link_libraries(terrain_gen PUBLIC glm::glm nlohmann_json::nlohmann_json)
@@ -116,6 +123,13 @@ add_executable(terrain_tests
         tests/shadow_cascade_tests.cpp
         tests/canopy_tests.cpp
         tests/world_recipe_tests.cpp
+        tests/worlds/canyon_tests.cpp
+        tests/worlds/dunes_tests.cpp
+        tests/worlds/moon_tests.cpp
+        tests/worlds/volcano_tests.cpp
+        tests/worlds/mars_tests.cpp
+        tests/worlds/jungle_tests.cpp
+        tests/worlds/fjord_tests.cpp
         src/veg/canopy_layer.cpp
         src/app/camera_path.cpp
         src/render/shadow_cascades.cpp
