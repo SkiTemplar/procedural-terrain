@@ -87,6 +87,9 @@ uniform float u_sea_level;    // m; la vegetación lo deja muy bajo (sin efecto)
 uniform int u_detail_enabled;
 uniform float u_detail_intensity;
 uniform float u_terrain_half;
+uniform float u_sharp_relief;
+uniform float u_sand_ripples;
+uniform vec3 u_wind_dir;
 // Unidades fijas (render/terrain_shader_constants.h). La vegetación comparte
 // este fragment: con binding explícito los samplers nunca caen en la
 // unidad 0 (fondo marino del agua) ni comparten unidad con otro tipo.
@@ -393,9 +396,10 @@ void main() {
     vec2 norm_uv = (norm_grid + 0.5) / vec2(norm_size);
     // Gradientes ×kNormalSoften (≈ 2 mips más): la normal lee el relieve a
     // ~10 m y no la arruga de cada celda; formas simples de estilo cartoon.
-    // Sin atmósfera la arruga ES el paisaje (cráteres de 5-10 m que el sol
-    // rasante marca): resolución nativa.
-    float soften = mix(kNormalSoften, 1.0, u_airless);
+    // En mundos con aristas netas (estratos, dunas, cráteres, coladas) se lee
+    // el normal map a resolución nativa.
+    float sharp = max(u_airless, u_sharp_relief);
+    float soften = mix(kNormalSoften, 1.0, sharp);
     vec2 norm_dx = dpdx.xz * soften / (2.0 * u_terrain_half);
     vec2 norm_dy = dpdy.xz * soften / (2.0 * u_terrain_half);
     vec2 n_xz = textureGrad(u_terrain_normal_map, norm_uv, norm_dx, norm_dy).rg;
@@ -426,7 +430,8 @@ void main() {
     vec3 albedo = mix(v_color, v_color_smooth, blend);
     // Dosel lejano: donde los árboles ya no se dibujan, la faceta toma el color
     // medio de las copas que hay encima (misma población que de cerca).
-    albedo = mix(albedo, v_canopy.rgb, v_canopy.a);
+    // Solo sobre la superficie del terreno (u_smooth_blend > 0), nunca en el zócalo.
+    albedo = mix(albedo, v_canopy.rgb, v_canopy.a * u_smooth_blend);
     // Lecho marino (iter. 10): color continuo por calado, el mismo degradado
     // que Palette::ground da a Material::Seabed (kSeaDepthRange = 25 m) sin el
     // moteado por vértice. Interpolado en las caras del LOD, ese moteado se
@@ -443,6 +448,43 @@ void main() {
     albedo *= detail_ratio;
     normal = detail_normal;
 
+    // Rizaduras eólicas a corta distancia en el erg (perpendiculares al viento,
+    // λ ≈ 0.55 m): solo sobre barlovento y crestas tendidas; las caras de
+    // avalancha se alisan por gravedad.
+    if (u_sand_ripples > 0.5 && u_smooth_blend > 0.5 && dist_cam < 110.0) {
+        float rfade = (1.0 - smoothstep(18.0, 110.0, dist_cam))
+                    * smoothstep(0.84, 0.94, normal.y);
+        if (rfade > 0.0) {
+            vec2 wdir = length(u_wind_dir.xz) > 1e-3 ? normalize(u_wind_dir.xz) : vec2(1.0, 0.0);
+            vec2 wperp = vec2(-wdir.y, wdir.x);
+            float along = dot(v_world_pos.xz, wdir);
+            float across = dot(v_world_pos.xz, wperp);
+            float warp = 2.4 * vnoise(vec2(along * 0.18, across * 0.32))
+                       + 0.9 * vnoise(vec2(along * 0.65, across * 0.85));
+            float phase = along * 10.5 + warp;
+            float slope_r = cos(phase) * 0.065 * rfade;
+            normal = normalize(normal + vec3(wdir.x * slope_r, 0.0, wdir.y * slope_r));
+        }
+    }
+    // Micro-regolito a ras de suelo en cuerpos sin atmósfera (Luna): grano
+    // submétrico y pequeñas depresiones de impacto que la malla de 2.4 m no
+    // resuelve, desvanecidas al alejarse.
+    if (u_airless > 0.5 && u_smooth_blend > 0.5 && dist_cam < 120.0) {
+        float mfade = 1.0 - smoothstep(18.0, 120.0, dist_cam);
+        if (mfade > 0.0) {
+            vec2 p = v_world_pos.xz;
+            float e = 0.28;
+            float h0 = 0.60 * vnoise(p * 0.85) + 0.40 * vnoise(p * 2.6 + vec2(13.7, -5.2));
+            float hx = 0.60 * vnoise((p + vec2(e, 0.0)) * 0.85)
+                     + 0.40 * vnoise((p + vec2(e, 0.0)) * 2.6 + vec2(13.7, -5.2));
+            float hz = 0.60 * vnoise((p + vec2(0.0, e)) * 0.85)
+                     + 0.40 * vnoise((p + vec2(0.0, e)) * 2.6 + vec2(13.7, -5.2));
+            vec2 g = vec2(hx - h0, hz - h0) * (0.55 * mfade / e);
+            normal = normalize(normal - vec3(g.x, 0.0, g.y));
+            albedo *= 1.0 + (h0 - 0.5) * 0.14 * mfade;
+        }
+    }
+
     // Iluminación de exterior: sol cálido + ambiente hemisférico (las caras
     // que miran al cielo reciben azul frío; las que miran al suelo, rebote
     // verdoso cálido). Mucho más natural que un ambient constante.
@@ -453,8 +495,10 @@ void main() {
     vec3 sun_color = u_sun_rgb;
     float n_dot_l = dot(normal, u_sun_dir);
     float diffuse = mix(max(n_dot_l, 0.0), toon_diffuse(n_dot_l), blend);
-    // Sin aire no hay luz difusa que envuelva el terminador: Lambert puro.
-    diffuse = mix(diffuse, max(n_dot_l, 0.0), u_airless);
+    // Sin aire no hay luz difusa que envuelva el terminador: Lambert puro; en
+    // mundos de aristas netas (dunas, cañón, volcán) se conserva el gradiente
+    // continuo para separar las caras de avalancha y cantiles.
+    diffuse = mix(diffuse, max(n_dot_l, 0.0), max(u_airless, 0.75 * u_sharp_relief));
     float sky_facing = normal.y * 0.5 + 0.5;
     vec3 hemi = mix(u_ambient_ground_rgb, u_ambient_sky_rgb, sky_facing);
     // Cielo direccional: la bóveda del lado del sol (aureola de Mie) es más

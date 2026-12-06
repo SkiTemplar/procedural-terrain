@@ -48,16 +48,16 @@ constexpr float kBankProbeM = 9.0f;   // paso de la sonda de lámina dulce de la
 constexpr float kBareSoilShade = 0.92f;
 // Roca volcánica (mundo volcán): colada y escoria frescas frente a
 // meteorizadas, con la edad de superficie que da la historia eruptiva.
-constexpr glm::vec3 kFreshLava{0.15f, 0.145f, 0.14f};
-constexpr glm::vec3 kWeatheredLava{0.38f, 0.34f, 0.30f};
-constexpr glm::vec3 kFreshScoria{0.41f, 0.335f, 0.30f};
-constexpr glm::vec3 kWeatheredScoria{0.46f, 0.40f, 0.34f};
+constexpr glm::vec3 kFreshLava{0.14f, 0.135f, 0.13f};
+constexpr glm::vec3 kWeatheredLava{0.35f, 0.32f, 0.28f};
+constexpr glm::vec3 kFreshScoria{0.26f, 0.24f, 0.23f};
+constexpr glm::vec3 kWeatheredScoria{0.38f, 0.34f, 0.30f};
 constexpr float kFreshLavaYr = 30.0f;
 constexpr float kWeatheredLavaYr = 20000.0f;
 constexpr float kAncientSurfaceYr = 1.0e9f;
 // Una superficie más joven que esto no sostiene césped alpino: no hay suelo.
-constexpr float kTurfSoilLoYr = 600.0f;
-constexpr float kTurfSoilHiYr = 4000.0f;
+constexpr float kTurfSoilLoYr = 1800.0f;
+constexpr float kTurfSoilHiYr = 7500.0f;
 constexpr float kDesertVarnish = 0.62f; // oscurecido del barniz del reg respecto a la arena
 constexpr float kDesertDust = 0.55f;    // fracción de arena/barniz sobre el canto gris
 
@@ -575,7 +575,12 @@ glm::vec3 Palette::mountain_rock(glm::vec3 c, const FaceCtx& f) const {
     const float soil_time = volcanic_ ? glm::smoothstep(kTurfSoilLoYr, kTurfSoilHiYr,
                                                         surface_age_at(f.cx, f.cz))
                                       : 1.0f;
-    const float turf = soil_time
+    // En un cañón estratificado árido o sobre roca de bioma desnudo los bancos
+    // planos son lutita/arenisca expuesta, no césped alpino verde.
+    const float biome_turf = data_->strata.empty()
+                                 ? (1.0f - ground_look_at(*data_, f.cx, f.cz).bare_soil)
+                                 : 0.0f;
+    const float turf = soil_time * biome_turf
                      * (1.0f - glm::smoothstep(tan_lim - 0.12f, tan_lim + 0.12f, r.tan_slope));
     const float talus = glm::smoothstep(0.32f, 0.55f, r.tan_slope)
                       * (1.0f - glm::smoothstep(0.80f, 1.05f, r.tan_slope)) * hollow;

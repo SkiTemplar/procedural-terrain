@@ -1,7 +1,7 @@
 # Tomas de fiordos (presets/fiordos.json): nombre x z yaw pitch alt.
 # yaw 0 = +x (este), 90 = +z (sur), -90 = -z (norte).
-aerea_sur      0   5400  -90 -24 1400
-aerea_norte    0  -5400   90 -24 1400
-canal_este  3800    400  175 -10  180
-canal_oeste -3800  -400    5 -10  180
-ras_agua    -2600  2200  -40  -4   12
+aerea_sur       0   5400  -90 -24 1400
+aerea_norte     0  -5400   90 -24 1400
+fiordo_central  -200  3400  -92  -8  140
+fiordo_este     2700  3300 -132 -12  220
+ras_agua        -200  2700  -92  -2   15

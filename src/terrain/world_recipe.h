@@ -87,6 +87,29 @@ inline constexpr RegolithColor kMarsRegolith{
     .bright_albedo = 0.24f,
 };
 
+// Cielos con llanura bajo el horizonte para los recortes de tierra firme (sin
+// océano): el horizonte continúa el paisaje en vez de caer en mar azul.
+inline constexpr SkyParams kRangeSky{
+    .horizon_ground_rgb = {0.32f, 0.36f, 0.30f},
+};
+inline constexpr SkyParams kCanyonSky{
+    .water_clouds = 0.30f,
+    .valley_fog = 0.25f,
+    .horizon_ground_rgb = {0.58f, 0.37f, 0.25f},
+};
+inline constexpr SkyParams kDesertSky{
+    .water_clouds = 0.15f,
+    .valley_fog = 0.20f,
+    .ambient_ground_rgb = {0.42f, 0.31f, 0.21f},
+    .horizon_ground_rgb = {0.74f, 0.50f, 0.31f},
+};
+inline constexpr SkyParams kVolcanoSky{
+    .horizon_ground_rgb = {0.26f, 0.32f, 0.22f},
+};
+inline constexpr SkyParams kJungleSky{
+    .horizon_ground_rgb = {0.14f, 0.27f, 0.12f},
+};
+
 // Receta de un tipo de mundo: qué condiciones de contorno y qué procesos
 // aplica el pipeline único. El generador consulta la receta en vez de
 // preguntar por el tipo: un mundo nuevo es una fila nueva aquí más el motor
@@ -157,6 +180,9 @@ struct WorldRecipe {
     // caen sobre el relieve ya tallado y arena eólica atrapada en sus
     // depresiones.
     bool late_history = false;
+    // Normales a resolución nativa sin el suavizado cartoon de ~10 m: preserva
+    // aristas de cantiles estratificados, crestas de dunas y levées de lava.
+    bool sharp_normals = false;
     SkyParams sky{};
     RegolithColor regolith{};
 };
@@ -164,34 +190,41 @@ struct WorldRecipe {
 [[nodiscard]] constexpr WorldRecipe recipe_for(WorldKind kind) noexcept {
     switch (kind) {
         case WorldKind::MountainRange:
-            return {.has_ocean = false, .sim_margin = 0.25f};
+            return {.has_ocean = false, .sim_margin = 0.25f, .sky = kRangeSky};
         case WorldKind::Canyon:
             return {.has_ocean = false,
                     .sim_margin = 0.25f,
                     .crag_terraces = false,
                     .slope_detail = false,
                     .exterior_inflow = true,
-                    .relief_snowfields = false};
+                    .relief_snowfields = false,
+                    .sharp_normals = true,
+                    .sky = kCanyonSky};
         case WorldKind::Dunes:
-            // Erg hiperárido: ni gotas, ni ríos, ni procesos de pared; arena
-            // ocre rojiza de cuarzo con pátina de óxidos de hierro (Namib).
+            // Erg hiperárido: ni gotas, ni ríos, ni procesos de pared, ni
+            // neveros; sol rasante (20°) que marca las caras de avalancha y
+            // arena ocre rojiza de cuarzo con pátina de óxidos (Namib).
             return {.has_ocean = false,
                     .sim_margin = 0.25f,
+                    .sun_altitude_deg = 20.0f,
+                    .relief_snowfields = false,
                     .aeolian_sand = true,
                     .droplet_erosion = false,
                     .rock_slope_processes = false,
                     .surface_water = false,
-                    .sand_rgb = {0.83f, 0.55f, 0.34f}};
+                    .sand_rgb = {0.83f, 0.55f, 0.34f},
+                    .sharp_normals = true,
+                    .sky = kDesertSky};
         case WorldKind::Moon:
             // Sin agua, aire ni vida; el sol bajo de las fotos del Apolo
             // (alunizajes con el sol a 10-20°) marca el relieve.
             return {.has_ocean = false, .sim_margin = 0.0f,
                     .relief = ReliefEngine::Impacts, .has_water = false,
                     .has_atmosphere = false, .has_life = false,
-                    .sun_altitude_deg = 14.0f};
+                    .sun_altitude_deg = 14.0f, .sharp_normals = true};
         case WorldKind::Volcano:
             return {.has_ocean = false, .sim_margin = 0.25f, .hillslope_noise = false,
-                    .surface_lakes = false};
+                    .surface_lakes = false, .sharp_normals = true, .sky = kVolcanoSky};
         case WorldKind::Mars:
             // Sin agua líquida ni vida hoy; el cañón y los estratos son de
             // la época fluvial antigua (worlds/mars.cpp) y la superficie
@@ -201,7 +234,8 @@ struct WorldRecipe {
                     .crag_terraces = false, .slope_detail = false,
                     .relief_snowfields = false, .hillslope_noise = false,
                     .surface_lakes = false, .droplet_erosion = false,
-                    .surface_water = false, .late_history = true, .sky = kMarsSky, .regolith = kMarsRegolith};
+                    .surface_water = false, .late_history = true, .sharp_normals = true,
+                    .sky = kMarsSky, .regolith = kMarsRegolith};
         case WorldKind::Jungle:
             // Llanura aluvial: el río entra con el caudal de su cuenca exterior;
             // no hay roca desnuda que estratificar ni nieve que guardar.
@@ -209,7 +243,8 @@ struct WorldRecipe {
                     .sim_margin = 0.25f,
                     .crag_terraces = false,
                     .exterior_inflow = true,
-                    .relief_snowfields = false};
+                    .relief_snowfields = false,
+                    .sky = kJungleSky};
         case WorldKind::Fjord:
             // Costa glaciar: valles en U tallados por el hielo y ahogados por
             // la transgresión postglaciar; roca cristalina sin terrazas.

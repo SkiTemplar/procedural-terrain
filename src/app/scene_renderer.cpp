@@ -156,12 +156,17 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
         }
         shadow_map_.bind_texture(PT_SHADOW_MAP_UNIT);
 
+        const terrain::WorldRecipe recipe = terrain::recipe_for(world->data.config.world);
         terrain_shader_.use();
         set_common_uniforms(terrain_shader_, camera, aspect, state, airless, sky);
         set_shadow_uniforms(terrain_shader_, camera, state.csm_shadows);
         terrain_shader_.set_float("u_smooth_blend", 1.0f);
         terrain_shader_.set_int("u_smooth_shading", state.smooth_shading ? 1 : 0);
         terrain_shader_.set_float("u_sea_level", world->data.config.sea_level);
+        terrain_shader_.set_float("u_sharp_relief", recipe.sharp_normals ? 1.0f : 0.0f);
+        terrain_shader_.set_float("u_sand_ripples", recipe.aeolian_sand ? 1.0f : 0.0f);
+        const float w_rad = world->data.config.wind_dir_deg * 0.01745329f;
+        terrain_shader_.set_vec3("u_wind_dir", {std::cos(w_rad), 0.0f, std::sin(w_rad)});
         set_veg_fade_uniforms(terrain_shader_, state);
         world->vegetation.bind_canopy(PT_CANOPY_UNIT);
         world->ground.bind_detail_textures(terrain_shader_, state.detail_textures,
@@ -170,8 +175,13 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
             chunk->draw();
         }
         if (world->plinth) {
-            // La pared se ve por sus dos caras (la cámara puede salir del
-            // recorte): sin descarte de caras.
+            // Zócalo vertical de diorama: normal geométrica de la pared, sin
+            // dosel, ni texturas de suelo, ni sombras CSM proyectadas encima.
+            terrain_shader_.set_float("u_smooth_blend", 0.0f);
+            terrain_shader_.set_int("u_smooth_shading", 0);
+            terrain_shader_.set_int("u_detail_enabled", 0);
+            terrain_shader_.set_int("u_csm_enabled", 0);
+            terrain_shader_.set_float("u_sand_ripples", 0.0f);
             const GLboolean culled = glIsEnabled(GL_CULL_FACE);
             glDisable(GL_CULL_FACE);
             world->plinth->draw();
@@ -187,6 +197,8 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
         veg_shader_.set_int("u_smooth_shading", 0);
         veg_shader_.set_float("u_sea_level", -1.0e6f);
         veg_shader_.set_int("u_detail_enabled", 0);
+        veg_shader_.set_float("u_sharp_relief", 0.0f);
+        veg_shader_.set_float("u_sand_ripples", 0.0f);
         set_veg_fade_uniforms(veg_shader_, state);
         world->vegetation.draw(camera.position, state.veg_draw_distance);
 

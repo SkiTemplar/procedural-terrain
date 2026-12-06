@@ -274,6 +274,11 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                     tuft_p = 0.200f; bush_p = 0.010f + site.bush_add;
                     break;
                 case terrain::Material::Sand:
+                    if (terrain::recipe_for(cfg.world).aeolian_sand) {
+                        // Erg móvil hiperárido: la arena en transporte no
+                        // sostiene matas de playa.
+                        break;
+                    }
                     if (data.wave_energy.size() == data.material.size()
                         && data.wave_energy[i] <= 0.0f) {
                         // Ribera de cauce (no playa): juncos y sauces bajos.
