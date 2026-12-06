@@ -4,3 +4,10 @@ rio_centro    -1500 -1500    0 -40 160
 rio_boca      -3950 -1542  -40 -35  30
 boca          -3950 -1542  -40 -20  84
 mar_ras       -4900 -1500    0  -4   6
+# T3: costa aérea, playa a pie, camino del sol, río de llanura y de montaña.
+costa_aerea   -3700 -1300  200 -50 260
+playa_ras     -3950 -1450  180  -8   3
+mar_sol       -4900 -1500  135 -14   8
+rio_llanura   -2810 -2985    0 -40  60
+rio_llanura_ras -2790 -2985  0 -22  22
+rio_montana   -413  1330    0 -40  50
