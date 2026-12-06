@@ -1,9 +1,15 @@
 #include "veg/species_registry.h"
 
+#include "veg/model_loader.h"
+
 #include <glm/gtc/constants.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <iostream>
+#include <string_view>
 #include <utility>
 
 namespace veg {
@@ -87,13 +93,57 @@ ModelData make_crowned_column(float r0, float r1, float height, const glm::vec3&
     return out;
 }
 
-SpeciesVisual conifer(ModelData model, float crown, const glm::vec3& foliage, float scale) {
-    return {std::move(model), crown, foliage, scale, true, false};
+float model_height(const ModelData& m) {
+    float top = 0.0f;
+    for (const render::Vertex& v : m.vertices) {
+        top = std::max(top, v.position.y);
+    }
+    return top;
 }
 
-SpeciesVisual broadleaf(ModelData model, float crown, const glm::vec3& foliage, float scale,
-                        bool deciduous) {
-    return {std::move(model), crown, foliage, scale, false, deciduous};
+// Nombre del fichero en assets/models/ para cada especie; el álamo de ribera
+// reutiliza la malla del roble (mismo porte frondoso) con proporción propia.
+std::string_view kit_asset_name(Species s) {
+    if (s == Species::BroadleafCottonwood) {
+        return "broadleaf_oak";
+    }
+    return terrain::species_info(s).name;
+}
+
+std::vector<ModelData> load_kit_or(Species species, ModelData fallback) {
+    static const auto dir = find_models_directory(std::filesystem::current_path());
+    if (!dir) {
+        return {std::move(fallback)};
+    }
+    const float ref_h = model_height(fallback);
+    const std::string_view asset = kit_asset_name(species);
+    std::vector<ModelData> out;
+    out.reserve(kModelVariants);
+    for (int variant = 0; variant < kModelVariants; ++variant) {
+        ModelLoadResult r = load_species_model(*dir, asset, variant, 0);
+        if (!r.ok()) {
+            std::cerr << "AVISO: " << r.error << "; " << asset
+                      << " usa el modelo procedural\n";
+            return {std::move(fallback)};
+        }
+        const float top = model_height(r.model);
+        const float k = (ref_h > 0.0f && top > 0.0f) ? ref_h / top : 1.0f;
+        for (render::Vertex& v : r.model.vertices) {
+            v.position *= k;
+        }
+        out.push_back(std::move(r.model));
+    }
+    return out;
+}
+
+SpeciesVisual conifer(Species s, ModelData model, float crown, const glm::vec3& foliage,
+                      float scale) {
+    return {load_kit_or(s, std::move(model)), crown, foliage, scale, true, false, true};
+}
+
+SpeciesVisual broadleaf(Species s, ModelData model, float crown, const glm::vec3& foliage,
+                        float scale, bool deciduous) {
+    return {load_kit_or(s, std::move(model)), crown, foliage, scale, false, deciduous, true};
 }
 
 } // namespace
@@ -103,60 +153,71 @@ SpeciesVisual species_visual(Species species) {
     const glm::vec3 bush_foliage = kLeafFoliage * 0.9f;
     switch (species) {
         case Species::ConiferPine:
-            return conifer(make_pine(), kPineCrownRadiusM, pine_foliage, 1.0f);
+            return conifer(species, make_pine(), kPineCrownRadiusM, pine_foliage, 1.0f);
         case Species::ConiferSpruce: {
             const glm::vec3 tint{0.85f, 0.92f, 1.0f};
-            return conifer(recolored(stretched(make_pine(), {0.72f, 1.3f, 0.72f}), tint, nullptr),
+            return conifer(species,
+                           recolored(stretched(make_pine(), {0.72f, 1.3f, 0.72f}), tint, nullptr),
                            kPineCrownRadiusM * 0.72f, pine_foliage * tint, 1.05f);
         }
         case Species::BroadleafOak:
-            return broadleaf(make_broadleaf(), kLeafCrownRadiusM, kLeafFoliage, 1.0f, true);
+            return broadleaf(species, make_broadleaf(), kLeafCrownRadiusM, kLeafFoliage, 1.0f, true);
         case Species::BroadleafBirch: {
             const glm::vec3 tint{1.12f, 1.08f, 0.85f};
             return broadleaf(
+                species,
                 recolored(stretched(make_broadleaf(), {0.65f, 1.2f, 0.65f}), tint, &kBirchBark),
                 kLeafCrownRadiusM * 0.65f, kLeafFoliage * tint, 0.95f, true);
         }
         case Species::BroadleafCottonwood: {
             const glm::vec3 tint{1.05f, 1.12f, 0.90f};
-            return broadleaf(recolored(stretched(make_broadleaf(), {1.2f, 1.3f, 1.2f}), tint, nullptr),
+            return broadleaf(species,
+                             recolored(stretched(make_broadleaf(), {1.2f, 1.3f, 1.2f}), tint, nullptr),
                              kLeafCrownRadiusM * 1.2f, kLeafFoliage * tint, 1.0f, true);
         }
         case Species::Juniper: {
             const glm::vec3 tint{0.85f, 0.72f, 0.95f};
-            return conifer(recolored(stretched(make_bush(), {2.0f, 3.6f, 2.0f}), tint, nullptr),
+            return conifer(species,
+                           recolored(stretched(make_bush(), {2.0f, 3.6f, 2.0f}), tint, nullptr),
                            1.4f, bush_foliage * tint, 0.9f);
         }
         case Species::ShrubSage: {
             const glm::vec3 tint{1.85f, 1.22f, 2.2f};
-            return conifer(recolored(stretched(make_bush(), {1.0f, 0.75f, 1.0f}), tint, nullptr),
+            return conifer(species,
+                           recolored(stretched(make_bush(), {1.0f, 0.75f, 1.0f}), tint, nullptr),
                            0.7f, bush_foliage * tint, 0.9f);
         }
         case Species::CactusSaguaro:
-            return conifer(make_column(0.32f, 0.26f, 7.5f, kCactusGreen), 0.4f, kCactusGreen, 1.0f);
+            return conifer(species, make_column(0.32f, 0.26f, 7.5f, kCactusGreen), 0.4f,
+                           kCactusGreen, 1.0f);
         case Species::Palm: {
             const glm::vec3 tint{0.95f, 1.05f, 0.85f};
-            return broadleaf(make_crowned_column(0.22f, 0.16f, 7.0f, kPalmBark, {3.0f, 0.9f, 3.0f}, tint),
-                             2.1f, bush_foliage * tint, 1.0f, false);
+            return broadleaf(
+                species,
+                make_crowned_column(0.22f, 0.16f, 7.0f, kPalmBark, {3.0f, 0.9f, 3.0f}, tint),
+                2.1f, bush_foliage * tint, 1.0f, false);
         }
         case Species::TropicalKapok: {
             const glm::vec3 tint{0.75f, 0.85f, 0.75f};
-            return broadleaf(make_crowned_column(0.6f, 0.45f, 9.0f, kBarkGrey, {6.5f, 3.2f, 6.5f}, tint),
-                             4.5f, bush_foliage * tint, 1.0f, false);
+            return broadleaf(
+                species,
+                make_crowned_column(0.6f, 0.45f, 9.0f, kBarkGrey, {6.5f, 3.2f, 6.5f}, tint),
+                4.5f, bush_foliage * tint, 1.0f, false);
         }
         case Species::TropicalUnderstory: {
             const glm::vec3 tint{0.7f, 0.95f, 0.7f};
-            return broadleaf(recolored(stretched(make_bush(), {1.6f, 1.8f, 1.6f}), tint, nullptr),
+            return broadleaf(species,
+                             recolored(stretched(make_bush(), {1.6f, 1.8f, 1.6f}), tint, nullptr),
                              1.1f, bush_foliage * tint, 1.0f, false);
         }
         case Species::DeadSnag:
-            return {make_column(0.2f, 0.12f, 6.0f, kBarkGrey), 0.3f, kBarkGrey, 1.0f, false,
-                    false, false};
+            return {load_kit_or(species, make_column(0.2f, 0.12f, 6.0f, kBarkGrey)), 0.3f,
+                    kBarkGrey, 1.0f, false, false, false};
         case Species::Boulder:
-            return {stretched(make_rock(), {1.5f, 1.1f, 1.5f}), 0.0f, kBarkGrey, 1.0f, false,
-                    false, false};
+            return {load_kit_or(species, stretched(make_rock(), {1.5f, 1.1f, 1.5f})), 0.0f,
+                    kBarkGrey, 1.0f, false, false, false};
     }
-    return conifer(make_pine(), kPineCrownRadiusM, pine_foliage, 1.0f);
+    return conifer(Species::ConiferPine, make_pine(), kPineCrownRadiusM, pine_foliage, 1.0f);
 }
 
 } // namespace veg

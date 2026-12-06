@@ -5,12 +5,15 @@
 
 #include <glm/glm.hpp>
 
+#include <vector>
+
 namespace veg {
 
-// Lo que la vegetación necesita de una especie para dibujarla: la malla, su
-// lectura lejana en el dosel y cómo la tiñe el clima.
+// Lo que la vegetación necesita de una especie para dibujarla: sus variantes
+// de malla (3 del kit de Blender en assets/models si existen, o el modelo
+// procedural de respaldo), su lectura lejana en el dosel y cómo la tiñe el clima.
 struct SpeciesVisual {
-    ModelData model;
+    std::vector<ModelData> variants;
     float crown_radius_m = 2.5f;     // radio de copa a escala 1 (dosel lejano)
     glm::vec3 foliage{0.3f, 0.5f, 0.2f}; // color medio de follaje (dosel lejano)
     float scale = 1.0f;              // escala media del individuo
@@ -19,10 +22,8 @@ struct SpeciesVisual {
     bool living = true;              // follaje vivo: lo tiñen el clima y el rodal
 };
 
-// Registro especie → malla. Hoy cada especie es una variante de los árboles
-// procedurales de models.cpp (proporciones, colores de tronco y follaje);
-// cuando existan los modelos de assets/models/<nombre>, basta con cambiar
-// este registro: la ecología y la colocación solo conocen la especie.
+// Registro especie → mallas. Carga las variantes del kit de Blender en
+// assets/models/<especie>.glb cuando existe y cae al modelo procedural si falta.
 [[nodiscard]] SpeciesVisual species_visual(terrain::Species species);
 
 } // namespace veg

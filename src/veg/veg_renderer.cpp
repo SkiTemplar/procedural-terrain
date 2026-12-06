@@ -558,11 +558,30 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                     grow_bounds(cell, model, instances);
                 }
             };
+            const auto add_variants = [&](std::vector<render::InstancedMesh>& dst,
+                                          const std::vector<ModelData>& variants,
+                                          const std::vector<render::Instance>& instances) {
+                if (instances.empty() || variants.empty()) {
+                    return;
+                }
+                if (variants.size() == 1) {
+                    add(dst, variants[0], instances);
+                    return;
+                }
+                std::vector<std::vector<render::Instance>> buckets(variants.size());
+                for (std::size_t i = 0; i < instances.size(); ++i) {
+                    buckets[i % variants.size()].push_back(instances[i]);
+                }
+                for (std::size_t v = 0; v < variants.size(); ++v) {
+                    add(dst, variants[v], buckets[v]);
+                }
+            };
             // Árboles en los lotes lejanos; matas leñosas y bloques, cerca.
             for (std::size_t s = 0; s < terrain::kSpeciesCount; ++s) {
                 const bool tree = terrain::species_info(static_cast<terrain::Species>(s)).form
                                == terrain::GrowthForm::Tree;
-                add(tree ? cell.batches_far : cell.batches_near, visuals[s].model, p.species[s]);
+                add_variants(tree ? cell.batches_far : cell.batches_near, visuals[s].variants,
+                             p.species[s]);
             }
             add(cell.batches_far, rock, p.rocks);
             add(cell.batches_far, log_model, p.logs);
