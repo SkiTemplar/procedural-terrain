@@ -176,7 +176,9 @@ constexpr int kDz[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
 // Priority-flood + epsilon (Barnes): rellena los pits con pendiente mínima
 // hacia el borde. Dentro del bucle LEM es el manejo de lagos: sin él, las
 // cuencas endorreicas se inflan en bloque hasta formar mesetas.
-void fill_pits(std::vector<float>& h, int res) {
+// `outlet` (opcional): 1 = celda de desagüe. Vacío = el borde del grid.
+void fill_pits(std::vector<float>& h, int res,
+               const std::vector<std::uint8_t>& outlet = {}) {
     struct Cell {
         float height;
         int x;
@@ -193,16 +195,27 @@ void fill_pits(std::vector<float>& h, int res) {
 
     std::vector<bool> done(h.size(), false);
     std::priority_queue<Cell, std::vector<Cell>, Higher> open;
-    for (int x = 0; x < res; ++x) {
-        for (const int z : {0, res - 1}) {
-            open.push({h[idx(x, z)], x, z});
-            done[idx(x, z)] = true;
+    if (outlet.empty()) {
+        for (int x = 0; x < res; ++x) {
+            for (const int z : {0, res - 1}) {
+                open.push({h[idx(x, z)], x, z});
+                done[idx(x, z)] = true;
+            }
         }
-    }
-    for (int z = 1; z < res - 1; ++z) {
-        for (const int x : {0, res - 1}) {
-            open.push({h[idx(x, z)], x, z});
-            done[idx(x, z)] = true;
+        for (int z = 1; z < res - 1; ++z) {
+            for (const int x : {0, res - 1}) {
+                open.push({h[idx(x, z)], x, z});
+                done[idx(x, z)] = true;
+            }
+        }
+    } else {
+        for (int z = 0; z < res; ++z) {
+            for (int x = 0; x < res; ++x) {
+                if (outlet[idx(x, z)]) {
+                    open.push({h[idx(x, z)], x, z});
+                    done[idx(x, z)] = true;
+                }
+            }
         }
     }
     while (!open.empty()) {
@@ -234,7 +247,8 @@ std::vector<float> run_lem(const std::vector<float>& uplift,
                            const std::vector<float>& lithology, int macro_res,
                            float cell_size_m, float uplift_total_m,
                            int iterations, glm::vec2 wind,
-                           const std::vector<float>& seabed, LemStats* stats) {
+                           const std::vector<float>& seabed, LemStats* stats,
+                           bool closed_border) {
     const int res = macro_res;
     const size_t n = static_cast<size_t>(res) * static_cast<size_t>(res);
     const float uplift_per_iter = uplift_total_m / static_cast<float>(iterations);
@@ -286,7 +300,15 @@ std::vector<float> run_lem(const std::vector<float>& uplift,
         diag_dist[i] = cell_size_m
                      * (2.0f - cell_hash01(static_cast<std::uint32_t>(i) ^ 0x5bd1e995u));
     }
-    fill_pits(h, res);
+    // Borde cerrado: los desagües son las celdas de nivel de base.
+    std::vector<std::uint8_t> outlet;
+    if (closed_border) {
+        outlet.resize(n);
+        for (size_t i = 0; i < n; ++i) {
+            outlet[i] = uplift[i] < kBaseUplift ? 1 : 0;
+        }
+    }
+    fill_pits(h, res, outlet);
 
     // Precipitación orográfica: preparación del pase de humedad. El viento se
     // ajusta a la dirección de grid más cercana (8-dir) para que la celda de
@@ -628,7 +650,7 @@ std::vector<float> run_lem(const std::vector<float>& uplift,
         // 6) Manejo de lagos: relleno periódico para que las cuencas
         // endorreicas drenen en vez de inflarse como mesetas.
         if (it % 10 == 9) {
-            fill_pits(h, res);
+            fill_pits(h, res, outlet);
         }
     }
 

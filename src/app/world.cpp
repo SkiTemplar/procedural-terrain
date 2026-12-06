@@ -74,6 +74,7 @@ World::World(terrain::TerrainData&& ready)
       ground(data, sampler),
       water(terrain::build_water_mesh(data)),
       sea(terrain::build_sea_plane(data.config.size_m, data.config.sea_level)),
+      plinth(terrain::build_domain_plinth(data)),
       vegetation(data, sampler),
       grass(data, sampler) {
     seabed.rebuild(data);

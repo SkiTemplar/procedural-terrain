@@ -23,10 +23,11 @@ inline constexpr float kLapseRateCPerM = 0.0065f;  // gradiente ambiental están
 // Körner & Paulsen 2004 lo sitúan en ~6.4 °C de estación de crecimiento).
 inline constexpr float kTreelineIsothermC = 10.0f;
 // Precipitación anual media en tierra que representa la lluvia relativa 1
-// (clima hiperoceánico de fachada atlántica).
+// (clima hiperoceánico de fachada atlántica). Valor por defecto: cada mundo
+// lo fija en TerrainConfig::mean_precip_mm.
 inline constexpr float kMeanPrecipMm = 2000.0f;
 // Diferencia entre el mes cálido y el frío (hiperoceánico: Feroe ~7 K,
-// Hébridas ~8 K).
+// Hébridas ~8 K). Valor por defecto de TerrainConfig::annual_range_c.
 inline constexpr float kAnnualRangeC = 8.0f;
 
 // Entradas físicas de una celda (todas en unidades declaradas).
@@ -50,6 +51,8 @@ struct EcoClimate {
     float sea_temp_c = 15.0f;     // T media del mes cálido a nivel del mar
     float season_shift_c = 5.0f;  // la escena es anterior al mes cálido
     float rock_slope = 0.85f;     // tanβ crítica de retención de suelo
+    float mean_precip_mm = kMeanPrecipMm;  // lluvia anual de la lluvia relativa 1
+    float annual_range_c = kAnnualRangeC;  // mes cálido − mes frío
 };
 
 struct EcoCell {
@@ -78,7 +81,8 @@ inline constexpr float kBankDepositM = 0.5f;
 // Evapotranspiración potencial anual de Thornthwaite (1948) con ciclo anual
 // sinusoidal de amplitud kAnnualRangeC alrededor de la media, a partir de la
 // T del mes cálido, y corrección de duración del día de latitud alta.
-[[nodiscard]] float thornthwaite_pet_mm(float warm_month_c) noexcept;
+[[nodiscard]] float thornthwaite_pet_mm(
+    float warm_month_c, float annual_range_c = kAnnualRangeC) noexcept;
 
 // Evapotranspiración real anual de la curva de Budyko en la forma de Fu
 // (1981), ω = 2.6: ET/P = 1 + PET/P − (1 + (PET/P)^ω)^(1/ω).

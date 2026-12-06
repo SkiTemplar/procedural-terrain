@@ -115,6 +115,7 @@ add_executable(terrain_tests
         tests/world_cache_tests.cpp
         tests/shadow_cascade_tests.cpp
         tests/canopy_tests.cpp
+        tests/world_recipe_tests.cpp
         src/veg/canopy_layer.cpp
         src/app/camera_path.cpp
         src/render/shadow_cascades.cpp

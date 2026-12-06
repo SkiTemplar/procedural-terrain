@@ -41,6 +41,10 @@ namespace terrain {
 // el contorno h=0 del relieve erosionado, y los lóbulos de uplift submarinos
 // que asoman se convierten en islotes reales (erosionados como tierra en
 // cuanto emergen). Vacío = comportamiento clásico (mar pinned a 0, clamp ≥0).
+// `closed_border` (recortes de tierra firme): el borde del grid es una pared
+// sin flujo y los únicos desagües son las celdas de nivel de base (uplift
+// ~0). El manejo de lagos drena hacia ellas, no hacia el borde. Por defecto
+// (false) el borde entero es desagüe, como en una isla rodeada de mar.
 // Sedimentación (Yuan et al. 2019, JGR Earth Surface): el material que
 // erosionan las cabeceras viaja aguas abajo y se DEPOSITA donde la capacidad
 // de transporte cae (frente de montaña, llanura costera): abanicos aluviales
@@ -78,7 +82,8 @@ std::vector<float> run_lem(const std::vector<float>& uplift,
                            int iterations = 150,
                            glm::vec2 wind = {0.0f, 0.0f},
                            const std::vector<float>& seabed = {},
-                           LemStats* stats = nullptr);
+                           LemStats* stats = nullptr,
+                           bool closed_border = false);
 inline std::vector<float> run_lem(const std::vector<float>& uplift,
                                   int macro_res, float cell_size_m,
                                   float uplift_total_m, int iterations = 150) {

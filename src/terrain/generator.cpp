@@ -5,6 +5,7 @@
 #include "terrain/erosion.h"
 #include "terrain/lem.h"
 #include "terrain/noise.h"
+#include "terrain/world_recipe.h"
 
 #include <glm/glm.hpp>
 
@@ -247,6 +248,265 @@ void normalize_to_percentile(std::vector<float>& field, float q) {
     }
 }
 
+// Campos de entrada del LEM en el grid macro. `res` es el lado del grid
+// SIMULADO; con `margin` > 0 lleva ese número de celdas de margen por borde
+// alrededor del dominio visible (recorte de tierra firme: el nivel de base
+// queda fuera) y los campos se recortan al centro tras el LEM.
+struct MacroPriors {
+    int res = 0;
+    int margin = 0;
+    std::vector<float> uplift;
+    std::vector<float> lithology;
+    std::vector<float> seabed;  // vacío = LEM clásico (nivel de base a cota 0)
+    std::vector<float> cliff;   // acantilado de costa, ya en el grid visible
+};
+
+// Litología en p_km (0 = roca dura … 1 = blanda), con (u, v) las coordenadas
+// a lo largo y a través del rumbo tectónico.
+float lithology_at(const Noise& noise, glm::vec2 axis, const glm::vec3& p_km) {
+    const float u = p_km.x * axis.x + p_km.z * axis.y;
+    const float v = -p_km.x * axis.y + p_km.z * axis.x;
+    // Litología por formaciones (feedback 2026-07-10 "U de
+    // cabeceras"): bandas de roca siguiendo el rumbo
+    // tectónico (estratos ~paralelos al orógeno, λ ~5 km a lo
+    // largo / ~1.8 km a través) con contactos suaves. 0 = dura,
+    // 1 = blanda; el LEM disecciona cada formación a SU escala —
+    // se acabó la longitud de onda única de barrancos.
+    const float banded = noise.fbm(glm::vec3{u * 0.20f, 0.0f, v * 0.55f}
+                                       + glm::vec3{-31.6f, 0.0f, 44.9f},
+                                   2);
+    // Fracturación isótropa (~0.7 km): diaclasas y fallas menores
+    // que no siguen el rumbo. Con solo las bandas, a lo largo de
+    // un flanco la erodibilidad era uniforme y el LEM tallaba
+    // barrancos paralelos equiespaciados; con zonas más blandas
+    // repartidas, unos cauces ganan a sus vecinos, los capturan y
+    // la red se ramifica con espaciado irregular.
+    const float fractured =
+        noise.fbm(p_km * kFractureFreqPerKm + glm::vec3{8.1f, 0.0f, -27.3f}, 2);
+    const float geo = (1.0f - kFractureShare) * banded
+                    + kFractureShare * fractured;
+    const float geo01 = geo * 0.5f + 0.5f;
+    // Contactos CONTINUOS: las bandas cuantizadas (floor ×4)
+    // saltaban K ×1.7 y A₀ ×2.5 de golpe en cada contacto y el LEM
+    // las tallaba como paredes rectas paralelas al rumbo, visibles
+    // en el sombreado como bloques rectangulares.
+    return smoothstep(0.15f, 0.85f, geo01);
+}
+
+// Isla oceánica: prior de continentalidad, acantilados por exposición,
+// uplift tectónico con tierras bajas y skerries, y batimetría prior.
+MacroPriors island_priors(const Noise& noise, const TerrainConfig& cfg,
+                          int macro_res, float macro_cell, glm::vec2 axis) {
+    std::vector<float> uplift(static_cast<size_t>(macro_res) * macro_res);
+    std::vector<float> lithology(uplift.size());
+    std::vector<float> seabed(uplift.size());
+    const auto mrows = row_indices(macro_res);
+
+    // Pasada 1: prior de continentalidad + litología. El fetch de
+    // acantilados (pasada 2) necesita la MÁSCARA completa antes de que
+    // el uplift decida nada — es el orden que rompe la circularidad
+    // costa↔oleaje señalada en el dossier (rank 2).
+    std::vector<float> continent_m(uplift.size());
+    std::for_each(std::execution::par, mrows.begin(), mrows.end(), [&](int z) {
+        for (int x = 0; x < macro_res; ++x) {
+            const float wx = -cfg.size_m * 0.5f + static_cast<float>(x) * macro_cell;
+            const float wz = -cfg.size_m * 0.5f + static_cast<float>(z) * macro_cell;
+            const glm::vec3 p_km{wx / 1000.0f, 0.0f, wz / 1000.0f};
+            continent_m[static_cast<size_t>(z) * macro_res + x] =
+                coast_at(noise, cfg, p_km).continent;
+
+            lithology[static_cast<size_t>(z) * macro_res + x] =
+                lithology_at(noise, axis, p_km);
+        }
+    });
+
+    // Pasada 2: acantilados por exposición al oleaje × resistencia.
+    std::vector<float> cliff_m = compute_coast_cliff(
+        continent_m, lithology, macro_res, macro_cell, cfg);
+
+    // Pasada 3a: relieve tectónico relativo (dónde y cuánto levanta la
+    // corteza), normalizado a su percentil alto. Antes el espinazo se
+    // saturaba ancho a u = 1 (smoothstep + clamp): un bloque de uplift
+    // uniforme que el LEM en equilibrio convierte en MESA con barrancos
+    // paralelos en peine y cumbres a la misma cota. Ahora el campo es
+    // continuo: el eje de la cordillera serpentea (warp de λ ~8 km), el
+    // perfil transversal se estrecha hacia la divisoria (ridged^γ) y la
+    // amplitud cambia a lo largo del eje (culminaciones) — picos de
+    // alturas distintas, collados entre ellos y flancos que pierden
+    // uplift hacia la costa, como en una cordillera real.
+    std::vector<float> relief(uplift.size());
+    std::for_each(std::execution::par, mrows.begin(), mrows.end(), [&](int z) {
+        for (int x = 0; x < macro_res; ++x) {
+            const float wx = -cfg.size_m * 0.5f + static_cast<float>(x) * macro_cell;
+            const float wz = -cfg.size_m * 0.5f + static_cast<float>(z) * macro_cell;
+            const glm::vec3 p_km{wx / 1000.0f, 0.0f, wz / 1000.0f};
+            relief[static_cast<size_t>(z) * macro_res + x] =
+                tectonic_relief(noise, axis, p_km);
+        }
+    });
+    normalize_to_percentile(relief, kReliefPercentile);
+
+    // Pasada 3b: uplift (relieve tectónico/tierras bajas), skerries y
+    // batimetría prior.
+    std::for_each(std::execution::par, mrows.begin(), mrows.end(), [&](int z) {
+        for (int x = 0; x < macro_res; ++x) {
+            const float wx = -cfg.size_m * 0.5f + static_cast<float>(x) * macro_cell;
+            const float wz = -cfg.size_m * 0.5f + static_cast<float>(z) * macro_cell;
+            const glm::vec3 p_km{wx / 1000.0f, 0.0f, wz / 1000.0f};
+            const size_t mi = static_cast<size_t>(z) * macro_res + x;
+            const float continent = continent_m[mi];
+
+            // Tierras bajas: sectores enteros casi sin uplift (λ ~11 km)
+            // → el LEM deja llanuras y colinas de pradera en vez de
+            // flanco de montaña por toda la isla. La divisoria se
+            // respeta: la cordillera no pierde su núcleo, pierde sus faldas.
+            const float lowland = smoothstep(
+                0.52f, 0.70f,
+                noise.fbm(p_km * 0.09f + glm::vec3{-88.4f, 0.0f, 27.6f}, 2)
+                        * 0.5f + 0.5f)
+                * (1.0f - 0.70f * relief[mi]);
+            // En sectores de costa expuesta el uplift NO se hunde hacia
+            // el mar (exponente 1.5 → 0.4): la montaña llega a la costa
+            // por sí misma y el acantilado es su cara contra el agua —
+            // nada de mesetas artificiales pegadas después.
+            float cell_uplift =
+                std::pow(continent, 1.5f - 1.1f * cliff_m[mi])
+                * (kUpliftFloor + (1.0f - kUpliftFloor) * relief[mi])
+                * (1.0f - 0.92f * lowland);
+
+            // Islotes skerries (N2): lóbulos SECUNDARIOS de uplift mar
+            // adentro, en cadenas alineadas con el eje tectónico (los
+            // archipiélagos reales siguen la estructura del orógeno). No
+            // se estampa su silueta: son picos del mismo campo de uplift
+            // que el LEM erosiona en cuanto asoman — la mayoría se queda
+            // en roca que apenas rompe el agua, alguno llega a islote.
+            const float half_km = cfg.size_m * 0.5f / 1000.0f;
+            const float d_edge =
+                std::max(std::abs(p_km.x), std::abs(p_km.z)) / half_km;
+            const float sk_gate =
+                smoothstep(0.22f, 0.05f, continent)
+                * (1.0f - smoothstep(0.78f, 0.90f, d_edge));
+            if (sk_gate > 0.01f) {
+                // Umbral alto del ridged = dispersión: solo las crestas
+                // más marcadas del campo tectónico asoman; el resto del
+                // mar queda vacío (o en bajío sumergido). El warp curva
+                // las cadenas — sin él salían segmentos rectos con
+                // esquinas que delataban la rejilla tectónica.
+                const glm::vec3 psk = noise.warp(p_km, 0.9f, 0.25f);
+                const float su = psk.x * axis.x + psk.z * axis.y;
+                const float sv = -psk.x * axis.y + psk.z * axis.x;
+                const float chain = smoothstep(
+                    0.68f, 0.90f,
+                    noise.ridged(glm::vec3{su * 0.10f, 0.0f, sv * 0.45f}
+                                     + glm::vec3{-57.2f, 0.0f, 21.8f},
+                                 2));
+                cell_uplift =
+                    std::max(cell_uplift, 0.38f * sk_gate * chain);
+            }
+            uplift[mi] = cell_uplift;
+
+            // Batimetría prior (N2): plataforma que cae a sea_depth donde
+            // el prior de tierra muere. El LEM parte de aquí bajo el agua
+            // (tectónica + difusión la retocan) — sustituye a la antigua
+            // caída analítica h -= drop·sea_depth de la Fase B.
+            seabed[mi] =
+                -cfg.sea_depth
+                * smoothstep(0.0f, 0.65f, 1.0f - continent);
+        }
+    });
+    return {macro_res, 0, std::move(uplift), std::move(lithology),
+            std::move(seabed), std::move(cliff_m)};
+}
+
+// Uplift mínimo de un recorte de tierra firme (fracción del pleno): entre
+// las crestas quedan valles y collados altos, no llanura. La pendiente de
+// equilibrio del LEM va con u^1.3: con 0.30 todo el recorte quedaba cerca de
+// la pendiente de cabecera (46 % de la tierra a más de 45°).
+constexpr float kInlandUpliftFloor = 0.12f;
+// Frente de montaña: el uplift muere a los dos lados del eje tectónico, a
+// esta fracción de la semianchura del dominio simulado medida A TRAVÉS del
+// eje (la rampa empieza en kInlandFrontStart). Más allá queda el antepaís a
+// cota de nivel de base. El dominio visible llega como mucho a 2/3 de esa
+// semianchura (margen 0.25): queda entero dentro de la cordillera.
+// Percentil del relieve tectónico que satura a u = 1 en un recorte: solo las
+// culminaciones. Con el 0.85 de la isla (donde el prior de continentalidad y
+// las tierras bajas ya rebajan casi todo el campo) el 15 % del recorte
+// quedaba a uplift pleno y el 38 % de la tierra pasaba de 45°.
+constexpr float kInlandReliefPercentile = 0.97f;
+constexpr float kInlandFrontStart = 0.72f;
+constexpr float kInlandFrontEnd = 0.82f;
+
+// Recorte de tierra firme (sin océano): el LEM corre sobre el dominio visible
+// más un margen por borde y el nivel de base queda FUERA: en los dos
+// antepaíses paralelos al eje tectónico. A lo largo del eje el borde simulado
+// es cerrado (sin flujo), así que la cordillera atraviesa el recorte con su
+// divisoria y sus valles transversales en vez de caer por los cuatro lados
+// como un macizo aislado, y los ríos salen del dominio con la pendiente que
+// les da la red completa.
+MacroPriors inland_priors(const Noise& noise, const TerrainConfig& cfg,
+                          int macro_res, float macro_cell, glm::vec2 axis,
+                          float margin_frac) {
+    const int margin = std::max(
+        1, static_cast<int>(std::lround(margin_frac * static_cast<float>(macro_res - 1))));
+    const int sres = macro_res + 2 * margin;
+    const size_t n = static_cast<size_t>(sres) * static_cast<size_t>(sres);
+    std::vector<float> uplift(n);
+    std::vector<float> lithology(n);
+    std::vector<float> relief(n);
+    const auto srows = row_indices(sres);
+    const auto p_km_at = [&](int x, int z) {
+        const float wx = -cfg.size_m * 0.5f + static_cast<float>(x - margin) * macro_cell;
+        const float wz = -cfg.size_m * 0.5f + static_cast<float>(z - margin) * macro_cell;
+        return glm::vec3{wx / 1000.0f, 0.0f, wz / 1000.0f};
+    };
+    std::for_each(std::execution::par, srows.begin(), srows.end(), [&](int z) {
+        for (int x = 0; x < sres; ++x) {
+            const size_t i = static_cast<size_t>(z) * sres + x;
+            const glm::vec3 p_km = p_km_at(x, z);
+            lithology[i] = lithology_at(noise, axis, p_km);
+            relief[i] = tectonic_relief(noise, axis, p_km);
+        }
+    });
+    normalize_to_percentile(relief, kInlandReliefPercentile);
+    // Semianchura del dominio simulado a través del eje (km): el máximo de
+    // |v| sobre el cuadrado.
+    const float half_across_km =
+        0.5f * static_cast<float>(sres - 1) * macro_cell / 1000.0f
+        * (std::abs(axis.x) + std::abs(axis.y));
+    std::for_each(std::execution::par, srows.begin(), srows.end(), [&](int z) {
+        for (int x = 0; x < sres; ++x) {
+            const size_t i = static_cast<size_t>(z) * sres + x;
+            // Frente sinuoso: el warp lo saca de la recta (entrantes y
+            // salientes del frente de montaña a escala de ~8 km).
+            const glm::vec3 pw = noise.warp(p_km_at(x, z), 0.8f, 0.12f);
+            const float across =
+                std::abs(-pw.x * axis.y + pw.z * axis.x) / half_across_km;
+            uplift[i] = (1.0f - smoothstep(kInlandFrontStart, kInlandFrontEnd, across))
+                      * (kInlandUpliftFloor + (1.0f - kInlandUpliftFloor) * relief[i]);
+        }
+    });
+    return {sres, margin, std::move(uplift), std::move(lithology), {},
+            std::vector<float>(static_cast<size_t>(macro_res) * macro_res, 0.0f)};
+}
+
+// Recorta al dominio visible (centro `res`² de un grid `sres`² con `margin`
+// celdas por borde). Un campo vacío se devuelve vacío.
+std::vector<float> crop_center(const std::vector<float>& grid, int sres,
+                               int margin, int res) {
+    if (grid.empty()) {
+        return {};
+    }
+    std::vector<float> out(static_cast<size_t>(res) * static_cast<size_t>(res));
+    for (int z = 0; z < res; ++z) {
+        const auto row = grid.begin()
+                       + static_cast<std::ptrdiff_t>(static_cast<size_t>(z + margin) * sres
+                                                     + static_cast<size_t>(margin));
+        std::copy(row, row + res,
+                  out.begin() + static_cast<std::ptrdiff_t>(static_cast<size_t>(z) * res));
+    }
+    return out;
+}
+
 // Pipeline INVERTIDO (Cordonnier 2016 / FastScape): la forma macro sale de un
 // modelo de evolución del paisaje (uplift + stream power a estado
 // estacionario → red dendrítica de valles y divisorias reales), y el ruido
@@ -258,164 +518,23 @@ void build_base_relief(TerrainData& data, const Noise& noise, const TerrainConfi
     data.climate.assign(hf.data().size(), 0.5f);
 
     // ---- Fase A: uplift en grid macro + LEM ----
+    const WorldRecipe recipe = recipe_for(cfg.world);
     const int macro_res = std::clamp(cfg.resolution / 4, 64, 1024);
     const float macro_cell = cfg.size_m / static_cast<float>(macro_res - 1);
-    std::vector<float> uplift(static_cast<size_t>(macro_res) * macro_res);
-    std::vector<float> lithology(uplift.size());
-    std::vector<float> seabed(uplift.size());
-    {
-        // Orientación tectónica fija por seed: el uplift es ANISÓTROPO
-        // (crestas ridged alargadas ~3:1 a lo largo del eje) — cordilleras
-        // lineales con espolones, como las reales, en vez de macizos blob.
-        const float theta =
-            noise.fbm(glm::vec3{7.7f, 0.0f, 13.1f}, 1) * 3.14159f;
-        const glm::vec2 axis{std::cos(theta), std::sin(theta)};
-
-        const auto mrows = row_indices(macro_res);
-
-        // Pasada 1: prior de continentalidad + litología. El fetch de
-        // acantilados (pasada 2) necesita la MÁSCARA completa antes de que
-        // el uplift decida nada — es el orden que rompe la circularidad
-        // costa↔oleaje señalada en el dossier (rank 2).
-        std::vector<float> continent_m(uplift.size());
-        std::for_each(std::execution::par, mrows.begin(), mrows.end(), [&](int z) {
-            for (int x = 0; x < macro_res; ++x) {
-                const float wx = -cfg.size_m * 0.5f + static_cast<float>(x) * macro_cell;
-                const float wz = -cfg.size_m * 0.5f + static_cast<float>(z) * macro_cell;
-                const glm::vec3 p_km{wx / 1000.0f, 0.0f, wz / 1000.0f};
-                continent_m[static_cast<size_t>(z) * macro_res + x] =
-                    coast_at(noise, cfg, p_km).continent;
-
-                const float u = p_km.x * axis.x + p_km.z * axis.y;
-                const float v = -p_km.x * axis.y + p_km.z * axis.x;
-                // Litología por formaciones (feedback 2026-07-10 "U de
-                // cabeceras"): bandas de roca siguiendo el rumbo
-                // tectónico (estratos ~paralelos al orógeno, λ ~5 km a lo
-                // largo / ~1.8 km a través) con contactos suaves. 0 = dura,
-                // 1 = blanda; el LEM disecciona cada formación a SU escala —
-                // se acabó la longitud de onda única de barrancos.
-                const float banded = noise.fbm(glm::vec3{u * 0.20f, 0.0f, v * 0.55f}
-                                                   + glm::vec3{-31.6f, 0.0f, 44.9f},
-                                               2);
-                // Fracturación isótropa (~0.7 km): diaclasas y fallas menores
-                // que no siguen el rumbo. Con solo las bandas, a lo largo de
-                // un flanco la erodibilidad era uniforme y el LEM tallaba
-                // barrancos paralelos equiespaciados; con zonas más blandas
-                // repartidas, unos cauces ganan a sus vecinos, los capturan y
-                // la red se ramifica con espaciado irregular.
-                const float fractured =
-                    noise.fbm(p_km * kFractureFreqPerKm + glm::vec3{8.1f, 0.0f, -27.3f}, 2);
-                const float geo = (1.0f - kFractureShare) * banded
-                                + kFractureShare * fractured;
-                const float geo01 = geo * 0.5f + 0.5f;
-                // Contactos CONTINUOS: las bandas cuantizadas (floor ×4)
-                // saltaban K ×1.7 y A₀ ×2.5 de golpe en cada contacto y el LEM
-                // las tallaba como paredes rectas paralelas al rumbo, visibles
-                // en el sombreado como bloques rectangulares.
-                lithology[static_cast<size_t>(z) * macro_res + x] =
-                    smoothstep(0.15f, 0.85f, geo01);
-            }
-        });
-
-        // Pasada 2: acantilados por exposición al oleaje × resistencia.
-        std::vector<float> cliff_m = compute_coast_cliff(
-            continent_m, lithology, macro_res, macro_cell, cfg);
-
-        // Pasada 3a: relieve tectónico relativo (dónde y cuánto levanta la
-        // corteza), normalizado a su percentil alto. Antes el espinazo se
-        // saturaba ancho a u = 1 (smoothstep + clamp): un bloque de uplift
-        // uniforme que el LEM en equilibrio convierte en MESA con barrancos
-        // paralelos en peine y cumbres a la misma cota. Ahora el campo es
-        // continuo: el eje de la cordillera serpentea (warp de λ ~8 km), el
-        // perfil transversal se estrecha hacia la divisoria (ridged^γ) y la
-        // amplitud cambia a lo largo del eje (culminaciones) — picos de
-        // alturas distintas, collados entre ellos y flancos que pierden
-        // uplift hacia la costa, como en una cordillera real.
-        std::vector<float> relief(uplift.size());
-        std::for_each(std::execution::par, mrows.begin(), mrows.end(), [&](int z) {
-            for (int x = 0; x < macro_res; ++x) {
-                const float wx = -cfg.size_m * 0.5f + static_cast<float>(x) * macro_cell;
-                const float wz = -cfg.size_m * 0.5f + static_cast<float>(z) * macro_cell;
-                const glm::vec3 p_km{wx / 1000.0f, 0.0f, wz / 1000.0f};
-                relief[static_cast<size_t>(z) * macro_res + x] =
-                    tectonic_relief(noise, axis, p_km);
-            }
-        });
-        normalize_to_percentile(relief, kReliefPercentile);
-
-        // Pasada 3b: uplift (relieve tectónico/tierras bajas), skerries y
-        // batimetría prior.
-        std::for_each(std::execution::par, mrows.begin(), mrows.end(), [&](int z) {
-            for (int x = 0; x < macro_res; ++x) {
-                const float wx = -cfg.size_m * 0.5f + static_cast<float>(x) * macro_cell;
-                const float wz = -cfg.size_m * 0.5f + static_cast<float>(z) * macro_cell;
-                const glm::vec3 p_km{wx / 1000.0f, 0.0f, wz / 1000.0f};
-                const size_t mi = static_cast<size_t>(z) * macro_res + x;
-                const float continent = continent_m[mi];
-
-                // Tierras bajas: sectores enteros casi sin uplift (λ ~11 km)
-                // → el LEM deja llanuras y colinas de pradera en vez de
-                // flanco de montaña por toda la isla. La divisoria se
-                // respeta: la cordillera no pierde su núcleo, pierde sus faldas.
-                const float lowland = smoothstep(
-                    0.52f, 0.70f,
-                    noise.fbm(p_km * 0.09f + glm::vec3{-88.4f, 0.0f, 27.6f}, 2)
-                            * 0.5f + 0.5f)
-                    * (1.0f - 0.70f * relief[mi]);
-                // En sectores de costa expuesta el uplift NO se hunde hacia
-                // el mar (exponente 1.5 → 0.4): la montaña llega a la costa
-                // por sí misma y el acantilado es su cara contra el agua —
-                // nada de mesetas artificiales pegadas después.
-                float cell_uplift =
-                    std::pow(continent, 1.5f - 1.1f * cliff_m[mi])
-                    * (kUpliftFloor + (1.0f - kUpliftFloor) * relief[mi])
-                    * (1.0f - 0.92f * lowland);
-
-                // Islotes skerries (N2): lóbulos SECUNDARIOS de uplift mar
-                // adentro, en cadenas alineadas con el eje tectónico (los
-                // archipiélagos reales siguen la estructura del orógeno). No
-                // se estampa su silueta: son picos del mismo campo de uplift
-                // que el LEM erosiona en cuanto asoman — la mayoría se queda
-                // en roca que apenas rompe el agua, alguno llega a islote.
-                const float half_km = cfg.size_m * 0.5f / 1000.0f;
-                const float d_edge =
-                    std::max(std::abs(p_km.x), std::abs(p_km.z)) / half_km;
-                const float sk_gate =
-                    smoothstep(0.22f, 0.05f, continent)
-                    * (1.0f - smoothstep(0.78f, 0.90f, d_edge));
-                if (sk_gate > 0.01f) {
-                    // Umbral alto del ridged = dispersión: solo las crestas
-                    // más marcadas del campo tectónico asoman; el resto del
-                    // mar queda vacío (o en bajío sumergido). El warp curva
-                    // las cadenas — sin él salían segmentos rectos con
-                    // esquinas que delataban la rejilla tectónica.
-                    const glm::vec3 psk = noise.warp(p_km, 0.9f, 0.25f);
-                    const float su = psk.x * axis.x + psk.z * axis.y;
-                    const float sv = -psk.x * axis.y + psk.z * axis.x;
-                    const float chain = smoothstep(
-                        0.68f, 0.90f,
-                        noise.ridged(glm::vec3{su * 0.10f, 0.0f, sv * 0.45f}
-                                         + glm::vec3{-57.2f, 0.0f, 21.8f},
-                                     2));
-                    cell_uplift =
-                        std::max(cell_uplift, 0.38f * sk_gate * chain);
-                }
-                uplift[mi] = cell_uplift;
-
-                // Batimetría prior (N2): plataforma que cae a sea_depth donde
-                // el prior de tierra muere. El LEM parte de aquí bajo el agua
-                // (tectónica + difusión la retocan) — sustituye a la antigua
-                // caída analítica h -= drop·sea_depth de la Fase B.
-                seabed[mi] =
-                    -cfg.sea_depth
-                    * smoothstep(0.0f, 0.65f, 1.0f - continent);
-            }
-        });
-        // El campo de acantilados pasa al TerrainData: el aplanado de costa y
-        // la anchura de orilla se anclan en él (exposición+resistencia), no
-        // en el sector global de clima (rank 19).
-        data.coast_cliff = std::move(cliff_m);
-    }
+    // Orientación tectónica fija por seed: el uplift es ANISÓTROPO
+    // (crestas ridged alargadas ~3:1 a lo largo del eje) — cordilleras
+    // lineales con espolones, como las reales, en vez de macizos blob.
+    const float theta =
+        noise.fbm(glm::vec3{7.7f, 0.0f, 13.1f}, 1) * 3.14159f;
+    const glm::vec2 axis{std::cos(theta), std::sin(theta)};
+    MacroPriors priors =
+        recipe.has_ocean
+            ? island_priors(noise, cfg, macro_res, macro_cell, axis)
+            : inland_priors(noise, cfg, macro_res, macro_cell, axis, recipe.sim_margin);
+    // El campo de acantilados pasa al TerrainData: el aplanado de costa y
+    // la anchura de orilla se anclan en él (exposición+resistencia), no
+    // en el sector global de clima (rank 19).
+    data.coast_cliff = std::move(priors.cliff);
     // El uplift acumulado dobla la cota objetivo: la incisión del propio LEM
     // rebaja hasta dejar cumbres del orden de mountain_height.
     // Viento dominante fijo por seed (independiente del rumbo tectónico, como
@@ -425,13 +544,23 @@ void build_base_relief(TerrainData& data, const Noise& noise, const TerrainConfi
         noise.fbm(glm::vec3{41.2f, 0.0f, -17.9f}, 1) * 6.2831853f;
     const glm::vec2 wind{std::cos(wind_theta), std::sin(wind_theta)};
     data.wind = wind;
-    const std::vector<float> macro_h =
-        run_lem(uplift, lithology, macro_res, macro_cell,
-                2.0f * cfg.mountain_height_m, 150, wind, seabed,
-                &data.lem_stats);
+    std::vector<float> macro_h =
+        run_lem(priors.uplift, priors.lithology, priors.res, macro_cell,
+                2.0f * cfg.mountain_height_m, 150, wind, priors.seabed,
+                &data.lem_stats, /*closed_border=*/priors.margin > 0);
+    if (priors.margin > 0) {
+        const auto crop = [&](const std::vector<float>& grid) {
+            return crop_center(grid, priors.res, priors.margin, macro_res);
+        };
+        macro_h = crop(macro_h);
+        priors.lithology = crop(priors.lithology);
+        data.lem_stats.alluvium_m = crop(data.lem_stats.alluvium_m);
+        data.lem_stats.rain = crop(data.lem_stats.rain);
+        data.lem_stats.denudation = crop(data.lem_stats.denudation);
+    }
     // La litología pasa al TerrainData: la paleta del render tiñe la roca por
     // formación REAL (la misma que el LEM talló), no por un ruido inventado.
-    data.lithology = std::move(lithology);
+    data.lithology = std::move(priors.lithology);
     data.litho_res = macro_res;
 
     // ---- Fase B: amplificación bicúbica + colinillas ----
@@ -452,6 +581,11 @@ void build_base_relief(TerrainData& data, const Noise& noise, const TerrainConfi
                                                       static_cast<float>(z) * to_macro));
         return std::exp(-a / kBuryDepthM);
     };
+    // Cota de referencia del macro: en la isla, el nivel de base fluvial del
+    // LEM hundido por la transgresión; en un recorte de tierra firme, la
+    // altitud real del nivel de base exterior.
+    const float datum = recipe.has_ocean ? cfg.sea_level - cfg.coast_flood_m
+                                         : cfg.sea_level + cfg.base_altitude_m;
     const auto rows = row_indices(res);
     std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int z) {
         for (int x = 0; x < res; ++x) {
@@ -472,7 +606,7 @@ void build_base_relief(TerrainData& data, const Noise& noise, const TerrainConfi
             // bahías) y las divisorias quedan como cabos. La costa es el
             // corte del relieve erosionado con sea_level, no una función de
             // distancia.
-            float h = cfg.sea_level - cfg.coast_flood_m + macro;
+            float h = datum + macro;
             // Colinillas suaves de pradera (el LEM deja las zonas de poco
             // uplift casi planas; esto les da su ondulación). Puerta por
             // TIERRA REAL (cota sobre el mar, no prior): el fondo marino y la
@@ -1189,8 +1323,11 @@ TerrainData generate(const TerrainConfig& cfg,
     // Recorta las agujas de un vértice que dejan el LEM/sharpen (feedback
     // 2026-07-08 "vértices extra"): >6 m sobre TODAS las vecinas = artefacto.
     clamp_spikes(data.height, 6.0f);
-    report("costa");
-    shape_coast(data, cfg);
+    const WorldRecipe recipe = recipe_for(cfg.world);
+    if (recipe.has_ocean) {
+        report("costa");
+        shape_coast(data, cfg);
+    }
     report("hidrologia");
     data.hydrology = compute_hydrology(data.height, cfg, noise);
     // Desprendimientos con la red de agua ya hecha: lo que cae a un río, a un
@@ -1206,17 +1343,25 @@ TerrainData generate(const TerrainConfig& cfg,
     }
     rock_crit = {};
     repose = {};
-    report("oleaje");
-    CoastExposure coast = compute_coast_exposure(data.height, data.hydrology, cfg);
-    // Erosión marina (Sunamura): el oleaje socava la costa expuesta y sin
-    // cobertura de playa; la plataforma, el frente vertical y los farallones
-    // emergen del retroceso. La exposición se recalcula sobre la costa nueva.
-    report("abrasion costera");
-    const CliffRetreatStats abrasion =
-        erode_rocky_coast(data.height, data.hydrology, coast, data.lithology,
-                          data.litho_res, noise, cfg);
-    if (abrasion.eroded_cells > 0) {
+    // Sin océano no hay banda litoral: exposición nula en todo el dominio.
+    const size_t cells = data.height.data().size();
+    CoastExposure coast{std::vector<float>(cells, 0.0f),
+                        std::vector<float>(cells, 0.0f),
+                        std::vector<std::uint8_t>(cells, 0)};
+    if (recipe.has_ocean) {
+        report("oleaje");
         coast = compute_coast_exposure(data.height, data.hydrology, cfg);
+        // Erosión marina (Sunamura): el oleaje socava la costa expuesta y sin
+        // cobertura de playa; la plataforma, el frente vertical y los
+        // farallones emergen del retroceso. La exposición se recalcula sobre
+        // la costa nueva.
+        report("abrasion costera");
+        const CliffRetreatStats abrasion =
+            erode_rocky_coast(data.height, data.hydrology, coast, data.lithology,
+                              data.litho_res, noise, cfg);
+        if (abrasion.eroded_cells > 0) {
+            coast = compute_coast_exposure(data.height, data.hydrology, cfg);
+        }
     }
     // La luz solo depende del relieve final (ya socavado por la abrasión): se
     // hornea ANTES de clasificar porque la ecología usa la radiación (sombra

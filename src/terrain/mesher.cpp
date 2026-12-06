@@ -2,6 +2,7 @@
 
 #include "terrain/water_flow.h"
 #include "terrain/water_surface.h"
+#include "terrain/world_recipe.h"
 
 #include <glm/glm.hpp>
 
@@ -312,6 +313,51 @@ render::Mesh build_sea_plane(float island_size_m, float sea_level) {
         }
     }
     append_sea_skirt(vertices, indices, kRes, sea_level);
+    return render::Mesh{vertices, indices};
+}
+
+std::optional<render::Mesh> build_domain_plinth(const TerrainData& data) {
+    if (recipe_for(data.config.world).has_ocean) {
+        return std::nullopt;
+    }
+    // Profundidad del zócalo bajo el punto más bajo, en fracción del lado.
+    constexpr float kPlinthDepthFrac = 0.04f;
+    constexpr int kStep = 2; // celdas por tramo de pared
+    constexpr glm::vec3 kRockTop{0.42f, 0.36f, 0.30f};
+    constexpr glm::vec3 kRockDeep{0.20f, 0.17f, 0.15f};
+    const Heightfield& hf = data.height;
+    const int res = hf.resolution();
+    const float lowest = *std::min_element(hf.data().begin(), hf.data().end());
+    const float floor_y = lowest - kPlinthDepthFrac * hf.size();
+    const float span = std::max(data.max_height_m - floor_y, 1.0f);
+
+    std::vector<render::Vertex> vertices;
+    std::vector<std::uint32_t> indices;
+    // Pared a lo largo de un lado: nodos (x, z) en orden tal que la normal
+    // `out` mira hacia fuera del dominio.
+    const auto wall = [&](const auto& node_at, const glm::vec3& out) {
+        const auto base = static_cast<std::uint32_t>(vertices.size());
+        std::uint32_t nodes = 0;
+        // El último nodo cae siempre en la esquina (res − 1), aunque el paso
+        // no divida al lado.
+        for (int k = 0; k < res - 1 + kStep; k += kStep) {
+            const glm::ivec2 c = node_at(std::min(k, res - 1));
+            const float top = hf.at(c.x, c.y);
+            const glm::vec3 top_color =
+                glm::mix(kRockDeep, kRockTop, glm::clamp((top - floor_y) / span, 0.0f, 1.0f));
+            vertices.push_back({{hf.world_x(c.x), top, hf.world_z(c.y)}, top_color, out});
+            vertices.push_back({{hf.world_x(c.x), floor_y, hf.world_z(c.y)}, kRockDeep, out});
+            ++nodes;
+        }
+        for (std::uint32_t s = 0; s + 1 < nodes; ++s) {
+            const std::uint32_t a = base + 2 * s;
+            indices.insert(indices.end(), {a, a + 1, a + 2, a + 2, a + 1, a + 3});
+        }
+    };
+    wall([&](int k) { return glm::ivec2{k, 0}; }, {0.0f, 0.0f, -1.0f});
+    wall([&](int k) { return glm::ivec2{res - 1 - k, res - 1}; }, {0.0f, 0.0f, 1.0f});
+    wall([&](int k) { return glm::ivec2{0, res - 1 - k}; }, {-1.0f, 0.0f, 0.0f});
+    wall([&](int k) { return glm::ivec2{res - 1, k}; }, {1.0f, 0.0f, 0.0f});
     return render::Mesh{vertices, indices};
 }
 

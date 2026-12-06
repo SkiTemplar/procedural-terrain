@@ -3,6 +3,7 @@
 #include "terrain/hydraulic_geometry.h"
 #include "terrain/river_mouth.h"
 #include "terrain/riverscape.h"
+#include "terrain/world_recipe.h"
 
 #include <glm/common.hpp>
 
@@ -613,10 +614,14 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
         return std::max(1.5f * hydraulics::regime_depth_m(bankfull_q(i)), 0.5f)
              * birth_of(i);
     };
-    apply_backwater(level, hf, bed0, out, downstream, cfg.sea_level, is_river,
-                    axis_depth_of, [&](size_t i) {
-                        return settled_level(i) - axis_depth_of(i) - kMaxGorgeCutM;
-                    });
+    //     Sin océano no hay remanso: el río sale por el borde del dominio
+    //     con su flujo normal (su nivel de base está fuera del recorte).
+    if (recipe_for(cfg.world).has_ocean) {
+        apply_backwater(level, hf, bed0, out, downstream, cfg.sea_level, is_river,
+                        axis_depth_of, [&](size_t i) {
+                            return settled_level(i) - axis_depth_of(i) - kMaxGorgeCutM;
+                        });
+    }
 
     // 3) Anchura del cauce y llanura aluvial respecto al lecho de la incisión.
     for (int z = 1; z < res - 1; ++z) {

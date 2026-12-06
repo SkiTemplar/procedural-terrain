@@ -6,6 +6,7 @@
 #include "core/window.h"
 #include "render/camera.h"
 #include "terrain/generator.h"
+#include "terrain/preset.h"
 #include "terrain/world_cache.h"
 #include "ui/debug_ui.h"
 
@@ -144,6 +145,13 @@ struct Session {
     explicit Session(const OffscreenArgs& args)
         : window(64, 64, "Procedural Terrain (offscreen)", /*visible=*/false) {
         terrain::TerrainConfig cfg = state.pending_config;
+        if (!args.preset.empty()) {
+            const auto preset = terrain::load_preset(args.preset);
+            if (!preset) {
+                throw std::runtime_error("no se pudo cargar el preset " + args.preset);
+            }
+            cfg = preset->config;
+        }
         if (args.seed) {
             cfg.seed = *args.seed;
         }
@@ -335,6 +343,8 @@ void parse_option(OffscreenArgs& a, const std::string& key, const std::string& v
         a.ffmpeg = v;
     } else if (key == "--cache") {
         a.cache = v;
+    } else if (key == "--preset") {
+        a.preset = v;
     } else {
         throw std::invalid_argument("opcion desconocida: " + key);
     }

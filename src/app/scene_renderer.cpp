@@ -7,6 +7,7 @@
 #include "render/terrain_shaders.h"
 #include "terrain/coast.h"
 #include "terrain/mesher.h"
+#include "terrain/world_recipe.h"
 #include "ui/debug_ui.h"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -128,6 +129,16 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
                                            state.detail_texture_intensity);
         for (const render::Mesh* chunk : world->ground.visible_meshes()) {
             chunk->draw();
+        }
+        if (world->plinth) {
+            // La pared se ve por sus dos caras (la cámara puede salir del
+            // recorte): sin descarte de caras.
+            const GLboolean culled = glIsEnabled(GL_CULL_FACE);
+            glDisable(GL_CULL_FACE);
+            world->plinth->draw();
+            if (culled) {
+                glEnable(GL_CULL_FACE);
+            }
         }
 
         veg_shader_.use();
@@ -277,15 +288,19 @@ void SceneRenderer::draw_water(World& world, const render::Camera& camera,
     glBindTexture(GL_TEXTURE_2D, world.seabed.clip_id);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, world.seabed.id);
-    water_shader_.set_int("u_is_sea", 1);
-    // El faldón del mar llega a 200 km, mucho más allá del plano lejano: con
-    // depth clamp no se recorta (su profundidad satura a 1, de ahí LEQUAL
-    // frente al borrado a 1) y el mar alcanza el horizonte bajo la bruma.
-    glEnable(GL_DEPTH_CLAMP);
-    glDepthFunc(GL_LEQUAL);
-    world.sea.draw();
-    glDepthFunc(GL_LESS);
-    glDisable(GL_DEPTH_CLAMP);
+    // Un recorte de tierra firme no tiene mar: solo su agua interior.
+    if (terrain::recipe_for(world.data.config.world).has_ocean) {
+        water_shader_.set_int("u_is_sea", 1);
+        // El faldón del mar llega a 200 km, mucho más allá del plano lejano:
+        // con depth clamp no se recorta (su profundidad satura a 1, de ahí
+        // LEQUAL frente al borrado a 1) y el mar alcanza el horizonte bajo la
+        // bruma.
+        glEnable(GL_DEPTH_CLAMP);
+        glDepthFunc(GL_LEQUAL);
+        world.sea.draw();
+        glDepthFunc(GL_LESS);
+        glDisable(GL_DEPTH_CLAMP);
+    }
     water_shader_.set_int("u_is_sea", 0);
     if (world.water) {
         world.water->draw();

@@ -1,5 +1,7 @@
 #include "terrain/preset.h"
 
+#include "terrain/world_recipe.h"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -40,6 +42,10 @@ std::uint64_t heightfield_hash(const Heightfield& hf) {
 json preset_to_json(const TerrainConfig& cfg) {
     json j;
     j["seed"] = cfg.seed;
+    j["world"] = std::string(world_kind_name(cfg.world));
+    j["base_altitude_m"] = cfg.base_altitude_m;
+    j["mean_precip_mm"] = cfg.mean_precip_mm;
+    j["annual_range_c"] = cfg.annual_range_c;
     j["size_m"] = cfg.size_m;
     j["resolution"] = cfg.resolution;
     j["sea_level"] = cfg.sea_level;
@@ -102,6 +108,18 @@ std::optional<Preset> load_preset(const std::string& path) {
         }
         Preset p;
         read_or_keep(j, "seed", p.config.seed);
+        if (const auto it = j.find("world"); it != j.end()) {
+            // Tipo de mundo desconocido: preset de una versión posterior o
+            // corrupto. No se adivina: el preset no carga.
+            const auto kind = parse_world_kind(it->get<std::string>());
+            if (!kind) {
+                return std::nullopt;
+            }
+            p.config.world = *kind;
+        }
+        read_or_keep(j, "base_altitude_m", p.config.base_altitude_m);
+        read_or_keep(j, "mean_precip_mm", p.config.mean_precip_mm);
+        read_or_keep(j, "annual_range_c", p.config.annual_range_c);
         read_or_keep(j, "size_m", p.config.size_m);
         read_or_keep(j, "resolution", p.config.resolution);
         read_or_keep(j, "sea_level", p.config.sea_level);

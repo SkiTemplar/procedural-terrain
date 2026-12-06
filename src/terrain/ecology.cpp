@@ -182,8 +182,10 @@ EcoClimate make_eco_climate(const TerrainConfig& cfg) noexcept {
     // La escena se calibra para que, con lluvia media y exposición neutra, la
     // nieve estacional llegue justo a snow_line_m.
     c.season_shift_c = c.sea_temp_c - kLapseRateCPerM * cfg.snow_line_m
-                     - ela_summer_temp_c(kMeanPrecipMm);
+                     - ela_summer_temp_c(cfg.mean_precip_mm);
     c.rock_slope = cfg.rock_slope;
+    c.mean_precip_mm = cfg.mean_precip_mm;
+    c.annual_range_c = cfg.annual_range_c;
     return c;
 }
 
@@ -193,13 +195,13 @@ float ela_summer_temp_c(float precip_mm) noexcept {
     return (-296.0f + std::sqrt(std::max(disc, 0.0f))) / 18.0f;
 }
 
-float thornthwaite_pet_mm(float warm_month_c) noexcept {
+float thornthwaite_pet_mm(float warm_month_c, float annual_range_c) noexcept {
     static const std::array<float, 12> kCos = month_cosines();
-    const float mean = warm_month_c - 0.5f * kAnnualRangeC;
+    const float mean = warm_month_c - 0.5f * annual_range_c;
     std::array<float, 12> t{};
     float heat = 0.0f;
     for (std::size_t m = 0; m < t.size(); ++m) {
-        t[m] = std::min(mean + 0.5f * kAnnualRangeC * kCos[m], 26.5f);
+        t[m] = std::min(mean + 0.5f * annual_range_c * kCos[m], 26.5f);
         if (t[m] > 0.0f) {
             heat += std::pow(t[m] / 5.0f, 1.514f);
         }
@@ -250,9 +252,10 @@ float soil_thickness(const EcoInputs& in, const EcoClimate& climate,
 // Balance hídrico anual: lluvia frente a PET (Thornthwaite, modulada por la
 // radiación); el excedente P − ET drena ladera abajo y el TWI lo reparte
 // (crestas lo ceden, vaguadas lo reciben); la ribera tiene freático.
-void water_balance(const EcoInputs& in, float t_air, EcoCell& out) noexcept {
-    const float p_mm = kMeanPrecipMm * glm::clamp(in.precip, 0.2f, 4.0f);
-    const float pet = thornthwaite_pet_mm(t_air)
+void water_balance(const EcoInputs& in, const EcoClimate& climate, float t_air,
+                   EcoCell& out) noexcept {
+    const float p_mm = climate.mean_precip_mm * glm::clamp(in.precip, 0.2f, 4.0f);
+    const float pet = thornthwaite_pet_mm(t_air, climate.annual_range_c)
                     * glm::clamp(1.0f + kRadPet * (in.radiation - 1.0f), 0.5f, 1.5f);
     const float surplus = std::max(p_mm - budyko_et_mm(p_mm, pet), 0.0f);
     const float lateral =
@@ -285,7 +288,7 @@ EcoCell evaluate_ecology(const EcoInputs& in, const EcoClimate& climate) noexcep
 
     out.soil_m = soil_thickness(in, climate, t_air);
     out.rock_frac = 1.0f - smooth01(kRockSoilLoM, kRockSoilHiM, out.soil_m);
-    water_balance(in, t_air, out);
+    water_balance(in, climate, t_air, out);
 
     const float f_t = smooth01(kTreelineIsothermC - 0.3f,
                                kTreelineIsothermC + 1.2f, out.tree_temp_c);
@@ -305,7 +308,7 @@ EcoCell evaluate_ecology(const EcoInputs& in, const EcoClimate& climate) noexcep
     // Acotada: Ohmura es para el balance anual de un glaciar; para la nieve
     // estacional de una isla de 10 km el contraste de lluvia se satura.
     const float t_crit =
-        ela_summer_temp_c(kMeanPrecipMm * glm::clamp(p_eff, 0.75f, 1.35f));
+        ela_summer_temp_c(climate.mean_precip_mm * glm::clamp(p_eff, 0.75f, 1.35f));
     out.snow_margin_c = t_crit - (t_snow - climate.season_shift_c)
                       - kSnowSlopeC * in.slope;
     if (in.slope >= kMaxSnowSlope) {

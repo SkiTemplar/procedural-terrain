@@ -1,0 +1,6 @@
+# Tomas de la cordillera (presets/cordillera.json): x z yaw pitch alt.
+valle        -600  2500  180  -5  40
+borde_ext       0  5600  180 -15 600
+diorama      7500  7500 -135 -22 2500
+cresta      -1500     0   90 -10 300
+rio           900  3600  180 -25 120

@@ -4,10 +4,26 @@
 
 namespace terrain {
 
+// Tipo de mundo: elige la RECETA de procesos (contorno, clima de partida y
+// motores de relieve) con la que el pipeline único genera el dominio. La
+// receta vive en terrain/world_recipe.h; aquí solo la etiqueta.
+enum class WorldKind : std::uint8_t {
+    Island,        // isla oceánica: mar en los cuatro bordes (mundo original)
+    MountainRange, // recorte de cordillera interior: sin mar, bordes abiertos
+};
+
 // Parámetros del pipeline de generación. Pocos y con significado físico;
 // todos tuneables desde el panel de ImGui.
 struct TerrainConfig {
     std::uint32_t seed = 20260711; // reinicio de semilla (feedback 2026-07-10)
+
+    WorldKind world = WorldKind::Island;
+    // Cota real (m sobre el mar) del nivel de base del recorte en los mundos
+    // sin océano: los ríos salen del dominio hacia un nivel de base situado
+    // fuera, a esta altitud. Las alturas del mundo son altitudes reales, así
+    // que la temperatura (gradiente con la cota) no necesita otro dato. En la
+    // isla no se usa: su nivel de base es el mar.
+    float base_altitude_m = 0.0f;
 
     // Dominio: 10×10 km con celda ~2,4 m (generación ~2 min en Debug,
     // asíncrona: la ventana abre al instante con overlay de progreso).
@@ -93,6 +109,11 @@ struct TerrainConfig {
     // bosque natural a 300-500 m); el límite real varía alrededor con la
     // radiación, la exposición al viento y la lluvia.
     float treeline_m = 500.0f;
+    // Precipitación anual media en tierra que representa la lluvia relativa 1
+    // (2000 mm: fachada atlántica hiperoceánica) y diferencia entre el mes
+    // cálido y el frío (8 K: Feroe, Hébridas; 25-30 K en clima continental).
+    float mean_precip_mm = 2000.0f;
+    float annual_range_c = 8.0f;
     float rock_slope = 0.85f; // tanβ crítica de retención de suelo (~40°)
     float beach_band_m = 12.0f; // la arena cubre la mayor parte de la zona plana
 

@@ -57,6 +57,7 @@ struct World {
     terrain::ChunkedTerrain ground;
     std::optional<render::Mesh> water;
     render::Mesh sea;
+    std::optional<render::Mesh> plinth; // zócalo de los recortes sin océano
     veg::VegRenderer vegetation;
     veg::GrassField grass;
     SeabedTexture seabed;

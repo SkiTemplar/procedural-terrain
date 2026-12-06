@@ -29,11 +29,13 @@ struct OffscreenArgs {
     int bench_frames = 240;   // frames medidos por toma (Bench)
     std::string ffmpeg = "ffmpeg";
     std::string cache;        // caché del mundo (vacío = generar siempre)
+    std::string preset;       // preset JSON del mundo (vacío = config por defecto)
 };
 
 // Parsea `--shots|--record|--bench <entrada> <salida> [--seed N]
 // [--size WxH] [--fps N] [--samples N] [--frames N] [--ffmpeg ruta]
-// [--cache fichero.bin]`. Con --cache se carga el mundo si la caché casa con
+// [--cache fichero.bin] [--preset fichero.json]`. --seed se aplica sobre el
+// preset. Con --cache se carga el mundo si la caché casa con
 // el config y, si no, se genera y se guarda.
 // nullopt si argv[1] no es un modo offscreen; lanza std::invalid_argument
 // ante argumentos mal formados.

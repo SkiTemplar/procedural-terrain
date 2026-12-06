@@ -33,4 +33,10 @@ inline constexpr float kSeaHorizonRadiusM = 200000.0f;
 }
 render::Mesh build_sea_plane(float island_size_m, float sea_level);
 
+// Zócalo de un recorte de tierra firme: pared de roca que baja desde el
+// contorno del terreno hasta una base plana bajo el punto más bajo del mundo.
+// Sin él, el recorte se ve desde fuera como una lámina sin grosor. std::nullopt
+// en los mundos con océano (el mar llega al borde).
+std::optional<render::Mesh> build_domain_plinth(const TerrainData& data);
+
 } // namespace terrain
