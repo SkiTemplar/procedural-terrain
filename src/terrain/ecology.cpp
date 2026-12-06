@@ -1,5 +1,7 @@
 #include "terrain/ecology.h"
 
+#include "terrain/world_recipe.h"
+
 #include "terrain/ecology_fields.h"
 
 #include <glm/glm.hpp>
@@ -133,6 +135,12 @@ constexpr float kBogAridityHi = 3.5f;
 constexpr float kBogTwiLo = 5.0f;
 constexpr float kBogTwiHi = 7.0f;
 constexpr float kBogForest = 0.7f;
+// La turbera necesita frío: la materia orgánica se acumula solo donde la
+// descomposición es lenta. Con media anual por encima de ~18 °C el suelo
+// encharcado no forma cobertor de turba y sostiene bosque inundable (várzea,
+// igapó); la transición ocupa el clima templado.
+constexpr float kBogColdC = 10.0f;
+constexpr float kBogWarmC = 18.0f;
 // Viento: en las islas hiperoceánicas el árbol se refugia de la exposición
 // (Feroe, Shetland: bosque solo en barrancos abrigados).
 constexpr float kExposureForest = 0.7f;
@@ -190,6 +198,8 @@ EcoClimate make_eco_climate(const TerrainConfig& cfg) noexcept {
     c.rock_slope = cfg.rock_slope;
     c.mean_precip_mm = cfg.mean_precip_mm;
     c.annual_range_c = cfg.annual_range_c;
+    c.alluvial_surface = recipe_for(cfg.world).graded_rivers;
+    c.wind_stress = glm::clamp(cfg.wind_stress, 0.0f, 1.0f);
     return c;
 }
 
@@ -257,7 +267,11 @@ float soil_thickness(const EcoInputs& in, const EcoClimate& climate,
                                             1.05f * climate.rock_slope, in.slope);
     // El aluvión y el depósito de ribera sobre una superficie joven no pueden
     // ser más antiguos que ella: se acumulan en siglos.
-    const float settled = std::min(in.surface_age_yr / kAlluviumBuildYr, 1.0f);
+    // En una llanura aluvial activa el depósito ES la superficie nueva (barra
+    // de punta, dique): está entero desde el primer día.
+    const float settled = climate.alluvial_surface
+                              ? 1.0f
+                              : std::min(in.surface_age_yr / kAlluviumBuildYr, 1.0f);
     return (regolith + std::max(in.alluvium_m, 0.0f) * settled) * retention;
 }
 
@@ -286,7 +300,9 @@ void water_balance(const EcoInputs& in, const EcoClimate& climate, float t_air,
     const float aridity = pet > 0.0f ? water / pet : 10.0f;
     out.waterlog = smooth01(kBogAridityLo, kBogAridityHi, aridity)
                  * smooth01(kBogTwiLo, kBogTwiHi, in.twi)
-                 * (1.0f - glm::clamp(in.riparian, 0.0f, 1.0f));
+                 * (1.0f - glm::clamp(in.riparian, 0.0f, 1.0f))
+                 * (1.0f - smooth01(kBogColdC, kBogWarmC,
+                                    t_air - 0.5f * climate.annual_range_c));
 }
 
 } // namespace
@@ -298,7 +314,8 @@ EcoCell evaluate_ecology(const EcoInputs& in, const EcoClimate& climate) noexcep
     const float p_eff = effective_precip(in.precip);
 
     out.tree_temp_c = t_air + kRadTreeC * (in.radiation - 1.0f)
-                    - kWindTreeC * in.wind_exposure - kWetCoolC * (p_eff - 1.0f)
+                    - kWindTreeC * climate.wind_stress * in.wind_exposure
+                    - kWetCoolC * (p_eff - 1.0f)
                     + kJitterC * in.jitter;
 
     out.soil_m = soil_thickness(in, climate, t_air);
@@ -310,7 +327,8 @@ EcoCell evaluate_ecology(const EcoInputs& in, const EcoClimate& climate) noexcep
     const float f_w = 1.0f - smooth01(kDryForestLo, kDryForestHi, out.dryness);
     const float f_s = smooth01(kMinSoilM, 0.45f, out.soil_m);
     const float f_x =
-        1.0f - kExposureForest * smooth01(kExposureLo, kExposureHi, in.wind_exposure);
+        1.0f - kExposureForest * climate.wind_stress
+                   * smooth01(kExposureLo, kExposureHi, in.wind_exposure);
     const float f_bog = 1.0f - kBogForest * out.waterlog;
     out.forest =
         glm::clamp(f_t * f_w * f_s * f_x * f_bog + kEdgeAmp * in.edge, 0.0f, 1.0f);

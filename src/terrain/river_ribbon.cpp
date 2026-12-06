@@ -1,6 +1,7 @@
 #include "terrain/river_ribbon.h"
 
 #include "terrain/hydraulic_geometry.h"
+#include "terrain/world_recipe.h"
 
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
@@ -166,6 +167,11 @@ RiverRibbon compute_river_ribbon(const TerrainData& data) {
     out.lateral_m.assign(n, 0.0f);
     out.half_width_m.assign(n, 0.0f);
     if (data.hydrology.water_level.size() != n || res < 3) {
+        return out;
+    }
+    // Río aluvial en equilibrio: la lámina ya ocupa el cauce que construyó el
+    // motor del mundo, de orilla a orilla; se pinta entera, sin cinta.
+    if (recipe_for(data.config.world).graded_rivers) {
         return out;
     }
     const AxisGraph g = build_axis(data);

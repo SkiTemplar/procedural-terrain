@@ -20,6 +20,7 @@
 #include "terrain/world_recipe.h"
 #include "terrain/palette.h"
 #include "terrain/preset.h"
+#include "terrain/unreal_export.h"
 #include "terrain/water_flow.h"
 #include "terrain/water_metrics.h"
 #include "terrain/water_surface.h"
@@ -1143,6 +1144,23 @@ int main(int argc, char** argv) {
     } catch (const std::exception& e) {
         std::cerr << "offscreen: " << e.what() << std::endl;
         return 1;
+    }
+    // Modo exportación: ProceduralTerrain --export-unreal <carpeta> <preset.json>
+    // genera el mundo sin ventana y escribe alturas y capas para el Landscape.
+    if (argc > 3 && std::string(argv[1]) == "--export-unreal") {
+        const auto preset = terrain::load_preset(argv[3]);
+        if (!preset) {
+            std::cerr << "no se pudo cargar el preset " << argv[3] << std::endl;
+            return 1;
+        }
+        const auto data = terrain::generate(preset->config);
+        std::string error;
+        if (!terrain::export_unreal(data, argv[2], error)) {
+            std::cerr << "export-unreal: " << error << std::endl;
+            return 1;
+        }
+        std::cout << "exportado a " << argv[2] << std::endl;
+        return 0;
     }
     if (argc > 2 && std::string(argv[1]) == "--dump-costa") {
         terrain::TerrainConfig cfg;

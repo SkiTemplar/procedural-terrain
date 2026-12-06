@@ -46,6 +46,7 @@ json preset_to_json(const TerrainConfig& cfg) {
     j["base_altitude_m"] = cfg.base_altitude_m;
     j["mean_precip_mm"] = cfg.mean_precip_mm;
     j["annual_range_c"] = cfg.annual_range_c;
+    j["wind_stress"] = cfg.wind_stress;
     j["size_m"] = cfg.size_m;
     j["resolution"] = cfg.resolution;
     j["sea_level"] = cfg.sea_level;
@@ -123,6 +124,7 @@ std::optional<Preset> load_preset(const std::string& path) {
         read_or_keep(j, "base_altitude_m", p.config.base_altitude_m);
         read_or_keep(j, "mean_precip_mm", p.config.mean_precip_mm);
         read_or_keep(j, "annual_range_c", p.config.annual_range_c);
+        read_or_keep(j, "wind_stress", p.config.wind_stress);
         read_or_keep(j, "size_m", p.config.size_m);
         read_or_keep(j, "resolution", p.config.resolution);
         read_or_keep(j, "sea_level", p.config.sea_level);

@@ -161,7 +161,9 @@ Palette::Palette(const TerrainData& data)
     sun_ = {std::cos(az) * std::cos(alt), std::sin(alt), std::sin(az) * std::cos(alt)};
     rock_low_ = kRockLowFrac * snow_line_;
     rock_span_ = std::max(snow_line_ - rock_low_, 1.0f);
-    volcanic_ = !data.surface_age_yr.empty();
+    // La edad de superficie también la traen mundos sin lava (la llanura
+    // aluvial de la selva): la roca volcánica es solo del volcán.
+    volcanic_ = data.config.world == WorldKind::Volcano && !data.surface_age_yr.empty();
     const auto sand = recipe_for(data.config.world).sand_rgb;
     world_sand_ = {sand[0], sand[1], sand[2]};
 }

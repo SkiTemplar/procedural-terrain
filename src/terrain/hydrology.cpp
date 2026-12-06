@@ -29,6 +29,9 @@ constexpr float kBackwaterPinM = 0.01f;
 // Garganta máxima que el cauce talla bajo su lecho de flujo normal (vertederos
 // y remanso): más hondo excavaba zanjas de paredes verticales en las laderas.
 constexpr float kMaxGorgeCutM = 6.0f;
+// Altura sobre la lámina a partir de la cual una celda es orilla y no cauce
+// en un río aluvial en equilibrio (WorldRecipe::graded_rivers).
+constexpr float kGradedBankM = 0.3f;
 // Calado mínimo que el remanso deja sobre el lecho más hondo que el cauce
 // puede tallar (con 0.5 m la sección siempre lleva lámina, ver paso 3).
 constexpr float kBackwaterMinSheetM = 0.5f;
@@ -234,7 +237,11 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
     // viejo, reconciliado con el código real. La perturbación se suma a la
     // llanura ENTERA (no solo al cauce): serpenteo cosmético, no dinámica de
     // meandros (A2 descartado por diseño). Se acepta así, documentado.
-    {
+    // Con ríos aluviales en equilibrio el cauce y su microrrelieve (barras,
+    // diques, surcos) los trae simulados el motor del mundo: la ondulación
+    // los taparía y llenaría de pozas el lecho.
+    const bool graded = recipe_for(cfg.world).graded_rivers;
+    if (!graded) {
         std::vector<float> flatness(hf.data().size(), 0.0f);
         const float inv_cell = 1.0f / hf.cell_size();
         for (int z = 1; z < res - 1; ++z) {
@@ -527,15 +534,62 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
         }
     }
 
+    // Río en equilibrio: una poza del cauce por la que pasa el río troncal
+    // no es un lago, es río (su lámina es la de aguas medias, no la del
+    // vertedero de la poza). Se devuelve al río toda componente de lago que
+    // atraviese el troncal.
+    if (graded) {
+        const float trunk_flow =
+            0.5f * *std::max_element(out.flow.begin(), out.flow.end());
+        std::vector<size_t> stack;
+        for (size_t start = 0; start < out.lake.size(); ++start) {
+            if (!out.lake[start] || out.flow[start] < trunk_flow) {
+                continue;
+            }
+            stack.assign(1, start);
+            out.lake[start] = 0;
+            out.water_level[start] = kNoWater;
+            while (!stack.empty()) {
+                const size_t i = stack.back();
+                stack.pop_back();
+                const int x = static_cast<int>(i % static_cast<size_t>(res));
+                const int z = static_cast<int>(i / static_cast<size_t>(res));
+                for (int n = 0; n < 8; ++n) {
+                    const int nx = x + kDx[n];
+                    const int nz = z + kDz[n];
+                    if (nx < 0 || nz < 0 || nx >= res || nz >= res) {
+                        continue;
+                    }
+                    const size_t ni = idx(nx, nz);
+                    if (out.lake[ni]) {
+                        out.lake[ni] = 0;
+                        out.water_level[ni] = kNoWater;
+                        stack.push_back(ni);
+                    }
+                }
+            }
+        }
+    }
+
     // ---- Agua v2: efluentes de lagos + perfil monótono ----
     // Cada lago desagua por su saddle con caudal heredado (el efluente nace
     // río hecho, no arroyo); después se eliminan las contrapendientes del
     // lecho para que ningún cauce quede embalsado por bultos residuales.
     out.whitewater.assign(filled.size(), 0);
     std::vector<std::uint8_t> from_lake(filled.size(), 0);
-    connect_lake_effluents(hf, out, downstream, threshold, cfg.sea_level,
-                           from_lake);
-    enforce_monotone_beds(hf, out, order, downstream, threshold, cfg.sea_level);
+    // En la llanura aluvial los lagos (meandros abandonados) no desaguan por
+    // un cauce tallado: rebosan en crecida y el resto del año filtran.
+    if (!graded) {
+        connect_lake_effluents(hf, out, downstream, threshold, cfg.sea_level,
+                               from_lake);
+    }
+    // Río aluvial en equilibrio (llanura de pendiente ~1e-4): su lecho ya es
+    // el perfil de equilibrio y sus pozas son remansos, no bultos que cortar.
+    // Tallar la monotonía hundiría todo el cauce aguas abajo hasta la cota de
+    // la poza más honda, porque esa pendiente no recupera un metro en 10 km.
+    if (!graded) {
+        enforce_monotone_beds(hf, out, order, downstream, threshold, cfg.sea_level);
+    }
 
     const std::vector<float> bed0(hf.data()); // lecho tras la incisión
 
@@ -560,10 +614,12 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
     // Pendiente del tramo: caída del lecho a lo largo de ~20 m de traza D8
     // aguas abajo (la de una sola celda es el escalón de la monotonía).
     constexpr int kSlopeReachCells = 8;
+    constexpr int kGradedReachCells = 200;
     const auto reach_slope = [&](size_t i) {
         size_t j = i;
         float run = 0.0f;
-        for (int k = 0; k < kSlopeReachCells && downstream[j] != kNone; ++k) {
+        const int reach_cells = graded ? kGradedReachCells : kSlopeReachCells;
+        for (int k = 0; k < reach_cells && downstream[j] != kNone; ++k) {
             const size_t d = downstream[j];
             const bool diagonal = (d % static_cast<size_t>(res)
                                    != j % static_cast<size_t>(res))
@@ -572,7 +628,13 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
             run += cell * (diagonal ? 1.4142f : 1.0f);
             j = d;
         }
-        return run > 0.0f ? std::max(0.0f, (bed0[i] - bed0[j]) / run) : 0.0f;
+        if (run <= 0.0f) {
+            return 0.0f;
+        }
+        // Río en equilibrio: pendiente de la lámina de remanso en un tramo
+        // largo (la del lecho celda a celda es rizado de milímetros).
+        const float drop = graded ? filled[i] - filled[j] : bed0[i] - bed0[j];
+        return std::max(0.0f, drop / run);
     };
     // Anchura de cauce lleno (m) de toda celda con caudal de río; la usan
     // también los pases de riverscape (confluencias, cascadas, deltas, barras).
@@ -602,8 +664,17 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
     // paredes de agua en el borde de la cinta. El CALADO no se pierde: el
     // tallado del paso 3 excava el lecho por debajo de la lámina como siempre.
     constexpr float kFreeboard = 0.45f;
+    // En el río en equilibrio la lámina es la de aguas medias: el calado
+    // normal de Manning del caudal medio sobre el relleno de depresiones del
+    // lecho (monótono aguas abajo por construcción). El cauce lo trae hecho el
+    // motor del mundo y el agua lo ocupa hasta esa cota.
     const auto settled_level = [&](size_t i) {
-        return bed0[i] - kFreeboard;
+        if (!graded) {
+            return bed0[i] - kFreeboard;
+        }
+        const float q = hydraulics::mean_discharge_m3s(out.flow[i] * cell_area);
+        return std::max(filled[i], bed0[i])
+             + hydraulics::normal_depth_m(q, channel_w[i], reach_slope(i));
     };
 
     for (const size_t i : order) { // de arriba a abajo
@@ -645,6 +716,10 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
                             return settled_level(i) - axis_depth_of(i) - kMaxGorgeCutM;
                         });
     }
+
+    // Río en equilibrio: celdas que la lámina de cada celda pintada puede
+    // inundar a su alrededor (una anchura de cauce lleno de su tramo).
+    std::vector<float> flood_reach(graded ? filled.size() : 0, 0.0f);
 
     // 3) Anchura del cauce y llanura aluvial respecto al lecho de la incisión.
     for (int z = 1; z < res - 1; ++z) {
@@ -700,6 +775,12 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
                     const float r = std::sqrt(static_cast<float>(dx * dx + dz * dz))
                                   / half_w;
                     const size_t ni = idx(nx, nz);
+                    // El río en equilibrio ahonda su cauce, no lo ensancha:
+                    // la orilla (barra, dique o terraza) la dejó el motor del
+                    // mundo y el disco de tallado no la corta.
+                    if (graded && bed0[ni] > surface + kGradedBankM) {
+                        continue;
+                    }
 
                     if (r <= 1.0f) {
                         // Lecho: hondo en el eje, sube hacia la orilla y llega
@@ -726,6 +807,9 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
                             candidate = std::min(candidate, level[ni]);
                         }
                         if (hf.data()[ni] < candidate - 0.05f) {
+                            if (graded) {
+                                flood_reach[ni] = std::max(flood_reach[ni], channel_w[i] / cell);
+                            }
                             out.water_level[ni] = std::isnan(out.water_level[ni])
                                 ? candidate
                                 : std::min(out.water_level[ni], candidate);
@@ -740,17 +824,59 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
         }
     }
 
+    // Río en equilibrio: la lámina de aguas medias ocupa lo que queda bajo
+    // ella y conectado al cauce hasta una anchura de cauce lleno, no solo el
+    // disco de tallado alrededor de la traza D8 (que en un lecho llano no va
+    // por el centro). Sin esto la orilla del agua era el festón de los discos
+    // y quedaba cauce seco por debajo de la lámina.
+    if (graded) {
+        std::queue<size_t> frontier;
+        for (size_t i = 0; i < out.water_level.size(); ++i) {
+            if (flood_reach[i] > 0.0f) {
+                frontier.push(i);
+            }
+        }
+        while (!frontier.empty()) {
+            const size_t i = frontier.front();
+            frontier.pop();
+            if (flood_reach[i] < 1.0f) {
+                continue;
+            }
+            const int x = static_cast<int>(i % static_cast<size_t>(res));
+            const int z = static_cast<int>(i / static_cast<size_t>(res));
+            for (int n = 0; n < 8; ++n) {
+                const int nx = x + kDx[n];
+                const int nz = z + kDz[n];
+                if (nx < 1 || nz < 1 || nx >= res - 1 || nz >= res - 1) {
+                    continue;
+                }
+                const size_t ni = idx(nx, nz);
+                if (!std::isnan(out.water_level[ni]) || out.lake[ni]
+                    || hf.data()[ni] >= out.water_level[i] - 0.05f) {
+                    continue;
+                }
+                out.water_level[ni] = out.water_level[i];
+                flood_reach[ni] = flood_reach[i] - 1.0f;
+                frontier.push(ni);
+            }
+        }
+    }
+
     // ---- Agua v2: cascadas y rápidos ----
     // Sobre el perfil z(s) de cada río: los knickpoints se colapsan en
     // rellano + pared + plunge pool y los tramos de rápido reciben
     // micro-escalones + flag whitewater. Después del tallado: la zona
     // remodelada reasienta su propia lámina.
-    carve_cascades(hf, out, order, downstream, threshold, channel_w,
-                   cfg.sea_level);
+    if (!graded) {
+        carve_cascades(hf, out, order, downstream, threshold, channel_w,
+                       cfg.sea_level);
+    }
     // El tallado y los micro-escalones pueden dejar contrapendientes de
     // decimales en las costuras (frontera de zona de rápidos, confluencias):
     // segunda pasada de monotonía, que solo talla.
-    enforce_monotone_beds(hf, out, order, downstream, threshold, cfg.sea_level);
+    if (!graded) {
+        enforce_monotone_beds(hf, out, order, downstream, threshold, cfg.sea_level);
+    }
 
     // ---- Agua v2: confluencias, deltas e islotes ----
     // Poza de socavación + espigón de grava en cada unión madura; lóbulos

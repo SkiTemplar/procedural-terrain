@@ -60,6 +60,10 @@ struct EcoClimate {
     float rock_slope = 0.85f;     // tanβ crítica de retención de suelo
     float mean_precip_mm = kMeanPrecipMm;  // lluvia anual de la lluvia relativa 1
     float annual_range_c = kAnnualRangeC;  // mes cálido − mes frío
+    float wind_stress = 1.0f;
+    // Llanura aluvial activa: la superficie joven es sedimento suelto, no
+    // roca desnuda a la espera de suelo.
+    bool alluvial_surface = false;              // castigo del viento sobre el arbolado (0-1)
 };
 
 struct EcoCell {

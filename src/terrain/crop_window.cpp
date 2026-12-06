@@ -11,6 +11,13 @@ namespace {
 
 // Celdas macro hacia dentro del borde a las que entra el aporte exterior.
 constexpr int kInflowInsetCells = 2;
+// Un camino de drenaje que sale del recorte y vuelve a entrar a menos de
+// estas celdas de donde salió no es una salida: es la orilla de un cauce que
+// entra por el borde (sus celdas drenan al eje por fuera y el eje las devuelve
+// dentro). Abrirlas dejaría escapar por ellas el caudal que acaba de entrar.
+// Un cauce que sale y vuelve tras un meandro exterior reentra más lejos (dos
+// tramos no se acercan a menos de una corta de cuello) y su salida sí lo es.
+constexpr int kLeakReentryCells = 24;
 
 std::size_t grid_index(int x, int z, int res) {
     return static_cast<std::size_t>(z) * static_cast<std::size_t>(res)
@@ -120,7 +127,23 @@ std::vector<std::uint8_t> window_sealed_border(const std::vector<std::uint32_t>&
         const std::uint32_t r = receiver[grid_index(x + margin, z + margin, sres)];
         const int rx = static_cast<int>(r % static_cast<std::uint32_t>(sres)) - margin;
         const int rz = static_cast<int>(r / static_cast<std::uint32_t>(sres)) - margin;
-        const bool leaves = rx < 0 || rz < 0 || rx >= res || rz >= res;
+        const auto outside = [&](std::uint32_t c) {
+            const int cx = static_cast<int>(c % static_cast<std::uint32_t>(sres)) - margin;
+            const int cz = static_cast<int>(c / static_cast<std::uint32_t>(sres)) - margin;
+            return cx < 0 || cz < 0 || cx >= res || cz >= res;
+        };
+        bool leaves = rx < 0 || rz < 0 || rx >= res || rz >= res;
+        std::uint32_t c = r;
+        for (int k = 0; leaves && k < 4 * sres && receiver[c] != c; ++k) {
+            c = receiver[c];
+            if (outside(c)) {
+                continue;
+            }
+            const int cx = static_cast<int>(c % static_cast<std::uint32_t>(sres)) - margin;
+            const int cz = static_cast<int>(c / static_cast<std::uint32_t>(sres)) - margin;
+            leaves = std::max(std::abs(cx - x), std::abs(cz - z)) > kLeakReentryCells;
+            break;
+        }
         out[grid_index(x, z, res)] = leaves ? 0 : 1;
     };
     for (int k = 0; k < res; ++k) {

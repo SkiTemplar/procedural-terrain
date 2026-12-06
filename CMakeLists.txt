@@ -42,6 +42,7 @@ add_library(terrain_gen STATIC
         src/terrain/shore_waves.cpp
         src/terrain/river_ribbon.cpp
         src/terrain/world_cache.cpp
+        src/terrain/unreal_export.cpp
         src/terrain/impacts.cpp
         src/terrain/barren.cpp
         src/terrain/strata.cpp

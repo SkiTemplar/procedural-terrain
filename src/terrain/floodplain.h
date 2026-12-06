@@ -62,6 +62,11 @@ struct Params {
     float flood_stage_m = 1.5f;     // lámina de crecida sobre cauce lleno
     float overbank_rate_per_yr = 1.0f / 150.0f;
     float overbank_length_m = 700.0f;
+    // Fracción de esa tasa que llega a toda la llanura: la crecida la cubre
+    // entera y la carga de lavado (limo y arcilla en suspensión) decanta
+    // también lejos del cauce, así que un lago abandonado se colmata aunque
+    // el río se haya ido.
+    float overbank_far_fraction = 0.1f;
     std::uint32_t seed = 0;
 };
 

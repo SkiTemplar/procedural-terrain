@@ -88,6 +88,16 @@ inline constexpr float kMinSlope = 1e-4f;
     return std::min(regime_width_m(q_m3s), slope_limited_width_m(q_m3s, slope));
 }
 
+// Calado normal (m) de un caudal en un cauce ancho de anchura `width_m`
+// (radio hidráulico ≈ calado), por Manning.
+[[nodiscard]] inline float normal_depth_m(float q_m3s, float width_m, float slope) noexcept {
+    if (q_m3s <= 0.0f || width_m <= 0.0f) {
+        return 0.0f;
+    }
+    return std::pow(q_m3s * kManningN / (width_m * std::sqrt(std::max(slope, kMinSlope))),
+                    3.0f / 5.0f);
+}
+
 // Llanura aluvial (PROVISIONAL hasta resolver el hallazgo #10 de la
 // auditoría): la abren los tramos con caudal de cauce lleno de al menos
 // 0.34 m³/s (cuenca ≈ 0.68 km²) en pendiente menor del 5 %. El umbral es

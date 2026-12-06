@@ -1,5 +1,8 @@
 #include "terrain/water_flow.h"
 
+#include "terrain/hydraulic_geometry.h"
+#include "terrain/world_recipe.h"
+
 #include <glm/geometric.hpp>
 
 #include <algorithm>
@@ -286,6 +289,7 @@ RiverFlowField compute_river_flow(const TerrainData& data) {
         }
     }
 
+    const bool graded = recipe_for(data.config.world).graded_rivers;
     // 4) Módulo de Manning con el calado local: el agua corre en el eje y se
     //    frena hacia la orilla, donde el calado tiende a cero. La rugosidad
     //    crece con la pendiente (Jarrett): los torrentes van rotos y lentos.
@@ -298,7 +302,10 @@ RiverFlowField compute_river_flow(const TerrainData& data) {
         const float floor_n =
             (!hydro.whitewater.empty() && hydro.whitewater[i] >= 1) ? kManningRapids
                                                                     : kManningGravel;
-        field.velocity[k] = dir[k] * manning_speed(slope[k], depth, floor_n);
+        // Río aluvial en equilibrio: la pendiente que mueve el agua es la de
+        // la lámina (la del valle), no la del lecho, que es llano o en poza.
+        const float s = graded ? std::max(slope[k], hydraulics::kMinSlope) : slope[k];
+        field.velocity[k] = dir[k] * manning_speed(s, depth, floor_n);
     }
     return field;
 }

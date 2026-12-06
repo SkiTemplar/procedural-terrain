@@ -163,6 +163,9 @@ struct WorldRecipe {
     // lavas fracturadas) infiltra la escorrentía: sus cráteres y las hoyas
     // entre coladas quedan secos.
     bool surface_lakes = true;
+    // Ríos aluviales en equilibrio: el cauce lo construye el motor del mundo
+    // y la hidrología fina no corta su lecho; la lámina es la del remanso.
+    bool graded_rivers = false;
     // Motor eólico (aeolian.h): arena suelta sobre un sustrato rocoso. El LEM
     // solo talla el sustrato; la arena la reparte el autómata de Werner y la
     // amplificación conserva crestas y caras de avalancha.
@@ -183,6 +186,9 @@ struct WorldRecipe {
     // Normales a resolución nativa sin el suavizado cartoon de ~10 m: preserva
     // aristas de cantiles estratificados, crestas de dunas y levées de lava.
     bool sharp_normals = false;
+    // Carga en suspensión del agua dulce [0,1]: 1 = río de aguas blancas,
+    // opaco y ocre (render/water_shaders.h); 0 = agua clara.
+    float river_sediment = 0.0f;
     SkyParams sky{};
     RegolithColor regolith{};
 };
@@ -238,12 +244,21 @@ struct WorldRecipe {
                     .sky = kMarsSky, .regolith = kMarsRegolith};
         case WorldKind::Jungle:
             // Llanura aluvial: el río entra con el caudal de su cuenca exterior;
-            // no hay roca desnuda que estratificar ni nieve que guardar.
+            // no hay roca desnuda que estratificar ni nieve que guardar. El
+            // relieve de metros (cauce, barras, diques, surcos) lo trae
+            // simulado la historia del río: ni ruido de ladera ni gotas ni
+            // procesos de pared rocosa, que lo taparían o lo llenarían de pozas.
             return {.has_ocean = false,
                     .sim_margin = 0.25f,
                     .crag_terraces = false,
+                    .slope_detail = false,
                     .exterior_inflow = true,
                     .relief_snowfields = false,
+                    .hillslope_noise = false,
+                    .graded_rivers = true,
+                    .droplet_erosion = false,
+                    .rock_slope_processes = false,
+                    .river_sediment = 1.0f,
                     .sky = kJungleSky};
         case WorldKind::Fjord:
             // Costa glaciar: valles en U tallados por el hielo y ahogados por

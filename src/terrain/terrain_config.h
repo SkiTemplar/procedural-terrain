@@ -121,6 +121,11 @@ struct TerrainConfig {
     // cálido y el frío (8 K: Feroe, Hébridas; 25-30 K en clima continental).
     float mean_precip_mm = 2000.0f;
     float annual_range_c = 8.0f;
+    // Castigo del viento dominante sobre el arbolado (0-1). 1 = fachada
+    // hiperoceánica barrida por temporales, donde el árbol se refugia de la
+    // exposición; ~0.1 = calmas ecuatoriales o interior continental abrigado,
+    // donde el bosque cubre también la llanura abierta.
+    float wind_stress = 1.0f;
     float rock_slope = 0.85f; // tanβ crítica de retención de suelo (~40°)
     float beach_band_m = 12.0f; // la arena cubre la mayor parte de la zona plana
 

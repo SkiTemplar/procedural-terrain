@@ -323,6 +323,8 @@ void SceneRenderer::draw_water(World& world, const render::Camera& camera,
     set_common_uniforms(water_shader_, camera, aspect, state, airless_of(&world),
                         sky_of(&world));
     water_shader_.set_float("u_time", time_s);
+    water_shader_.set_float("u_river_sediment",
+                            terrain::recipe_for(world.data.config.world).river_sediment);
     water_shader_.set_float("u_domain_half", world.data.config.size_m * 0.5f);
     // C4-W4: el oleaje viaja con la rosa de vientos. wind_dir_deg es DE dónde
     // sopla (brújula: 0 = del norte = -z); las olas van al sentido contrario.

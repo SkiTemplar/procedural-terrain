@@ -52,7 +52,32 @@ constexpr int kTerraceLemRes = 512;
 // Heterogeneidad de la orilla (Â±) y su escala; desprendimientos de orilla.
 constexpr float kBankHeterogeneity = 0.25f;
 constexpr float kBankHeterogeneityKm = 1.5f;
-constexpr float kDisturbanceMYr = 3.0f;
+constexpr float kDisturbanceMYr = 0.75f;
+// Tasa de migración por unidad de curvatura adimensional (m/año). Con W·C de
+// 0,3-0,5 da 5-15 m/año en el vértice de la curva, lo medido en el Ucayali y
+// el Mamoré (0,02-0,05 anchuras al año; Constantine et al. 2014). Con una
+// tasa mayor el cauce retrabaja la llanura entera varias veces en la historia
+// simulada y no queda más que una maraña de cauces recién abandonados.
+constexpr float kMigrationMYr = 15.0f;
+constexpr float kMeanderDtYr = 2.0f;
+// Historia del río: formación del tren de meandros (sin registro) y tramo
+// registrado en la rejilla.
+constexpr float kSpinupYr = 4000.0f;
+constexpr float kHistoryYr = 6000.0f;
+// La barra de punta crece hasta cerca de cauce lleno (es la que construye la
+// llanura): queda por encima de la lámina de aguas medias.
+constexpr float kBarBelowBankfullM = 1.0f;
+// Colmatación por desbordamiento de un río de aguas blancas (mucha carga en
+// suspensión): un meandro abandonado pierde la mitad de su calado en uno o
+// dos siglos y es una cicatriz con bosque en unos quinientos años (Ucayali,
+// Mamoré). En la ventana quedan pocos lagos, los recién cortados.
+constexpr float kOverbankRatePerYr = 1.0f / 80.0f;
+constexpr float kOverbankFarFraction = 0.3f;
+// Talud de reposo del barranco que el río deja al socavar la terraza: arcilla
+// y arena sin consolidar se desploman hasta unos 27 grados; con esa pendiente
+// lo coloniza el bosque.
+constexpr float kBluffReposeTan = 0.5f;
+constexpr int kBluffIterations = 60;
 constexpr float kDisturbanceKm = 1.0f;
 constexpr float kDisturbanceYr = 60.0f;
 // Edad de la llanura anterior a la historia simulada y de la terraza.
@@ -170,7 +195,21 @@ meander::Params river_params() {
     p.cutoff_distance_m = 1.2f * p.width_m;
     p.cutoff_min_arc_m = 5.0f * p.width_m;
     p.node_spacing_m = kAxisSpacingM;
+    p.migration_m_yr = kMigrationMYr;
+    p.dt_yr = kMeanderDtYr;
     return p;
+}
+
+floodplain::Params history_params(std::uint32_t seed) {
+    floodplain::Params fp;
+    fp.seed = seed;
+    fp.spinup_yr = kSpinupYr;
+    fp.duration_yr = kHistoryYr;
+    fp.record_interval_yr = kMeanderDtYr;
+    fp.bar_below_bankfull_m = kBarBelowBankfullM;
+    fp.overbank_rate_per_yr = kOverbankRatePerYr;
+    fp.overbank_far_fraction = kOverbankFarFraction;
+    return fp;
 }
 
 meander::Channel initial_channel(const PriorsContext& ctx, const Frame& f, float width_m) {
@@ -198,10 +237,49 @@ floodplain::Result run_history(const PriorsContext& ctx, const Frame& f, const m
                           p.y / (1000.0f * kDisturbanceKm)};
         return kDisturbanceMYr * noise.fbm(q, 2);
     };
-    floodplain::Params fp;
-    fp.seed = ctx.cfg.seed;
-    return floodplain::simulate(f.grid, std::move(z0), valley, fp,
+    return floodplain::simulate(f.grid, std::move(z0), valley, history_params(ctx.cfg.seed),
                                 initial_channel(ctx, f, mp.width_m), mp, hetero, disturb);
+}
+
+// Desplome del barranco: donde una celda supera el talud de reposo sobre una
+// vecina, la mitad del exceso baja a ella (conserva volumen). El cauce, las
+// barras y los diques quedan muy por debajo de ese talud y no se tocan.
+void relax_bluffs(std::vector<float>& z, int res, float cell_m) {
+    static constexpr int kDx[8] = {1, -1, 0, 0, 1, 1, -1, -1};
+    static constexpr int kDz[8] = {0, 0, 1, -1, 1, -1, 1, -1};
+    std::vector<float> delta(z.size());
+    for (int it = 0; it < kBluffIterations; ++it) {
+        std::fill(delta.begin(), delta.end(), 0.0f);
+        bool moved = false;
+        for (int cz = 1; cz < res - 1; ++cz) {
+            for (int cx = 1; cx < res - 1; ++cx) {
+                const std::size_t i = index(cx, cz, res);
+                // Reparte hacia la vecina de mayor exceso.
+                float worst = 0.0f;
+                std::size_t to = i;
+                for (int n = 0; n < 8; ++n) {
+                    const std::size_t j = index(cx + kDx[n], cz + kDz[n], res);
+                    const float reach = cell_m * (n < 4 ? 1.0f : 1.4142f);
+                    const float excess = z[i] - z[j] - kBluffReposeTan * reach;
+                    if (excess > worst) {
+                        worst = excess;
+                        to = j;
+                    }
+                }
+                if (to != i) {
+                    delta[i] -= 0.25f * worst;
+                    delta[to] += 0.25f * worst;
+                    moved = true;
+                }
+            }
+        }
+        if (!moved) {
+            break;
+        }
+        for (std::size_t i = 0; i < z.size(); ++i) {
+            z[i] += delta[i];
+        }
+    }
 }
 
 } // namespace
@@ -229,12 +307,13 @@ JungleBuild build_jungle(const PriorsContext& ctx) {
     b.margin = f.margin;
     b.width_m = mp.width_m;
     b.history = run_history(ctx, f, mp, valley, std::move(z0));
+    relax_bluffs(b.history.z, f.sres, f.grid.cell_m);
     const floodplain::Result& h = b.history;
     const std::size_t n = h.z.size();
     b.surface_age_yr.resize(n);
     b.alluvium_m.resize(n);
     b.denudation.assign(n, 0.0f);
-    const floodplain::Params fp;
+    const floodplain::Params fp = history_params(ctx.cfg.seed);
     for (std::size_t i = 0; i < n; ++i) {
         const bool firm = h.born_yr[i] < 0.0f && terrace.relief[i] > kTerraceMinM;
         const glm::vec2 p = f.grid.origin + f.grid.cell_m * glm::vec2{

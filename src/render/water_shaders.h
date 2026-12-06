@@ -265,6 +265,16 @@ const float kTurbidExtinction = 5.0;
 // La lámina de lavado (pocos cm) es más clara: se ve la arena a través.
 const float kSwashTurbid = 0.35;
 const vec3 kTurbidReflectance = vec3(0.40, 0.50, 0.47);
+// Carga en suspensión de un río de aguas blancas (limo y arcilla andinos):
+// disco de Secchi de 20-40 cm y reflectancia ocre. u_river_sediment ∈ [0,1]
+// la fija el mundo; 0 = agua dulce clara.
+uniform float u_river_sediment = 0.0;
+// Carga en suspensión del píxel: la corriente la mantiene; en agua quieta
+// (lago, meandro abandonado) decanta y queda agua oscura y clara.
+float g_sediment = 0.0;
+const float kStillWaterSediment = 0.12;
+const float kSedimentExtinction = 5.0;
+const vec3 kSedimentReflectance = vec3(0.40, 0.30, 0.17);
 
 // Radiancia que sale del agua (sin fondo) y transmitancia del camino
 // sol → lecho → cámara para un calado h. Ángulos refractados por Snell sobre
@@ -291,12 +301,14 @@ vec3 water_column(float h, vec3 view_dir, float marine, float turbid, out vec3 t
     // dispersión simple alto) que se suma a la extinción del agua.
     vec3 tau_w = (sigma_a + b) * path;
     float tau_t = kTurbidExtinction * turbid * path;
-    trans = exp(-(tau_w + tau_t));
+    float tau_s = kSedimentExtinction * g_sediment * (1.0 - marine) * path;
+    trans = exp(-(tau_w + tau_t + tau_s));
     // Irradiancia bajo la superficie en las unidades del terreno
     // (cielo 0.40 + sol 1.10·cos), menos lo que refleja la lámina al sol.
     float e_w = 0.40 + 1.10 * sy * 0.97;
     vec3 r_inf = 0.33 * b_b / (sigma_a + b_b);
-    vec3 r = (r_inf * tau_w + kTurbidReflectance * tau_t) / max(tau_w + tau_t, vec3(1e-4));
+    vec3 r = (r_inf * tau_w + kTurbidReflectance * tau_t + kSedimentReflectance * tau_s)
+           / max(tau_w + tau_t + tau_s, vec3(1e-4));
     return e_w * r * (1.0 - trans);
 }
 
@@ -607,6 +619,8 @@ void main() {
     vec3 dpy = dFdy(v_world_pos);
     float footprint = max(length(dpx.xz), length(dpy.xz)) + 1e-3;
     g_pixel_xz = vec4(dpx.xz, dpy.xz);
+    g_sediment = u_river_sediment
+               * mix(kStillWaterSediment, 1.0, smoothstep(0.03, 0.30, length(v_river.xz)));
     vec3 face_n = normalize(cross(dpx, dpy));
     vec3 view_dir = normalize(u_camera_pos - v_world_pos);
     vec2 wd = normalize(u_wave_dir.xz + vec2(1e-5, 0.0));
