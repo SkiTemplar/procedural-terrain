@@ -14,7 +14,7 @@ namespace terrain {
 namespace {
 
 constexpr std::uint32_t kMagic = 0x43575450; // "PTWC"
-constexpr std::uint32_t kVersion = 4; // 4: albedo del regolito, serie estratificada y edad de superficie
+constexpr std::uint32_t kVersion = 5; // 5: bioma por celda
 
 // Escritor/lector binario mínimo: escalares triviales y vectores de ellos.
 // El lector arrastra un flag de error en vez de lanzar.
@@ -94,6 +94,7 @@ void visit_fields(IO& io, Data& d) {
     io.pod(d.hydrology.deposits);
     io.vec(d.material);
     io.vec(d.forest_density);
+    io.vec(d.biome);
     io.vec(d.climate);
     io.vec(d.wave_energy);
     io.vec(d.lithology);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "terrain/biome.h"
 #include "terrain/heightfield.h"
 #include "terrain/hydrology.h"
 #include "terrain/lem.h"
@@ -40,6 +41,9 @@ struct TerrainData {
     Hydrology hydrology;
     std::vector<Material> material;      // por muestra del heightfield
     std::vector<float> forest_density;   // [0,1] gradiente de bosque
+    // Bioma por muestra (terrain/biome.h): clasificación de Whittaker del
+    // clima simulado. Vacío en los mundos sin vida.
+    std::vector<Biome> biome;
     std::vector<float> climate;          // [0,1] 0=frío (Escocia) 1=cálido (Caribe)
     std::vector<float> wave_energy;      // [0,1] REI/fetch en la banda litoral
     // Litología del LEM (grid macro litho_res², bandas 0=dura … 1=blanda):

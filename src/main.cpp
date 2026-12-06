@@ -8,6 +8,7 @@
 #include "render/camera.h"
 #include "render/shader.h"
 #include "render/terrain_shaders.h"
+#include "terrain/biome_field.h"
 #include "terrain/chunked_terrain.h"
 #include "terrain/coast.h"
 #include "terrain/coast_metrics.h"
@@ -538,6 +539,57 @@ void print_ecology_report(const terrain::TerrainData& data) {
               << r.veg_strips_per_100_rock << " por 100 celdas de roca" << std::endl;
 }
 
+// Biomas (terrain/biome.h): reparto de tierra, dosel y especies por bioma, con
+// la leyenda de colores fija del mapa de biomas.
+void print_biome_report(const terrain::TerrainData& data) {
+    const terrain::BiomeReport r = terrain::biome_report(data);
+    if (r.land_cells == 0) {
+        std::cout << "--- biomas --- (mundo sin biomas)" << std::endl;
+        return;
+    }
+    std::cout << "--- biomas ---\nreparto de tierra (% / dosel medio):";
+    for (std::size_t b = 0; b < terrain::kBiomeCount; ++b) {
+        if (r.land_pct[b] >= 0.05) {
+            std::cout << ' ' << terrain::biome_traits(static_cast<terrain::Biome>(b)).name << ' '
+                      << r.land_pct[b] << '/' << r.canopy_mean[b] << ';';
+        }
+    }
+    std::cout << "\ndosel medio en tierra: " << r.canopy_mean_land << "\nespecies (% de arboles):";
+    for (std::size_t s = 0; s < terrain::kSpeciesCount; ++s) {
+        if (r.tree_share[s] >= 0.05) {
+            std::cout << ' ' << terrain::species_info(static_cast<terrain::Species>(s)).name << ' '
+                      << r.tree_share[s] << ';';
+        }
+    }
+    std::cout << "\nleyenda (RGB):";
+    for (std::size_t b = 0; b < terrain::kBiomeCount; ++b) {
+        const auto& t = terrain::biome_traits(static_cast<terrain::Biome>(b));
+        std::cout << ' ' << t.name << '=' << static_cast<int>(t.legend.r * 255.0f) << ','
+                  << static_cast<int>(t.legend.g * 255.0f) << ','
+                  << static_cast<int>(t.legend.b * 255.0f) << ';';
+    }
+    std::cout << std::endl;
+}
+
+// Mapa de biomas con la leyenda fija de BiomeTraits::legend (agua en azul
+// marino).
+void write_biome_map(const std::string& path, const terrain::TerrainData& data) {
+    if (data.biome.size() != data.height.data().size()) {
+        return;
+    }
+    std::vector<glm::u8vec3> img(data.biome.size());
+    for (size_t i = 0; i < img.size(); ++i) {
+        const float h = data.height.data()[i];
+        const float wl = data.hydrology.water_level[i];
+        const bool water = h <= data.config.sea_level || (!std::isnan(wl) && wl > h + 0.05f);
+        const glm::vec3 c = water ? glm::vec3{0.05f, 0.12f, 0.35f}
+                                  : terrain::biome_traits(data.biome[i]).legend;
+        img[i] = glm::u8vec3(glm::clamp(c, 0.0f, 1.0f) * 255.0f);
+    }
+    const int res = data.height.resolution();
+    write_bmp(path, res, res, img);
+}
+
 // Agua que fluye (auditoría 2026-10 #1-#3): desembocaduras, río seco,
 // corriente y rompiente, medidos en terrain/water_metrics.
 void print_water_report(const terrain::TerrainData& data) {
@@ -1035,6 +1087,8 @@ int dump_costa(const std::string& prefix, const terrain::TerrainConfig& cfg) {
     report_river_mouths(data);
 
     print_ecology_report(data);
+    print_biome_report(data);
+    write_biome_map(prefix + "-biomas.bmp", data);
     // Precipitación de la ecología (gris, 0 → 2.5× la media; mar en azul).
     if (data.precip_res >= 2) {
         const int pr = data.precip_res;
@@ -1060,7 +1114,7 @@ int dump_costa(const std::string& prefix, const terrain::TerrainConfig& cfg) {
 
     std::cout << "dumps escritos: " << prefix << "-materiales.bmp / "
               << prefix << "-oleaje.bmp / " << prefix << "-relieve.bmp / "
-              << prefix << "-litoral.bmp"
+              << prefix << "-litoral.bmp / " << prefix << "-biomas.bmp"
               << std::endl;
     return 0;
 }

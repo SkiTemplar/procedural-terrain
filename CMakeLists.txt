@@ -26,6 +26,8 @@ add_library(terrain_gen STATIC
         src/terrain/riverscape.cpp
         src/terrain/river_mouth.cpp
         src/terrain/coast.cpp
+        src/terrain/biome.cpp
+        src/terrain/biome_field.cpp
         src/terrain/ecology.cpp
         src/terrain/ecology_report.cpp
         src/terrain/generator.cpp
@@ -82,6 +84,7 @@ add_executable(ProceduralTerrain
         src/terrain/chunked_terrain.cpp
         src/terrain/faceted_mesh.cpp
         src/veg/models.cpp
+        src/veg/species_registry.cpp
         src/veg/veg_renderer.cpp
         src/veg/canopy_layer.cpp
         src/veg/grass_field.cpp
@@ -127,6 +130,7 @@ add_executable(terrain_tests
         tests/golden_tests.cpp
         tests/rockfall_tests.cpp
         tests/ecology_tests.cpp
+        tests/biome_tests.cpp
         tests/water_tests.cpp
         tests/agua_t3_tests.cpp
         tests/terrain_texture_tests.cpp

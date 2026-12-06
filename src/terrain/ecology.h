@@ -42,6 +42,10 @@ struct EcoInputs {
     float denudation = 0.0f;     // denudación del LEM / uplift máximo por paso
     float alluvium_m = 0.0f;     // espesor de aluvión del LEM
     float riparian = 0.0f;       // 1 = junto a agua dulce (freático alto)
+    // [0,1] acceso de la raíz al freático de un cauce (biome_field.h): en
+    // clima seco el río aporta el agua que la lluvia no da (bosque de
+    // galería); donde llueve más de lo que se evapora no añade nada.
+    float phreatic = 0.0f;
     float jitter = 0.0f;         // [-1,1] perturbación de microclima
     float edge = 0.0f;           // [-1,1] perturbación del borde de bosque
     // Años desde que se formó la superficie (colada, piroclasto): el suelo

@@ -1,11 +1,15 @@
 #include "veg/veg_renderer.h"
 
+#include "terrain/biome_field.h"
+#include "terrain/ecology.h"
 #include "terrain/stand.h"
 #include "terrain/world_recipe.h"
 #include "veg/canopy_layer.h"
 #include "veg/models.h"
+#include "veg/species_registry.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 
@@ -34,8 +38,6 @@ constexpr float kCellSize = 512.0f; // m: unidad de culling
 // Texel del dosel lejano (m): del orden de un rodal pequeño, por debajo de
 // la faceta del LOD lejano (paso >= 4, ~10 m).
 constexpr float kCanopyTexelM = 8.0f;
-// Brillo medio de las tres capas de conos del pino (1.00, 1.06, 1.12).
-constexpr float kPineFoliageMean = 1.06f;
 
 float hash01(std::uint32_t x, std::uint32_t z, std::uint32_t salt) {
     std::uint32_t h = x * 374761393u + z * 668265263u + salt * 2246822519u;
@@ -44,8 +46,7 @@ float hash01(std::uint32_t x, std::uint32_t z, std::uint32_t salt) {
 }
 
 struct Placement {
-    std::vector<render::Instance> pines;
-    std::vector<render::Instance> broadleafs;
+    std::array<std::vector<render::Instance>, terrain::kSpeciesCount> species;
     std::vector<render::Instance> rocks;
     std::vector<render::Instance> tufts;
     std::vector<render::Instance> flowers;
@@ -130,8 +131,8 @@ const glm::vec2 kSunXZ{std::cos(terrain::kSunAzimuthDeg * 0.01745329f),
 // aislada entre verdes se leía como un punto naranja; en corros se lee como
 // un grupo de árboles de la misma edad o el mismo suelo.
 glm::vec3 canopy_tint(float hue_r, float value_r, float dryness, float climate,
-                      bool conifer, float vigor, float stand_cast, float autumn,
-                      float clump) {
+                      bool conifer, bool deciduous, float vigor, float stand_cast,
+                      float autumn, float clump) {
     const float hue = (hue_r - 0.5f) * (conifer ? 0.06f : 0.10f) + 0.30f * vigor;
     glm::vec3 t{1.0f + hue, 1.0f + 0.10f * vigor, 1.0f - 1.6f * hue};
     t *= conifer ? kConiferCast : kBroadleafCast;
@@ -142,7 +143,7 @@ glm::vec3 canopy_tint(float hue_r, float value_r, float dryness, float climate,
     const float turn = std::clamp(
         (kSenescentVigorLo + 0.5f * kSenescentRamp - (vigor - autumn)) / kSenescentRamp,
         0.0f, 1.0f);
-    if (!conifer && 0.25f * value_r + 0.75f * clump < kSenescentShare * turn) {
+    if (deciduous && 0.25f * value_r + 0.75f * clump < kSenescentShare * turn) {
         t *= glm::mix(glm::vec3{1.0f}, kSenescentCast[stand_cast < 0.6f ? 0 : 1],
                       0.55f + 0.45f * turn);
     }
@@ -210,6 +211,16 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
     // Un mundo sin vida no tiene plantas que poblar (ni en el regolito, que
     // usa el material de arena).
     const int life_rows = terrain::recipe_for(cfg.world).has_life ? res - 2 : 2;
+    // Especies por bioma y nicho (terrain/biome.h) y su malla (registro).
+    std::vector<SpeciesVisual> visuals;
+    visuals.reserve(terrain::kSpeciesCount);
+    for (std::size_t s = 0; s < terrain::kSpeciesCount; ++s) {
+        visuals.push_back(species_visual(static_cast<terrain::Species>(s)));
+    }
+    const bool has_biomes = data.biome.size() == data.material.size();
+    const std::vector<float> riparian =
+        has_biomes ? terrain::riparian_niche(data) : std::vector<float>{};
+    const terrain::EcoClimate eco_climate = terrain::make_eco_climate(cfg);
     for (int z = 2; z < life_rows; ++z) {
         for (int x = 2; x < res - 2; ++x) {
             const size_t i = static_cast<size_t>(z) * static_cast<size_t>(res)
@@ -281,6 +292,18 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                 default:
                     break;
             }
+            // El bioma escala la densidad de pies, la cubierta herbácea y el
+            // matorral leñoso (estepa rala, selva cerrada).
+            const terrain::Biome biome =
+                has_biomes ? data.biome[i] : terrain::Biome::TemperateForest;
+            const terrain::BiomeTraits& traits = terrain::biome_traits(biome);
+            const bool vegetated =
+                m == terrain::Material::Forest || m == terrain::Material::Grass;
+            if (vegetated) {
+                tree_p *= traits.tree_density;
+                tuft_p *= traits.grass_cover;
+                bush_p += traits.shrub_density;
+            }
             // Ribera despejada: un árbol a menos de kRiparianCells de la lámina
             // de agua tapaba con su copa (radio 3-5 m) un cauce de pocos metros
             // y el río se veía a trozos, como si fallara (Rodrigo 2026-10-30).
@@ -342,20 +365,25 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
             const float clump = terrain::value_noise(wx * 0.033f + 5.0f, wz * 0.033f - 71.0f);
 
             Placement& cell = cell_of(wx, wz);
+            const terrain::Niche niche = terrain::site_niche(
+                data, eco_climate, x, z, riparian.empty() ? 0.0f : riparian[i]);
             if (roll < tree_p) {
-                // Arriba dominan las coníferas; abajo se mezclan frondosos.
-                // La composición va por rodales (manchas de ~250 m), no
-                // árbol a árbol: a lo lejos se leen bosques distintos. La
-                // rampa es empinada (x2.2 alrededor del 50 %): casi todos los
-                // rodales son puros y la mezcla queda en sus bordes, en vez
-                // del salpicado oscuro/claro de copas sueltas.
-                const float conifer_bias = std::clamp(
-                    0.5f + 2.2f * ((wy - 245.0f) / 250.0f
-                                   + 1.3f * terrain::stand_composition(wx, wz)),
-                    0.03f, 0.97f);
-                const bool pine = hash01(static_cast<std::uint32_t>(x),
-                                         static_cast<std::uint32_t>(z), salt + 6)
-                                < conifer_bias;
+                // Especie por bioma y nicho (ribera, umbría, frío del piso,
+                // suelo pedregoso). La tirada va por rodales (manchas de
+                // ~250 m) con poco ruido individual: casi todos los rodales
+                // son puros y la mezcla queda en sus bordes, en vez del
+                // salpicado oscuro/claro de copas sueltas.
+                const float u = std::clamp(
+                    0.5f + 1.6f * terrain::stand_composition(wx, wz)
+                        + 0.3f * (hash01(static_cast<std::uint32_t>(x),
+                                         static_cast<std::uint32_t>(z), salt + 6) - 0.5f),
+                    0.0f, 0.999f);
+                const auto species =
+                    terrain::pick_species(biome, terrain::GrowthForm::Tree, niche, u);
+                if (!species) {
+                    continue;
+                }
+                const SpeciesVisual& look = visuals[static_cast<std::size_t>(*species)];
                 // Distribución de EDAD (feedback 2026-07-08 "distintos tamaños"):
                 // curva cuadrática → muchos árboles jóvenes pequeños y pocos
                 // maduros grandes (0.5–2.0×), como un bosque real, en vez del
@@ -366,19 +394,21 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                 const float stand_age = terrain::value_noise(wx * 0.0125f + 9.0f,
                                                              wz * 0.0125f - 51.0f);
                 const float scale = (0.55f + 1.05f * scale_r * std::sqrt(scale_r))
-                                  * (0.70f + 0.60f * stand_age) * site.scale_mult;
+                                  * (0.70f + 0.60f * stand_age) * site.scale_mult * look.scale;
                 // Base bien hundida: en pendiente los troncos no quedan al aire.
-                const glm::vec3 crown = canopy_tint(hue_r, value_r, site_dry, site_climate,
-                                                    pine, vigor, stand_cast, autumn, clump);
+                const glm::vec3 crown =
+                    look.living ? canopy_tint(hue_r, value_r, site_dry, site_climate, look.conifer,
+                                              look.deciduous, vigor, stand_cast, autumn, clump)
+                                : glm::vec3{0.85f + 0.30f * value_r};
                 const glm::vec3 t = crown * veg_light;
                 render::Instance inst{{wx, wy - 0.35f * scale, wz, scale},
                                       {t.r, t.g, t.b, yaw}};
                 // El dosel lejano recibe el color sin la luz horneada: el
                 // terreno ya aplica la suya (sombra y AO) a la faceta.
-                crowns.add(wx, wz,
-                           (pine ? kPineCrownRadiusM : kLeafCrownRadiusM) * scale,
-                           crown * (pine ? kPineFoliage * kPineFoliageMean : kLeafFoliage));
-                (pine ? cell.pines : cell.broadleafs).push_back(inst);
+                if (look.crown_radius_m > 0.0f) {
+                    crowns.add(wx, wz, look.crown_radius_m * scale, crown * look.foliage);
+                }
+                cell.species[static_cast<std::size_t>(*species)].push_back(inst);
             } else if (roll < tree_p + rock_p) {
                 const float scale = 0.4f + 1.8f * scale_r;
                 cell.rocks.push_back(render::Instance{{wx, wy - 0.3f * scale, wz, scale},
@@ -393,27 +423,47 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                 // mancha: un prado florido real no es un salpicado uniforme.
                 const float meadow = terrain::value_noise(wx * 0.025f - 9.0f, wz * 0.025f + 33.0f);
                 const float bloom = 0.42f * glm::smoothstep(0.45f, 0.75f, meadow);
+                // Herbáceas del bioma: el pasto de estepa o de sabana es pajizo.
+                t *= traits.grass_color / terrain::kAtlanticGrass;
                 const render::Instance inst{{wx, wy - 0.04f, wz, scale}, {t.r, t.g, t.b, yaw}};
                 if (flower < bloom && m == terrain::Material::Grass) {
                     const auto hue = static_cast<size_t>(
                         3.0f * terrain::value_noise(wx * 0.012f + 4.0f, wz * 0.012f - 6.0f)
                         + 0.3f * flower) % 3;
-                    t = kFlowerTints[hue] * tint;
+                    t = kFlowerTints[hue] * tint * traits.grass_color / terrain::kAtlanticGrass;
                     cell.flowers.push_back(
                         render::Instance{inst.pos_scale, {t.r, t.g, t.b, yaw}});
                 } else {
                     cell.tufts.push_back(inst);
                 }
             } else if (roll < tree_p + rock_p + tuft_p + bush_p) {
-                const float scale = 0.6f + 0.9f * scale_r;
+                // Mata leñosa del bioma (salvia, sabina rastrera, sotobosque
+                // tropical) por nicho; sin especies propias, el arbusto de
+                // sotobosque genérico.
+                const auto shrub =
+                    vegetated ? terrain::pick_species(biome, terrain::GrowthForm::Shrub, niche,
+                                                      hash01(static_cast<std::uint32_t>(x),
+                                                             static_cast<std::uint32_t>(z),
+                                                             salt + 14))
+                              : std::nullopt;
+                const SpeciesVisual* look =
+                    shrub ? &visuals[static_cast<std::size_t>(*shrub)] : nullptr;
+                const float scale = (0.6f + 0.9f * scale_r) * (look ? look->scale : 1.0f);
                 // Arbusto de sotobosque: algo más oscuro y menos amarillo que
                 // la copa frondosa (a la sombra del dosel); con el tinte de
                 // copa tal cual de cerca se leía como una bola verde lima.
-                const glm::vec3 t = canopy_tint(hue_r, value_r, site_dry, site_climate,
-                                                false, vigor, stand_cast, autumn, clump)
-                                  * glm::vec3{0.82f, 0.86f, 0.98f} * veg_light;
-                cell.bushes.push_back(render::Instance{{wx, wy - 0.08f, wz, scale},
-                                                       {t.r, t.g, t.b, yaw}});
+                const bool living = look == nullptr || look->living;
+                const glm::vec3 t =
+                    (living ? canopy_tint(hue_r, value_r, site_dry, site_climate,
+                                          look != nullptr && look->conifer,
+                                          look == nullptr || look->deciduous, vigor, stand_cast,
+                                          autumn, clump)
+                                  * glm::vec3{0.82f, 0.86f, 0.98f}
+                            : glm::vec3{0.85f + 0.30f * value_r})
+                    * veg_light;
+                const render::Instance inst{{wx, wy - 0.08f, wz, scale}, {t.r, t.g, t.b, yaw}};
+                (shrub ? cell.species[static_cast<std::size_t>(*shrub)] : cell.bushes)
+                    .push_back(inst);
             } else if (roll < tree_p + rock_p + tuft_p + bush_p + boulder_p) {
                 // Roca grande con séquito: 2-3 rocas medianas alrededor.
                 const float scale = 2.6f + 3.0f * scale_r;
@@ -464,8 +514,6 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
     // Un lote instanciado por (celda, tipo): draw call por lote, culling por
     // distancia al centro de la celda. Las matas/arbustos van en lotes "near"
     // con distancia de dibujo corta (son miles y de cerca es donde importan).
-    const ModelData pine = make_pine();
-    const ModelData broadleaf = make_broadleaf();
     const ModelData rock = make_rock();
     const ModelData tuft = make_tuft();
     const ModelData flower_tuft = make_flower_tuft();
@@ -475,13 +523,25 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
     for (int cz = 0; cz < cells_per_side; ++cz) {
         for (int cx = 0; cx < cells_per_side; ++cx) {
             Placement& p = placements[static_cast<size_t>(cz) * cells_per_side + cx];
-            if (p.pines.empty() && p.broadleafs.empty() && p.rocks.empty()
-                && p.tufts.empty() && p.flowers.empty() && p.bushes.empty()
-                && p.logs.empty()) {
+            const bool no_species = std::all_of(p.species.begin(), p.species.end(),
+                                                [](const auto& v) { return v.empty(); });
+            if (no_species && p.rocks.empty() && p.tufts.empty() && p.flowers.empty()
+                && p.bushes.empty() && p.logs.empty()) {
                 continue;
             }
-            counts_.pines += p.pines.size();
-            counts_.broadleafs += p.broadleafs.size();
+            for (std::size_t s = 0; s < terrain::kSpeciesCount; ++s) {
+                const auto sp = static_cast<terrain::Species>(s);
+                const std::size_t n = p.species[s].size();
+                if (sp == terrain::Species::Boulder) {
+                    counts_.rocks += n;
+                } else if (terrain::species_info(sp).form == terrain::GrowthForm::Shrub) {
+                    counts_.bushes += n;
+                } else if (visuals[s].conifer) {
+                    counts_.pines += n;
+                } else {
+                    counts_.broadleafs += n;
+                }
+            }
             counts_.rocks += p.rocks.size();
             counts_.tufts += p.tufts.size() + p.flowers.size();
             counts_.bushes += p.bushes.size();
@@ -498,8 +558,12 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                     grow_bounds(cell, model, instances);
                 }
             };
-            add(cell.batches_far, pine, p.pines);
-            add(cell.batches_far, broadleaf, p.broadleafs);
+            // Árboles en los lotes lejanos; matas leñosas y bloques, cerca.
+            for (std::size_t s = 0; s < terrain::kSpeciesCount; ++s) {
+                const bool tree = terrain::species_info(static_cast<terrain::Species>(s)).form
+                               == terrain::GrowthForm::Tree;
+                add(tree ? cell.batches_far : cell.batches_near, visuals[s].model, p.species[s]);
+            }
             add(cell.batches_far, rock, p.rocks);
             add(cell.batches_far, log_model, p.logs);
             add(cell.batches_near, tuft, p.tufts);
