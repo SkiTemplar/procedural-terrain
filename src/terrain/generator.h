@@ -79,6 +79,12 @@ struct TerrainData {
     // (1 − ET/PET del balance de Budyko con la recarga lateral del TWI):
     // agostado de la hierba en la paleta.
     std::vector<float> dryness;
+    // Albedo normal del regolito en los mundos sin atmósfera (grid
+    // albedo_res²): composición (tierras altas o basalto de mar) y madurez
+    // por la edad de exposición que deja la historia de impactos. Vacío en
+    // los mundos con vida.
+    std::vector<float> surface_albedo;
+    int albedo_res = 0;
     TerrainConfig config;
 };
 

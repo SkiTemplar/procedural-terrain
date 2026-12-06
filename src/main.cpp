@@ -16,6 +16,7 @@
 #include "terrain/landform_stats.h"
 #include "terrain/hydraulic_geometry.h"
 #include "terrain/mesher.h"
+#include "terrain/world_recipe.h"
 #include "terrain/palette.h"
 #include "terrain/preset.h"
 #include "terrain/water_flow.h"
@@ -189,6 +190,9 @@ void run(std::optional<std::uint32_t> seed_override,
             && baking.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             const bool first_world = (world == nullptr);
             world = std::make_unique<app::World>(baking.get());
+            // El sol de la escena es el del mundo (la luz horneada usa el mismo).
+            state.sun_altitude_deg =
+                terrain::recipe_for(world->data.config.world).sun_altitude_deg;
             baking = {};
             bake_phase.store(nullptr);
             {

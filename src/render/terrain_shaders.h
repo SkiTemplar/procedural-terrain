@@ -171,6 +171,13 @@ const float kFacetReliefFar = 0.4;
 const vec2 kFacetReliefRampM = vec2(300.0, 2500.0);
 // Asimetría del cielo hacia el lado del sol (en caras verticales).
 const float kSkySunSide = 0.25;
+// Luz de relleno sin atmósfera: el rebote del suelo soleado (albedo ~0.12),
+// en fracción del sol directo. En un llano abierto el suelo solo ocupa el
+// horizonte; dentro de un cráter las paredes iluminadas llenan buena parte de
+// la vista y alumbran el fondo en sombra: el relleno crece con la fracción de
+// la vista ocupada por relieve (1 − AO de cielo).
+const float kAirlessFill = 0.03;
+const float kAirlessBounce = 0.30;
 // Estilo cartoon del terreno (feedback 2026-10-30): normal del heightfield
 // suavizada y luz del sol en bandas blandas (umbría, media luz, solana) en
 // vez del gradiente continuo o del salto de luz por triángulo.
@@ -386,8 +393,11 @@ void main() {
     vec2 norm_uv = (norm_grid + 0.5) / vec2(norm_size);
     // Gradientes ×kNormalSoften (≈ 2 mips más): la normal lee el relieve a
     // ~10 m y no la arruga de cada celda; formas simples de estilo cartoon.
-    vec2 norm_dx = dpdx.xz * kNormalSoften / (2.0 * u_terrain_half);
-    vec2 norm_dy = dpdy.xz * kNormalSoften / (2.0 * u_terrain_half);
+    // Sin atmósfera la arruga ES el paisaje (cráteres de 5-10 m que el sol
+    // rasante marca): resolución nativa.
+    float soften = mix(kNormalSoften, 1.0, u_airless);
+    vec2 norm_dx = dpdx.xz * soften / (2.0 * u_terrain_half);
+    vec2 norm_dy = dpdy.xz * soften / (2.0 * u_terrain_half);
     vec2 n_xz = textureGrad(u_terrain_normal_map, norm_uv, norm_dx, norm_dy).rg;
     float n_y = sqrt(max(0.0, 1.0 - dot(n_xz, n_xz)));
     vec3 n_map = normalize(vec3(n_xz.x, n_y, n_xz.y));
@@ -443,6 +453,8 @@ void main() {
     const vec3 sun_color = vec3(1.0, 0.94, 0.82);
     float n_dot_l = dot(normal, u_sun_dir);
     float diffuse = mix(max(n_dot_l, 0.0), toon_diffuse(n_dot_l), blend);
+    // Sin aire no hay luz difusa que envuelva el terminador: Lambert puro.
+    diffuse = mix(diffuse, max(n_dot_l, 0.0), u_airless);
     float sky_facing = normal.y * 0.5 + 0.5;
     vec3 hemi = mix(vec3(0.30, 0.31, 0.26), vec3(0.56, 0.68, 0.90), sky_facing);
     // Cielo direccional: la bóveda del lado del sol (aureola de Mie) es más
@@ -479,8 +491,12 @@ void main() {
     // Iter. 10: ambiente 0.60 y el AO de cielo deja un suelo de 0.30 (rebote de
     // las laderas de enfrente): las umbrías junto a la cámara eran casi negras.
     float sky_ao = mix(0.30 + 0.70 * v_light.y, 1.0, underwater);
-    vec3 lit = albedo * (0.60 * hemi * sky_ao
-                         + 1.15 * diffuse * sun_color * sun_vis);
+    // Sin atmósfera no hay cielo que ilumine: la sombra solo recibe el rebote
+    // del regolito soleado de alrededor y el sol llega blanco, sin enrojecer.
+    float bounce = kAirlessFill + kAirlessBounce * (1.0 - v_light.y);
+    vec3 ambient = mix(0.60 * hemi * sky_ao, vec3(bounce), u_airless);
+    vec3 sun_c = mix(sun_color, vec3(1.0), u_airless);
+    vec3 lit = albedo * (ambient + 1.15 * diffuse * sun_c * sun_vis);
 
     // Textura procedural sutil en dos escalas (~1.5 m y ~9 m), solo en el
     // sombreado suave: con facetas el color por cara ya da la variación y el
@@ -701,7 +717,11 @@ void main() {
     vec3 dir = normalize(p.xyz / p.w);
 
     vec3 radiance;
-    if (dir.y >= 0.0) {
+    if (u_airless > 0.5) {
+        // Sin atmósfera: cielo negro con el disco solar, y bajo el horizonte
+        // (más allá del recorte) tampoco hay mar.
+        radiance = dir.y >= 0.0 ? sun_disc(dir) : vec3(0.0);
+    } else if (dir.y >= 0.0) {
         vec4 cloud = cloud_layer(dir);
         radiance = mix(sky_color(dir) + sun_disc(dir), cloud.rgb, cloud.a);
     } else {

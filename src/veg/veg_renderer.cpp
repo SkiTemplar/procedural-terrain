@@ -1,6 +1,7 @@
 #include "veg/veg_renderer.h"
 
 #include "terrain/stand.h"
+#include "terrain/world_recipe.h"
 #include "veg/canopy_layer.h"
 #include "veg/models.h"
 
@@ -206,7 +207,10 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
         std::max(data.treeline_m > 0.0f ? data.treeline_m : cfg.treeline_m, 1.0f);
     CanopyAccumulator crowns(
         cfg.size_m, std::clamp(static_cast<int>(cfg.size_m / kCanopyTexelM), 64, 2048));
-    for (int z = 2; z < res - 2; ++z) {
+    // Un mundo sin vida no tiene plantas que poblar (ni en el regolito, que
+    // usa el material de arena).
+    const int life_rows = terrain::recipe_for(cfg.world).has_life ? res - 2 : 2;
+    for (int z = 2; z < life_rows; ++z) {
         for (int x = 2; x < res - 2; ++x) {
             const size_t i = static_cast<size_t>(z) * static_cast<size_t>(res)
                            + static_cast<size_t>(x);

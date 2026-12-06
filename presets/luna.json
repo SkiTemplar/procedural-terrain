@@ -1,0 +1,11 @@
+{
+  "world": "luna",
+  "climate_version": 2,
+  "seed": 2,
+  "base_altitude_m": 1500.0,
+  "snow_line_m": 20000.0,
+  "treeline_m": 20000.0,
+  "talus_slope": 0.70,
+  "thermal_iterations": 30,
+  "detail_amplitude_m": 0.35
+}

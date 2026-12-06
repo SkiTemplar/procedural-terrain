@@ -26,6 +26,9 @@
 #define PT_GLSL_SKY_COMMON R"glsl(
 uniform vec3 u_sun_dir;       // hacia el sol, normalizado
 uniform float u_fog_density;  // bruma de valle: extinción a nivel del mar (1/m)
+// 1 = mundo sin atmósfera (WorldRecipe::has_atmosphere): ni extinción ni
+// dispersión, así que el cielo es negro y el terreno no se vela a distancia.
+uniform float u_airless = 0.0;
 
 const vec3 kBetaRayleigh = vec3(5.8e-6, 13.5e-6, 33.1e-6); // 680/550/440 nm
 const float kBetaMieScat = 21e-6;
@@ -61,7 +64,8 @@ vec3 density_columns(float y0, float dy, float dist) {
 
 // Espesor óptico por canal de unas columnas (R, M, bruma).
 vec3 optical_depth(vec3 col) {
-    return kBetaRayleigh * col.x + vec3(kBetaMieExt * col.y + u_fog_density * col.z);
+    return (1.0 - u_airless)
+         * (kBetaRayleigh * col.x + vec3(kBetaMieExt * col.y + u_fog_density * col.z));
 }
 
 // Transmitancia de la luz del sol hasta la altura y (rayo al infinito).
@@ -87,8 +91,9 @@ float phase_mie(float mu) {
 vec3 inscattered(vec3 col_ratio, vec3 opacity, float mu, float y_cam) {
     float iso = kMultiScatter * 0.0795775; // 1/(4π)
     float scat_mie = kBetaMieScat * col_ratio.y + u_fog_density * col_ratio.z;
-    vec3 scat = kBetaRayleigh * col_ratio.x * (phase_rayleigh(mu) + iso)
-              + scat_mie * (phase_mie(mu) + iso);
+    vec3 scat = (1.0 - u_airless)
+              * (kBetaRayleigh * col_ratio.x * (phase_rayleigh(mu) + iso)
+                 + scat_mie * (phase_mie(mu) + iso));
     vec3 albedo = scat / max(optical_depth(col_ratio), vec3(1e-12));
     return kSunIrradiance * sun_transmittance(y_cam) * albedo * opacity;
 }
@@ -171,7 +176,12 @@ vec3 grade(vec3 c) {
     return mix(c, c * c * (3.0 - 2.0 * c), kGradeContrast);
 }
 
+// Sin atmósfera la cámara expone para el regolito soleado: no hay cielo que
+// sume luz y, con el sol bajo, el llano recibe solo sin(altura) del sol
+// (exposición de las fotos del Apolo, no la de un paisaje terrestre).
+const float kAirlessExposure = 2.2;
+
 vec3 tonemap(vec3 radiance) {
-    return grade(aces(radiance * kExposure));
+    return grade(aces(radiance * kExposure * mix(1.0, kAirlessExposure, u_airless)));
 }
 )glsl"

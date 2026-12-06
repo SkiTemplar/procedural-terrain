@@ -8,6 +8,7 @@
 #include "terrain/generator.h"
 #include "terrain/preset.h"
 #include "terrain/world_cache.h"
+#include "terrain/world_recipe.h"
 #include "ui/debug_ui.h"
 
 #include <glad/glad.h>
@@ -156,6 +157,8 @@ struct Session {
             cfg.seed = *args.seed;
         }
         world = std::make_unique<World>(obtain_world(cfg, args.cache));
+        // El sol de la escena es el del mundo (la luz horneada usa el mismo).
+        state.sun_altitude_deg = terrain::recipe_for(cfg.world).sun_altitude_deg;
         renderer = std::make_unique<SceneRenderer>();
         target = std::make_unique<OffscreenTarget>(args.width, args.height, args.samples);
         glEnable(GL_DEPTH_TEST);

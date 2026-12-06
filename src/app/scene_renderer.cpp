@@ -50,12 +50,19 @@ void set_veg_fade_uniforms(const render::Shader& shader, const ui::DebugState& s
 }
 
 void set_common_uniforms(const render::Shader& shader, const render::Camera& camera,
-                         float aspect, const ui::DebugState& state) {
+                         float aspect, const ui::DebugState& state, float airless) {
     shader.set_mat4("u_view", camera.view());
     shader.set_mat4("u_proj", camera.proj(aspect));
     shader.set_vec3("u_sun_dir", state.sun_dir());
     shader.set_vec3("u_camera_pos", camera.position);
     shader.set_float("u_fog_density", state.fog_density);
+    shader.set_float("u_airless", airless);
+}
+
+// 1 si el mundo no tiene atmósfera (cielo negro, sin bruma ni nubes).
+float airless_of(const World* world) {
+    return world && !terrain::recipe_for(world->data.config.world).has_atmosphere ? 1.0f
+                                                                                  : 0.0f;
 }
 
 // Relieve que refleja el mar: cumbre (corta la marcha del rayo) y líneas de
@@ -90,10 +97,12 @@ SceneRenderer::~SceneRenderer() {
 
 void SceneRenderer::draw(World* world, const render::Camera& camera, float aspect,
                          ui::DebugState& state, float time_s, int max_rebuilds) {
-    glClearColor(kSkyColor.r, kSkyColor.g, kSkyColor.b, 1.0f);
+    const float airless = airless_of(world);
+    const glm::vec3 clear = kSkyColor * (1.0f - airless);
+    glClearColor(clear.r, clear.g, clear.b, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-    draw_sky(camera, aspect, state);
+    draw_sky(camera, aspect, state, airless);
 
     glPolygonMode(GL_FRONT_AND_BACK, state.wireframe ? GL_LINE : GL_FILL);
     if (world) {
@@ -118,7 +127,7 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
         shadow_map_.bind_texture(PT_SHADOW_MAP_UNIT);
 
         terrain_shader_.use();
-        set_common_uniforms(terrain_shader_, camera, aspect, state);
+        set_common_uniforms(terrain_shader_, camera, aspect, state, airless);
         set_shadow_uniforms(terrain_shader_, camera, state.csm_shadows);
         terrain_shader_.set_float("u_smooth_blend", 1.0f);
         terrain_shader_.set_int("u_smooth_shading", state.smooth_shading ? 1 : 0);
@@ -142,7 +151,7 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
         }
 
         veg_shader_.use();
-        set_common_uniforms(veg_shader_, camera, aspect, state);
+        set_common_uniforms(veg_shader_, camera, aspect, state, airless);
         set_shadow_uniforms(veg_shader_, camera, state.csm_shadows);
         veg_shader_.set_float("u_smooth_blend", 0.0f);
         veg_shader_.set_int("u_smooth_shading", 0);
@@ -155,7 +164,7 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
         // por distancia (encoge la altura entre 70 y 104 m → sin pop al
         // repoblar el disco alrededor de la cámara).
         grass_shader_.use();
-        set_common_uniforms(grass_shader_, camera, aspect, state);
+        set_common_uniforms(grass_shader_, camera, aspect, state, airless);
         set_shadow_uniforms(grass_shader_, camera, state.csm_shadows);
         grass_shader_.set_float("u_time", time_s);
         grass_shader_.set_float("u_grass_fade_start", 70.0f);
@@ -244,7 +253,7 @@ void SceneRenderer::set_shadow_uniforms(const render::Shader& shader,
 // completa, sin depth (el mundo se pinta encima). Siempre relleno, aunque el modo wireframe
 // esté activo — el cielo no es malla que inspeccionar.
 void SceneRenderer::draw_sky(const render::Camera& camera, float aspect,
-                             const ui::DebugState& state) {
+                             const ui::DebugState& state, float airless) {
     glDisable(GL_DEPTH_TEST);
     sky_shader_.use();
     const glm::mat4 view_rot = glm::mat4(glm::mat3(camera.view()));
@@ -252,6 +261,7 @@ void SceneRenderer::draw_sky(const render::Camera& camera, float aspect,
     sky_shader_.set_vec3("u_sun_dir", state.sun_dir());
     sky_shader_.set_vec3("u_camera_pos", camera.position);
     sky_shader_.set_float("u_fog_density", state.fog_density);
+    sky_shader_.set_float("u_airless", airless);
     glBindVertexArray(sky_vao_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);
@@ -267,7 +277,7 @@ void SceneRenderer::draw_water(World& world, const render::Camera& camera,
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_SRC1_COLOR);
     water_shader_.use();
-    set_common_uniforms(water_shader_, camera, aspect, state);
+    set_common_uniforms(water_shader_, camera, aspect, state, airless_of(&world));
     water_shader_.set_float("u_time", time_s);
     water_shader_.set_float("u_domain_half", world.data.config.size_m * 0.5f);
     // C4-W4: el oleaje viaja con la rosa de vientos. wind_dir_deg es DE dónde

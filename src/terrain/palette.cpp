@@ -1,7 +1,9 @@
 #include "terrain/palette.h"
 
 #include "terrain/mesher.h"
+#include "terrain/regolith_palette.h"
 #include "terrain/stand.h"
+#include "terrain/world_recipe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -127,6 +129,7 @@ glm::vec3 snow_aspect_tint(float sunny) {
 
 Palette::Palette(const TerrainData& data)
     : data_(&data),
+      barren_(!recipe_for(data.config.world).has_life),
       sea_level_(data.config.sea_level),
       snow_line_(data.snow_line_m > 0.0f ? data.snow_line_m
                                          : data.config.snow_line_m) {
@@ -301,6 +304,9 @@ glm::vec3 Palette::beach_sand(float y, float climate) const {
 glm::vec3 Palette::ground(Material m, float forest_density, float climate,
                           float y, float wx, float wz, float cx,
                           float cz) const {
+    if (barren_) {
+        return barren_ground(*data_, m, wx, wz);
+    }
     glm::vec3 c;
     if (m == Material::Grass || m == Material::Forest) {
         // Los claros del mosaico de rodales (terrain/stand.h) son pradera
@@ -606,6 +612,9 @@ glm::vec3 Palette::snow_face(glm::vec3 c, const FaceCtx& f) const {
 // empinada.
 glm::vec3 Palette::face(glm::vec3 base, Material m, glm::vec3 n, float y, float cx,
                         float cz, std::uint32_t id, float facet_m) const {
+    if (barren_) {
+        return barren_face(base, id);
+    }
     FaceCtx f;
     f.slope = glm::clamp(1.0f - n.y, 0.0f, 1.0f);
     f.sunny = sunny_of(n);

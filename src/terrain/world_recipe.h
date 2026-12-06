@@ -8,6 +8,12 @@
 
 namespace terrain {
 
+// Motor que produce el relieve de base.
+enum class ReliefEngine : std::uint8_t {
+    Lem,     // uplift + stream power (FastScape) y amplificación a la malla fina
+    Impacts, // bombardeo de impactos con degradación difusiva (terrain/impacts.h)
+};
+
 // Receta de un tipo de mundo: qué condiciones de contorno y qué procesos
 // aplica el pipeline único. El generador consulta la receta en vez de
 // preguntar por el tipo: un mundo nuevo es una fila nueva aquí más el motor
@@ -22,6 +28,20 @@ struct WorldRecipe {
     // queda en el borde EXTERIOR: el recorte visible corta crestas y valles
     // reales en vez de caer a cero en sus cuatro lados. 0 = sin margen.
     float sim_margin = 0.0f;
+    ReliefEngine relief = ReliefEngine::Lem;
+    // Agua líquida: erosión por gotas, hidrología (ríos y lagos) y lámina de
+    // agua en el render.
+    bool has_water = true;
+    // Atmósfera: precipitación, nieve, cielo con dispersión, bruma y nubes.
+    // Sin ella el cielo es negro, las sombras solo reciben el rebote del suelo
+    // y el sol llega sin enrojecer.
+    bool has_atmosphere = true;
+    // Vida: suelo, pradera, bosque, vegetación instanciada y césped. Sin ella
+    // la superficie es regolito, roca y derrubio (terrain/barren.h).
+    bool has_life = true;
+    // Altura del sol de la escena (grados): la luz horneada y la del render.
+    // 30 = kSunAltitudeDeg (generator.h), el sol canónico de la isla.
+    float sun_altitude_deg = 30.0f;
 };
 
 [[nodiscard]] constexpr WorldRecipe recipe_for(WorldKind kind) noexcept {
@@ -33,7 +53,12 @@ struct WorldRecipe {
         case WorldKind::Dunes:
             return {.has_ocean = false, .sim_margin = 0.25f};
         case WorldKind::Moon:
-            return {.has_ocean = false, .sim_margin = 0.25f};
+            // Sin agua, aire ni vida; el sol bajo de las fotos del Apolo
+            // (alunizajes con el sol a 10-20°) marca el relieve.
+            return {.has_ocean = false, .sim_margin = 0.0f,
+                    .relief = ReliefEngine::Impacts, .has_water = false,
+                    .has_atmosphere = false, .has_life = false,
+                    .sun_altitude_deg = 14.0f};
         case WorldKind::Volcano:
             return {.has_ocean = false, .sim_margin = 0.25f};
         case WorldKind::Mars:

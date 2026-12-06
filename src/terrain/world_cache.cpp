@@ -14,7 +14,7 @@ namespace terrain {
 namespace {
 
 constexpr std::uint32_t kMagic = 0x43575450; // "PTWC"
-constexpr std::uint32_t kVersion = 1;
+constexpr std::uint32_t kVersion = 2; // 2: albedo del regolito
 
 // Escritor/lector binario mínimo: escalares triviales y vectores de ellos.
 // El lector arrastra un flag de error en vez de lanzar.
@@ -116,6 +116,8 @@ void visit_fields(IO& io, Data& d) {
     io.vec(d.precipitation);
     io.pod(d.precip_res);
     io.vec(d.dryness);
+    io.vec(d.surface_albedo);
+    io.pod(d.albedo_res);
 }
 
 std::string config_key(const TerrainConfig& cfg) {

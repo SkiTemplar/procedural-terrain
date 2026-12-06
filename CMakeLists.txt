@@ -38,6 +38,8 @@ add_library(terrain_gen STATIC
         src/terrain/water_metrics.cpp
         src/terrain/water_surface.cpp
         src/terrain/world_cache.cpp
+        src/terrain/impacts.cpp
+        src/terrain/barren.cpp
         src/terrain/worlds/canyon.cpp
         src/terrain/worlds/dunes.cpp
         src/terrain/worlds/moon.cpp
@@ -68,6 +70,7 @@ add_executable(ProceduralTerrain
         src/render/shadow_map.cpp
         src/terrain/mesher.cpp
         src/terrain/palette.cpp
+        src/terrain/regolith_palette.cpp
         src/terrain/chunked_terrain.cpp
         src/terrain/faceted_mesh.cpp
         src/veg/models.cpp

@@ -63,7 +63,7 @@ private:
     void set_shadow_uniforms(const render::Shader& shader, const render::Camera& camera,
                              bool enabled) const;
     void draw_sky(const render::Camera& camera, float aspect,
-                  const ui::DebugState& state);
+                  const ui::DebugState& state, float airless);
     void draw_water(World& world, const render::Camera& camera, float aspect,
                     const ui::DebugState& state, float time_s);
 };

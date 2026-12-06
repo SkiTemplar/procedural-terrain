@@ -35,6 +35,7 @@ public:
 
 private:
     const TerrainData* data_;
+    bool barren_ = false; // mundo sin vida: paleta de regolito (regolith_palette.h)
     float sea_level_ = 0.0f;
     float snow_line_ = 0.0f; // nieve estacional de referencia
     float tree_line_ = 1.0f;

@@ -323,8 +323,12 @@ std::optional<render::Mesh> build_domain_plinth(const TerrainData& data) {
     // Profundidad del zócalo bajo el punto más bajo, en fracción del lado.
     constexpr float kPlinthDepthFrac = 0.04f;
     constexpr int kStep = 2; // celdas por tramo de pared
-    constexpr glm::vec3 kRockTop{0.42f, 0.36f, 0.30f};
-    constexpr glm::vec3 kRockDeep{0.20f, 0.17f, 0.15f};
+    // Sin vida no hay suelo ni óxidos pardos: brecha gris.
+    const bool barren = !recipe_for(data.config.world).has_life;
+    const glm::vec3 kRockTop =
+        barren ? glm::vec3{0.40f, 0.39f, 0.38f} : glm::vec3{0.42f, 0.36f, 0.30f};
+    const glm::vec3 kRockDeep =
+        barren ? glm::vec3{0.18f, 0.18f, 0.18f} : glm::vec3{0.20f, 0.17f, 0.15f};
     const Heightfield& hf = data.height;
     const int res = hf.resolution();
     const float lowest = *std::min_element(hf.data().begin(), hf.data().end());

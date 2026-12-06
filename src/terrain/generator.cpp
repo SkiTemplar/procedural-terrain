@@ -1,5 +1,6 @@
 #include "terrain/generator.h"
 
+#include "terrain/barren.h"
 #include "terrain/coast.h"
 #include "terrain/ecology.h"
 #include "terrain/erosion.h"
@@ -7,6 +8,7 @@
 #include "terrain/macro_priors.h"
 #include "terrain/noise.h"
 #include "terrain/world_recipe.h"
+#include "terrain/worlds/moon.h"
 
 #include <glm/glm.hpp>
 
@@ -1161,8 +1163,10 @@ void compute_lighting(TerrainData& data, const TerrainConfig& cfg) {
     });
     const float max_h = *std::max_element(lh.begin(), lh.end());
 
+    static_assert(WorldRecipe{}.sun_altitude_deg == kSunAltitudeDeg);
     const float sun_az = kSunAzimuthDeg * 3.14159265f / 180.0f;
-    const float sun_alt = kSunAltitudeDeg * 3.14159265f / 180.0f;
+    const float sun_alt =
+        recipe_for(cfg.world).sun_altitude_deg * 3.14159265f / 180.0f;
     const float sx = std::cos(sun_az); // dirección horizontal HACIA el sol
     const float sz = std::sin(sun_az);
     const float tan_alt = std::tan(sun_alt);
@@ -1326,10 +1330,18 @@ TerrainData generate(const TerrainConfig& cfg,
         }
     };
 
-    report("relieve (LEM)");
-    build_base_relief(data, noise, cfg);
-    report("erosion hidraulica");
-    erode(data.height, cfg);
+    const WorldRecipe recipe = recipe_for(cfg.world);
+    if (recipe.relief == ReliefEngine::Impacts) {
+        report("relieve (impactos)");
+        build_moon_relief(data, cfg);
+    } else {
+        report("relieve (LEM)");
+        build_base_relief(data, noise, cfg);
+    }
+    if (recipe.has_water) {
+        report("erosion hidraulica");
+        erode(data.height, cfg);
+    }
     report("erosion termica");
     // Resistencia por formación a resolución fina: la roca dura sostiene más
     // pendiente que la blanda y su derrubio traba a más ángulo de reposo.
@@ -1344,24 +1356,31 @@ TerrainData generate(const TerrainConfig& cfg,
     for (float& c : rock_crit) {
         c *= cfg.talus_slope; // de factor relativo a tan crítica absoluta
     }
-    smooth_peaks(data.height, 2, 1.2f);
-    sharpen_crags(data.height, noise);
+    // Agujas y estratos son retoques del relieve del LEM; el de impactos sale
+    // ya con su forma final.
+    if (recipe.relief == ReliefEngine::Lem) {
+        smooth_peaks(data.height, 2, 1.2f);
+        sharpen_crags(data.height, noise);
+    }
     // Recorta las agujas de un vértice que dejan el LEM/sharpen (feedback
     // 2026-07-08 "vértices extra"): >6 m sobre TODAS las vecinas = artefacto.
     clamp_spikes(data.height, 6.0f);
-    const WorldRecipe recipe = recipe_for(cfg.world);
     if (recipe.has_ocean) {
         report("costa");
         shape_coast(data, cfg);
     }
     report("hidrologia");
-    data.hydrology = compute_hydrology(data.height, cfg, noise);
+    data.hydrology = recipe.has_water ? compute_hydrology(data.height, cfg, noise)
+                                      : dry_hydrology(data.height.data().size());
     // Desprendimientos con la red de agua ya hecha: lo que cae a un río, a un
     // lago o a la batida del oleaje se lo lleva el agua (no hay presas de
     // canchal) y la lámina calculada sigue siendo válida.
-    report("desprendimientos");
+    // El relieve de impactos no tiene paredes de roca coherente: es brecha y
+    // regolito suelto, que la térmica ya deja en su ángulo de reposo.
     std::vector<float> talus_m;
-    if (rock_crit.size() == data.height.data().size()) {
+    if (recipe.relief == ReliefEngine::Lem
+        && rock_crit.size() == data.height.data().size()) {
+        report("desprendimientos");
         RockfallResult fall = rockfall_talus(data.height, rock_crit, repose,
                                              data.hydrology.water_level, cfg.sea_level);
         data.rockfall_stats = fall.stats;
@@ -1396,10 +1415,18 @@ TerrainData generate(const TerrainConfig& cfg,
     compute_lighting(data, cfg);
     report("clima");
     data.precip_res = std::min(cfg.resolution, 1024);
-    data.precipitation = orographic_precipitation(data.height, cfg.sea_level,
-                                                  data.wind, data.precip_res);
+    const size_t precip_cells =
+        static_cast<size_t>(data.precip_res) * static_cast<size_t>(data.precip_res);
+    data.precipitation = recipe.has_atmosphere
+        ? orographic_precipitation(data.height, cfg.sea_level, data.wind, data.precip_res)
+        : std::vector<float>(precip_cells, 0.0f);
     report("materiales");
-    classify_materials(data, noise, coast, talus_m);
+    if (recipe.has_life) {
+        classify_materials(data, noise, coast, talus_m);
+    } else {
+        classify_barren_materials(data, talus_m);
+        data.dryness.assign(precip_cells, 1.0f);
+    }
     data.wave_energy = std::move(coast.wave_energy);
 
     return data;

@@ -56,7 +56,7 @@ float cloud_cover_at(vec2 xz, int octaves) {
 // Radiancia (rgb) y opacidad (a) de la capa en la dirección dir.
 vec4 cloud_layer(vec3 dir) {
     float above = kCloudBaseM - u_camera_pos.y;
-    if (dir.y <= 0.01 || above <= 0.0) {
+    if (dir.y <= 0.01 || above <= 0.0 || u_airless > 0.5) {
         return vec4(0.0);
     }
     float t = above / dir.y;
@@ -79,7 +79,7 @@ vec4 cloud_layer(vec3 dir) {
 
 // Fracción de sol que llega a pos tras la capa de nubes (1 = cielo despejado).
 float cloud_shadow(vec3 pos) {
-    if (u_sun_dir.y <= 0.05) {
+    if (u_sun_dir.y <= 0.05 || u_airless > 0.5) {
         return 1.0;
     }
     vec2 xz = pos.xz + u_sun_dir.xz * ((kCloudBaseM - pos.y) / u_sun_dir.y);

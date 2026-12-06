@@ -1,0 +1,8 @@
+# Tomas de la luna (presets/luna.json, seed 2): x z yaw pitch alt.
+# Sol bajo (14°) desde el suroeste: las tomas miran de través al sol.
+aerea         4500  4500 -135 -20 1200
+borde         1836 -1777  100  -8    3
+crater_joven -1337  3275  -90 -14    2
+ras_suelo     2500  3500  -90  -8    2
+llanura          0  2500  -45  -6    2
+diorama       7500  7500 -135 -22 2500
