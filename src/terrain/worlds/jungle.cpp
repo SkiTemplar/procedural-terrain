@@ -1,12 +1,381 @@
-// Mundo «selva»: llanura tropical: río con meandros, humedal y selva.
-// Pendiente de motor propio: de momento hereda los priors de la cordillera.
+// Mundo Â«selvaÂ»: recorte de 10Ã—10 km de llanura amazÃ³nica. Un rÃ­o grande que
+// entra por un borde con el caudal de su cuenca exterior migra durante miles
+// de aÃ±os con un modelo de meandros por curvatura (terrain/meander.h) y su
+// historia construye la llanura (terrain/floodplain.h): barras de punta con
+// crestas de acreciÃ³n, meandros abandonados, diques y bajÃ­os. A un lado queda
+// tierra firme: una terraza antigua de poco levantamiento que el LEM
+// disecciona con sus arroyos y que el rÃ­o socava donde la alcanza.
 
-#include "terrain/macro_priors.h"
+#include "terrain/worlds/jungle.h"
+
+#include "terrain/hydraulic_geometry.h"
+#include "terrain/lem.h"
+
+#include <algorithm>
+#include <cmath>
+#include <queue>
+#include <numeric>
 
 namespace terrain {
 
+namespace {
+
+// Cuenca exterior del rÃ­o (mÂ² equivalentes de la geometrÃ­a hidrÃ¡ulica): con
+// la lluvia y la crecida de hydraulic_geometry.h da un cauce lleno de ~5000
+// mÂ³/s y unos 300 m de anchura, un Ucayali o un MaraÃ±Ã³n medio.
+constexpr float kExteriorBasinM2 = 1.0e10f;
+// Pendiente del valle (Ucayali: ~10 cm/km).
+constexpr float kValleySlope = 1.0e-4f;
+// Cota de cauce lleno a la salida del dominio simulado sobre el nivel de base
+// del recorte: deja el lecho de los meandros abandonados por encima de Ã©l.
+constexpr float kBankfullAtOutletM = 15.0f;
+// BajÃ­o de partida: la llanura que el cinturÃ³n de meandros aÃºn no ha
+// retrabajado queda esto bajo cauce lleno.
+constexpr float kBackswampDepthM = 3.0f;
+// El eje se simula mÃ¡s allÃ¡ del dominio para que sus extremos fijos (que
+// acumulan meandros contra un punto inmÃ³vil) queden lejos de la ventana.
+constexpr float kAxisExtensionM = 10000.0f;
+constexpr float kAxisSpacingM = 100.0f;
+// PerturbaciÃ³n del eje inicial (fracciÃ³n de la anchura).
+constexpr float kInitialWiggle = 0.05f;
+// PosiciÃ³n del cauce inicial y de la terraza a travÃ©s del valle (m desde el
+// centro; la terraza, del lado de la seed) y oscilaciÃ³n por seed.
+constexpr float kChannelOffsetM = -600.0f;
+constexpr float kTerraceEdgeM = 2300.0f;
+constexpr float kFarTerraceEdgeM = 6800.0f;
+constexpr float kPortJitterM = 400.0f;
+constexpr float kTerraceRampM = 350.0f;
+constexpr float kTerraceWarpKm = 0.9f;
+// LEM de la terraza en una rejilla de como mucho este lado: su relieve de
+// decenas de metros se resuelve de sobra con celdas de ~30 m.
+constexpr int kTerraceLemRes = 512;
+// Heterogeneidad de la orilla (Â±) y su escala; desprendimientos de orilla.
+constexpr float kBankHeterogeneity = 0.25f;
+constexpr float kBankHeterogeneityKm = 1.5f;
+constexpr float kDisturbanceMYr = 3.0f;
+constexpr float kDisturbanceKm = 1.0f;
+constexpr float kDisturbanceYr = 60.0f;
+// Edad de la llanura anterior a la historia simulada y de la terraza.
+constexpr float kPreHistoryYr = 3000.0f;
+constexpr float kTerraceAgeYr = 1.0e9f;
+constexpr float kTerraceMinM = 1.0f;     // relieve del LEM que ya es terraza
+constexpr float kAlluviumLithology = 0.7f;
+
+float seed_scalar(const Noise& noise, float a, float b) {
+    return std::clamp(noise.fbm(glm::vec3{a, 0.0f, b}, 1) * 1.6f, -1.0f, 1.0f);
+}
+
+std::size_t index(int x, int z, int res) {
+    return static_cast<std::size_t>(z) * static_cast<std::size_t>(res) + static_cast<std::size_t>(x);
+}
+
+struct Frame {
+    int sres = 0;
+    int margin = 0;
+    floodplain::Grid grid;
+    glm::vec2 down{1.0f, 0.0f};
+    glm::vec2 across{0.0f, 1.0f};
+    float side = 1.0f;          // lado de la terraza visible (signo de `across`)
+    float channel_v = 0.0f;     // posiciÃ³n inicial del cauce a travÃ©s del valle
+    float terrace_v = 0.0f;     // borde de la terraza visible (|v|)
+    float half_axis_m = 0.0f;   // semilongitud del eje simulado
+};
+
+Frame make_frame(const PriorsContext& ctx) {
+    Frame f;
+    f.margin = std::max(
+        1, static_cast<int>(std::lround(ctx.margin_frac * static_cast<float>(ctx.macro_res - 1))));
+    f.sres = ctx.macro_res + 2 * f.margin;
+    const float origin = -0.5f * ctx.cfg.size_m - static_cast<float>(f.margin) * ctx.macro_cell;
+    f.grid = {f.sres, ctx.macro_cell, glm::vec2{origin}};
+    // El valle corre a lo largo del eje del recorte mÃ¡s prÃ³ximo al rumbo
+    // regional: el rÃ­o entra y sale por bordes opuestos.
+    f.down = std::abs(ctx.axis.x) >= std::abs(ctx.axis.y)
+               ? glm::vec2{ctx.axis.x >= 0.0f ? 1.0f : -1.0f, 0.0f}
+               : glm::vec2{0.0f, ctx.axis.y >= 0.0f ? 1.0f : -1.0f};
+    f.across = {-f.down.y, f.down.x};
+    f.side = seed_scalar(ctx.noise, 31.7f, -2.9f) >= 0.0f ? 1.0f : -1.0f;
+    f.channel_v = f.side * (kChannelOffsetM + kPortJitterM * seed_scalar(ctx.noise, -6.1f, 44.3f));
+    f.terrace_v = kTerraceEdgeM + kPortJitterM * seed_scalar(ctx.noise, 12.2f, 8.8f);
+    f.half_axis_m = 0.5f * static_cast<float>(f.sres - 1) * ctx.macro_cell + kAxisExtensionM;
+    return f;
+}
+
+// Levantamiento de la tierra firme: las dos terrazas que encajan el valle (la
+// visible y otra en el margen) con un borde combado por un ruido de baja
+// frecuencia; amplitud modulada para que no sea una mesa uniforme.
+std::vector<float> terrace_uplift(const PriorsContext& ctx, const Frame& f, int lres) {
+    const float extent = static_cast<float>(f.sres - 1) * ctx.macro_cell;
+    const float cell = extent / static_cast<float>(lres - 1);
+    std::vector<float> u(static_cast<std::size_t>(lres) * static_cast<std::size_t>(lres));
+    for (int z = 0; z < lres; ++z) {
+        for (int x = 0; x < lres; ++x) {
+            const glm::vec2 p = f.grid.origin + cell * glm::vec2{static_cast<float>(x),
+                                                                 static_cast<float>(z)};
+            const glm::vec3 pw = ctx.noise.warp(glm::vec3{p.x / 1000.0f, 0.0f, p.y / 1000.0f},
+                                                kTerraceWarpKm, 0.2f);
+            const float v = f.side * glm::dot(glm::vec2{pw.x, pw.z} * 1000.0f, f.across);
+            const float near = std::clamp((v - f.terrace_v) / kTerraceRampM, 0.0f, 1.0f);
+            const float far = std::clamp((-v - kFarTerraceEdgeM) / kTerraceRampM, 0.0f, 1.0f);
+            const float amp =
+                0.75f + 0.25f * ctx.noise.fbm(glm::vec3{p.x / 3000.0f, 5.3f, p.y / 3000.0f}, 2);
+            u[index(x, z, lres)] = std::max(near, far) * amp;
+        }
+    }
+    return u;
+}
+
+// Muestreo bicÃºbico de un campo de la rejilla del LEM en la simulada.
+std::vector<float> to_sim_grid(const std::vector<float>& field, int lres, int sres) {
+    std::vector<float> out(static_cast<std::size_t>(sres) * static_cast<std::size_t>(sres), 0.0f);
+    if (field.size() != static_cast<std::size_t>(lres) * static_cast<std::size_t>(lres)) {
+        return out;
+    }
+    const float k = static_cast<float>(lres - 1) / static_cast<float>(sres - 1);
+    for (int z = 0; z < sres; ++z) {
+        for (int x = 0; x < sres; ++x) {
+            out[index(x, z, sres)] =
+                sample_bicubic(field, lres, static_cast<float>(x) * k, static_cast<float>(z) * k);
+        }
+    }
+    return out;
+}
+
+struct Terrace {
+    std::vector<float> relief;
+    std::vector<float> denudation;
+    std::vector<float> alluvium;
+};
+
+Terrace terrace_relief(const PriorsContext& ctx, const Frame& f) {
+    const int lres = std::min(f.sres, kTerraceLemRes);
+    const float cell = static_cast<float>(f.sres - 1) * ctx.macro_cell / static_cast<float>(lres - 1);
+    LemStats stats;
+    const std::vector<float> h =
+        run_lem(terrace_uplift(ctx, f, lres), {}, lres, cell, 2.0f * ctx.cfg.mountain_height_m,
+                150, {0.0f, 0.0f}, {}, &stats, /*closed_border=*/true);
+    Terrace t{to_sim_grid(h, lres, f.sres), to_sim_grid(stats.denudation, lres, f.sres),
+              to_sim_grid(stats.alluvium_m, lres, f.sres)};
+    for (float& r : t.relief) {
+        r = std::max(r, 0.0f);
+    }
+    return t;
+}
+
+meander::Params river_params() {
+    const float q = hydraulics::bankfull_discharge_m3s(kExteriorBasinM2);
+    meander::Params p;
+    p.width_m = hydraulics::bankfull_width_m(q, kValleySlope);
+    p.decay_length_m = 1.5f * p.width_m;
+    p.cutoff_distance_m = 1.2f * p.width_m;
+    p.cutoff_min_arc_m = 5.0f * p.width_m;
+    p.node_spacing_m = kAxisSpacingM;
+    return p;
+}
+
+meander::Channel initial_channel(const PriorsContext& ctx, const Frame& f, float width_m) {
+    meander::Channel ch;
+    const int n = static_cast<int>(2.0f * f.half_axis_m / kAxisSpacingM);
+    for (int i = 0; i <= n; ++i) {
+        const float u = -f.half_axis_m + static_cast<float>(i) * kAxisSpacingM;
+        const float wiggle = kInitialWiggle * width_m
+                           * ctx.noise.fbm(glm::vec3{u / 700.0f, 17.3f, 2.1f}, 3);
+        ch.axis.push_back(f.down * u + f.across * (f.channel_v + wiggle));
+    }
+    return ch;
+}
+
+floodplain::Result run_history(const PriorsContext& ctx, const Frame& f, const meander::Params& mp,
+                               const floodplain::Valley& valley, std::vector<float> z0) {
+    const Noise& noise = ctx.noise;
+    const floodplain::Heterogeneity hetero = [&noise](glm::vec2 p) {
+        const glm::vec3 q{p.x / (1000.0f * kBankHeterogeneityKm), 3.7f,
+                          p.y / (1000.0f * kBankHeterogeneityKm)};
+        return 1.0f + kBankHeterogeneity * noise.fbm(q, 2);
+    };
+    const meander::BankDisturbance disturb = [&noise](glm::vec2 p, float t) {
+        const glm::vec3 q{p.x / (1000.0f * kDisturbanceKm), t / kDisturbanceYr,
+                          p.y / (1000.0f * kDisturbanceKm)};
+        return kDisturbanceMYr * noise.fbm(q, 2);
+    };
+    floodplain::Params fp;
+    fp.seed = ctx.cfg.seed;
+    return floodplain::simulate(f.grid, std::move(z0), valley, fp,
+                                initial_channel(ctx, f, mp.width_m), mp, hetero, disturb);
+}
+
+} // namespace
+
+JungleBuild build_jungle(const PriorsContext& ctx) {
+    const Frame f = make_frame(ctx);
+    const meander::Params mp = river_params();
+    floodplain::Valley valley;
+    valley.down = f.down;
+    valley.inlet = -f.down * f.half_axis_m;
+    valley.slope = kValleySlope;
+    valley.bankfull_at_inlet_m = kBankfullAtOutletM + kValleySlope * 2.0f * f.half_axis_m;
+
+    Terrace terrace = terrace_relief(ctx, f);
+    std::vector<float> z0(terrace.relief.size());
+    for (std::size_t i = 0; i < z0.size(); ++i) {
+        const glm::vec2 p = f.grid.origin + f.grid.cell_m * glm::vec2{
+            static_cast<float>(i % static_cast<std::size_t>(f.sres)),
+            static_cast<float>(i / static_cast<std::size_t>(f.sres))};
+        z0[i] = valley.bankfull(p) - kBackswampDepthM + terrace.relief[i];
+    }
+
+    JungleBuild b;
+    b.sres = f.sres;
+    b.margin = f.margin;
+    b.width_m = mp.width_m;
+    b.history = run_history(ctx, f, mp, valley, std::move(z0));
+    const floodplain::Result& h = b.history;
+    const std::size_t n = h.z.size();
+    b.surface_age_yr.resize(n);
+    b.alluvium_m.resize(n);
+    b.denudation.assign(n, 0.0f);
+    const floodplain::Params fp;
+    for (std::size_t i = 0; i < n; ++i) {
+        const bool firm = h.born_yr[i] < 0.0f && terrace.relief[i] > kTerraceMinM;
+        const glm::vec2 p = f.grid.origin + f.grid.cell_m * glm::vec2{
+            static_cast<float>(i % static_cast<std::size_t>(f.sres)),
+            static_cast<float>(i / static_cast<std::size_t>(f.sres))};
+        if (firm) {
+            b.surface_age_yr[i] = kTerraceAgeYr;
+            b.alluvium_m[i] = std::max(terrace.alluvium[i], 0.0f);
+            b.denudation[i] = terrace.denudation[i];
+            continue;
+        }
+        b.surface_age_yr[i] = h.born_yr[i] < 0.0f ? h.end_yr + kPreHistoryYr : h.end_yr - h.born_yr[i];
+        // Espesor del depÃ³sito fluvial sobre el lecho del eje.
+        b.alluvium_m[i] = std::max(h.z[i] - (valley.bankfull(p) - fp.thalweg_depth_m), 0.0f);
+    }
+    b.drainage = river_drainage(h.z, f.sres, f.grid, h.axis, kExteriorBasinM2);
+    return b;
+}
+
+// Red de drenaje del relieve final en la rejilla simulada. El cauce activo
+// es la ruta de drenaje del río: sobre una llanura casi plana el árbol D8 de
+// un priority-flood no distingue el cauce de su entorno, así que la
+// receptora de cada celda del eje es la siguiente del eje y el aporte exterior
+// entra por la primera. El resto de la rejilla drena por priority-flood hacia
+// la celda por la que sale el cauce (el resto del borde es cerrado).
+JungleDrainage river_drainage(const std::vector<float>& z, int sres, const floodplain::Grid& grid,
+                              const std::vector<glm::vec2>& axis, float inflow_m2) {
+    const auto inside = [&](glm::ivec2 c) {
+        return c.x >= 0 && c.y >= 0 && c.x < sres && c.y < sres;
+    };
+    // Celdas del eje en orden de flujo (muestreo a media celda).
+    std::vector<std::uint32_t> chain;
+    const auto visit = [&](glm::vec2 p) {
+        const glm::vec2 g = (p - grid.origin) / grid.cell_m;
+        const glm::ivec2 c{static_cast<int>(std::lround(g.x)), static_cast<int>(std::lround(g.y))};
+        if (!inside(c)) {
+            return;
+        }
+        const auto i = static_cast<std::uint32_t>(index(c.x, c.y, sres));
+        if (chain.empty() || chain.back() != i) {
+            chain.push_back(i);
+        }
+    };
+    for (std::size_t k = 0; k + 1 < axis.size(); ++k) {
+        const glm::vec2 d = axis[k + 1] - axis[k];
+        const int steps = std::max(1, static_cast<int>(std::ceil(2.0f * glm::length(d) / grid.cell_m)));
+        for (int s = 0; s < steps; ++s) {
+            visit(axis[k] + d * (static_cast<float>(s) / static_cast<float>(steps)));
+        }
+    }
+    if (!axis.empty()) visit(axis.back());
+    const std::size_t n = z.size();
+    JungleDrainage out;
+    out.receiver.resize(n);
+    std::iota(out.receiver.begin(), out.receiver.end(), 0u);
+    out.area_m2.assign(n, grid.cell_m * grid.cell_m);
+    if (chain.empty()) {
+        return out;
+    }
+    struct Item {
+        float h;
+        std::uint32_t i;
+        bool operator>(const Item& o) const { return h > o.h || (h == o.h && i > o.i); }
+    };
+    std::priority_queue<Item, std::vector<Item>, std::greater<>> open;
+    std::vector<std::uint8_t> done(n, 0);
+    const std::uint32_t exit = chain.back();
+    for (const auto i : chain) {
+        if (!done[i]) open.push({z[i], i});
+        done[i] = 1;
+    }
+    while (!open.empty()) {
+        const Item c = open.top();
+        open.pop();
+        const int cx = static_cast<int>(c.i % static_cast<std::uint32_t>(sres));
+        const int cz = static_cast<int>(c.i / static_cast<std::uint32_t>(sres));
+        for (int dz = -1; dz <= 1; ++dz) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                const glm::ivec2 nb{cx + dx, cz + dz};
+                if ((dx == 0 && dz == 0) || !inside(nb)) {
+                    continue;
+                }
+                const auto j = static_cast<std::uint32_t>(index(nb.x, nb.y, sres));
+                if (done[j]) {
+                    continue;
+                }
+                done[j] = 1;
+                out.receiver[j] = c.i;
+                open.push({std::max(z[j], c.h), j});
+            }
+        }
+    }
+    // La última aparición de una celda en el eje manda: su receptora tiene
+    // siempre un índice de eje mayor, así que no hay ciclos.
+    for (std::size_t k = 0; k + 1 < chain.size(); ++k) {
+        out.receiver[chain[k]] = chain[k + 1];
+    }
+    out.receiver[exit] = exit;
+    out.area_m2[chain.front()] += inflow_m2;
+    // Acumulación por orden topológico (Kahn): el eje reordena el árbol.
+    std::vector<std::uint32_t> donors(n, 0);
+    for (std::uint32_t i = 0; i < n; ++i) {
+        if (out.receiver[i] != i) {
+            ++donors[out.receiver[i]];
+        }
+    }
+    std::vector<std::uint32_t> ready;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        if (donors[i] == 0) {
+            ready.push_back(i);
+        }
+    }
+    while (!ready.empty()) {
+        const std::uint32_t i = ready.back();
+        ready.pop_back();
+        const std::uint32_t r = out.receiver[i];
+        if (r == i) {
+            continue;
+        }
+        out.area_m2[r] += out.area_m2[i];
+        if (--donors[r] == 0) {
+            ready.push_back(r);
+        }
+    }
+    return out;
+}
+
 MacroPriors jungle_priors(const PriorsContext& ctx) {
-    return priors::inland(ctx);
+    JungleBuild b = build_jungle(ctx);
+    MacroPriors p;
+    p.res = b.sres;
+    p.margin = b.margin;
+    p.cliff.assign(static_cast<std::size_t>(ctx.macro_res) * ctx.macro_res, 0.0f);
+    p.lithology.assign(b.history.z.size(), kAlluviumLithology);
+    p.surface_age_yr = std::move(b.surface_age_yr);
+    p.relief_stats.alluvium_m = std::move(b.alluvium_m);
+    p.relief_stats.denudation = std::move(b.denudation);
+    p.relief_stats.drainage_m2 = std::move(b.drainage.area_m2);
+    p.relief_stats.receiver = std::move(b.drainage.receiver);
+    p.relief = std::move(b.history.z);
+    return p;
 }
 
 } // namespace terrain

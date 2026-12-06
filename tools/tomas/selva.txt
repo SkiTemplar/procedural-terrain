@@ -1,0 +1,7 @@
+# Tomas de la selva (presets/selva.json): nombre x z yaw pitch alt.
+# yaw 0 = +x (este), 90 = +z (sur), -90 = -z (norte).
+cenital         0     0   90 -85 6500
+oblicua     -4200  3800  -40 -22  700
+rio_ras     -1000  1000    0  -4   12
+orilla       1500 -1500  -45  -8   25
+diorama      7500  7500 -135 -24 2600

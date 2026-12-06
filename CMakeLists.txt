@@ -59,6 +59,8 @@ add_library(terrain_gen STATIC
         src/terrain/volcano_history.cpp
         src/terrain/worlds/mars.cpp
         src/terrain/worlds/jungle.cpp
+        src/terrain/meander.cpp
+        src/terrain/floodplain.cpp
         src/terrain/worlds/fjord.cpp
 )
 target_include_directories(terrain_gen PUBLIC src)
