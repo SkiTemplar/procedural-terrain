@@ -32,6 +32,9 @@ constexpr float kWarpFreq = 0.35f;
 constexpr float kRockDitherWaveM = 50.0f;
 constexpr float kRockDitherMinCells = 8.0f;
 constexpr float kRockDitherAmp = 0.6f;
+// Margen (m) a cada lado del eje del río alóctono en el que su corriente se
+// lleva el derrubio de las laderas (keep_trunk_clear).
+constexpr float kTrunkBankM = 30.0f;
 
 float smoothstep(float edge0, float edge1, float x) {
     const float t = glm::clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
@@ -566,7 +569,6 @@ void build_base_relief(TerrainData& data, const Noise& noise, const TerrainConfi
         data.border_sealed = window_sealed_border(data.lem_stats.receiver, priors.res,
                                                   priors.margin, macro_res);
     }
-    data.lem_stats.drainage_m2 = {};
     data.lem_stats.receiver = {};
     data.strata = strata_to_world(priors.lem.strata, priors.uplift, uplift_total_m, datum,
                                   priors.res, priors.margin, macro_res);
@@ -579,6 +581,7 @@ void build_base_relief(TerrainData& data, const Noise& noise, const TerrainConfi
         data.lem_stats.alluvium_m = crop(data.lem_stats.alluvium_m);
         data.lem_stats.rain = crop(data.lem_stats.rain);
         data.lem_stats.denudation = crop(data.lem_stats.denudation);
+        data.lem_stats.drainage_m2 = crop(data.lem_stats.drainage_m2);
     }
     // La litología pasa al TerrainData: la paleta del render tiñe la roca por
     // formación REAL (la misma que el LEM talló), no por un ruido inventado.
@@ -1351,6 +1354,9 @@ TerrainData generate(const TerrainConfig& cfg,
 
     report("relieve (LEM)");
     build_base_relief(data, noise, cfg);
+    const WorldRecipe recipe = recipe_for(cfg.world);
+    const std::vector<float> lem_relief =
+        recipe.exterior_inflow ? data.height.data() : std::vector<float>{};
     report("erosion hidraulica");
     erode(data.height, cfg);
     report("erosion termica");
@@ -1374,7 +1380,6 @@ TerrainData generate(const TerrainConfig& cfg,
     for (float& c : rock_crit) {
         c *= cfg.talus_slope; // de factor relativo a tan crítica absoluta
     }
-    const WorldRecipe recipe = recipe_for(cfg.world);
     smooth_peaks(data.height, 2, 1.2f);
     if (recipe.crag_terraces) {
         sharpen_crags(data.height, noise);
@@ -1382,6 +1387,11 @@ TerrainData generate(const TerrainConfig& cfg,
     // Recorta las agujas de un vértice que dejan el LEM/sharpen (feedback
     // 2026-07-08 "vértices extra"): >6 m sobre TODAS las vecinas = artefacto.
     clamp_spikes(data.height, 6.0f);
+    if (recipe.exterior_inflow) {
+        keep_trunk_clear(data.height, lem_relief, data.lem_stats.drainage_m2, data.inflow_m2,
+                         data.litho_res, kTrunkBankM);
+    }
+    data.lem_stats.drainage_m2 = {};
     if (recipe.has_ocean) {
         report("costa");
         shape_coast(data, cfg);

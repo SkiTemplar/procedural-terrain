@@ -48,6 +48,12 @@ constexpr float kAridBareLo = 0.35f;
 constexpr float kAridBareHi = 0.75f;
 constexpr float kAridSoilMax = 0.75f;
 constexpr float kAridSoilShade = 0.92f;
+// Precipitación anual (mm) entre la que el clima pasa de árido (suelo visible
+// en todas partes) a subhúmedo, y sombra de suelo que da un bosque abierto
+// (sabina y pino piñonero: copas separadas).
+constexpr float kAridPrecipLo = 300.0f;
+constexpr float kAridPrecipHi = 900.0f;
+constexpr float kAridCanopyCover = 0.15f;
 
 // Estratos de roca SIN coherencia global (auditoría 2026-07-09): antes un seno
 // puro de la cota en fase global pintaba las MISMAS bandas horizontales a las
@@ -344,9 +350,13 @@ glm::vec3 Palette::ground(Material m, float forest_density, float climate,
         c = glm::mix(c, glm::vec3{0.62f, 0.55f, 0.31f}, dryness);
         if (!data_->strata.empty()) {
             // Suelo árido sobre la serie: la cubierta rala deja ver el
-            // regolito, que tiene el color de su roca madre.
-            const float bare = glm::smoothstep(kAridBareLo, kAridBareHi, deficit)
-                             * (1.0f - forest_density);
+            // regolito, que tiene el color de su roca madre. Cuánto se ve lo
+            // decide el déficit local y, sobre todo, el clima: con 250 mm al
+            // año hasta la ladera más regada es estepa, no prado.
+            const float arid = 1.0f - glm::smoothstep(kAridPrecipLo, kAridPrecipHi,
+                                                      data_->config.mean_precip_mm);
+            const float bare = std::max(glm::smoothstep(kAridBareLo, kAridBareHi, deficit), arid)
+                             * (1.0f - kAridCanopyCover * forest_density);
             c = glm::mix(c, rock_base(y, climate, cx, cz) * kAridSoilShade, kAridSoilMax * bare);
         }
     } else if (m == Material::Sand) {

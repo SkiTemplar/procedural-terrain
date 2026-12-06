@@ -150,6 +150,40 @@ CropBoundary crop_boundary_fine(const std::vector<float>& macro_inflow_m2,
     return boundary;
 }
 
+void keep_trunk_clear(Heightfield& hf, const std::vector<float>& before,
+                      const std::vector<float>& macro_drainage_m2,
+                      const std::vector<float>& macro_inflow_m2, int macro_res, float bank_m) {
+    const std::size_t macro_n =
+        static_cast<std::size_t>(macro_res) * static_cast<std::size_t>(macro_res);
+    if (macro_res < 2 || before.size() != hf.data().size()
+        || macro_drainage_m2.size() != macro_n || macro_inflow_m2.size() != macro_n) {
+        return;
+    }
+    const float trunk_m2 =
+        0.5f * *std::max_element(macro_inflow_m2.begin(), macro_inflow_m2.end());
+    if (trunk_m2 <= 0.0f) {
+        return;
+    }
+    const int res = hf.resolution();
+    const float scale = static_cast<float>(res - 1) / static_cast<float>(macro_res - 1);
+    const int reach = static_cast<int>(std::ceil(0.5f * scale + bank_m / hf.cell_size()));
+    for (int mz = 0; mz < macro_res; ++mz) {
+        for (int mx = 0; mx < macro_res; ++mx) {
+            if (macro_drainage_m2[grid_index(mx, mz, macro_res)] < trunk_m2) {
+                continue;
+            }
+            const int fx = static_cast<int>(std::lround(static_cast<float>(mx) * scale));
+            const int fz = static_cast<int>(std::lround(static_cast<float>(mz) * scale));
+            for (int z = std::max(fz - reach, 0); z <= std::min(fz + reach, res - 1); ++z) {
+                for (int x = std::max(fx - reach, 0); x <= std::min(fx + reach, res - 1); ++x) {
+                    const std::size_t i = grid_index(x, z, res);
+                    hf.data()[i] = std::min(hf.data()[i], before[i]);
+                }
+            }
+        }
+    }
+}
+
 Stratigraphy strata_to_world(const Stratigraphy& lem_strata, const std::vector<float>& uplift,
                              float uplift_total_m, float datum_m, int sres, int margin,
                              int res) {

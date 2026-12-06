@@ -35,6 +35,16 @@ class Heightfield;
                                               const std::vector<std::uint8_t>& macro_sealed,
                                               int macro_res, const Heightfield& hf);
 
+// El río alóctono se lleva el derrubio que le echan las laderas: en su cauce
+// (celdas donde el área drenada del LEM, grid macro_res², alcanza la mitad
+// del aporte exterior, más un margen de `bank_m`) la cota no sube sobre la de
+// `before` (el relieve antes de la erosión de gotas y la térmica). Sin esto,
+// los conos de derrubio de las paredes represaban el fondo del cañón en una
+// ristra de lagos que un río de miles de m³/s no tendría.
+void keep_trunk_clear(Heightfield& hf, const std::vector<float>& before,
+                      const std::vector<float>& macro_drainage_m2,
+                      const std::vector<float>& macro_inflow_m2, int macro_res, float bank_m);
+
 // Serie del LEM (techo en el marco del relieve inicial, grid simulado) en
 // cotas reales del mundo y en la ventana visible: el techo sube con el uplift
 // acumulado de su celda y se refiere a la cota `datum` del nivel de base.

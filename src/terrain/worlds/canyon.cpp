@@ -42,17 +42,26 @@ constexpr float kTopAboveSurfaceM = 20.0f;
 constexpr float kDipTan = 0.005f;
 constexpr float kFoldAmpM = 15.0f;
 constexpr float kFoldFreqPerKm = 0.17f;
-// Cuenca exterior del río alóctono (m²): la equivalente en lluvia de
-// fachada húmeda (hydraulic_geometry.h) del Colorado en Moab, ~220 m³/s de
-// caudal medio frente a la lluvia local de 200-300 mm, que no daría ni un
-// arroyo permanente.
-constexpr float kExteriorBasinM2 = 6.0e9f;
+// Cuenca exterior del río alóctono (m²), en área equivalente de la geometría
+// hidráulica (hydraulic_geometry.h: lluvia de fachada húmeda y crecida de
+// cauce lleno 15 veces la media). El Colorado en Moab lleva ~220 m³/s de
+// media, pero es un río de deshielo: su crecida ordinaria ronda 7 veces la
+// media, así que su cauce lleno equivale a la mitad de su área de caudal
+// medio (~6·10⁹ m²). La lluvia local de 200-300 mm no daría ni un arroyo
+// permanente: sin este aporte no hay cañón.
+constexpr float kExteriorBasinM2 = 3.0e9f;
 // Concavidad física de los ríos maduros (Flint: θ ≈ 0.45-0.5). La 0.22 de la
 // isla la exagera para sostener cumbres; aquí un río de cuenca enorme tiene
-// que quedar casi plano en el fondo del cañón.
-constexpr float kRiverConcavity = 0.45f;
-// Erodibilidad relativa a la calibrada (escorrentía local escasa).
-constexpr float kAridErodibility = 0.5f;
+// que quedar casi plano en el fondo del cañón y los cauces con cuenca
+// avanzan mucho más deprisa que las paredes sin ella.
+constexpr float kRiverConcavity = 0.5f;
+// Erodibilidad relativa a la calibrada: fija cuánto del levantamiento ha
+// consumido la red. Con 0.5 la disección quedaba en una franja estrecha junto
+// al río; con 1.0 apenas quedaba meseta en el recorte.
+constexpr float kAridErodibility = 0.8f;
+// Área crítica de canalización ×8: en roca desnuda las paredes retroceden en
+// bloque y solo las cuencas de verdad abren barrancos; con la de la isla
+// cada pared se peinaba en barranquillos paralelos (espina de pez).
 constexpr float kChannelAreaScale = 8.0f;
 // Flexión del levantamiento: fracción del uplift sobre el eje del drenaje,
 // distancia a la que alcanza el pleno y combado del eje (km de warp).
@@ -67,7 +76,7 @@ constexpr float kPlainGradient = 0.001f;
 // semiancho de la zona fracturada, ganancia de K en ella y combado (km).
 constexpr float kJointSpacingM = 700.0f;
 constexpr float kJointHalfWidthM = 45.0f;
-constexpr float kJointGain = 4.0f;
+constexpr float kJointGain = 3.0f;
 constexpr float kJointWarpKm = 0.12f;
 // Semiancho (celdas) del desagüe del nivel de base en el borde de salida.
 constexpr int kOutletHalfWidth = 1;
@@ -183,7 +192,7 @@ float joint_set(const Noise& noise, glm::vec2 p, float angle, float spacing_m, f
         const float shift = 0.35f * noise.perlin(glm::vec3{k * 7.13f + salt, 0.5f, salt});
         const float d_m = std::abs(u - k - 0.5f - shift) * spacing_m;
         const float profile = std::exp(-(d_m * d_m) / (kJointHalfWidthM * kJointHalfWidthM));
-        const float segment = noise.fbm(glm::vec3{v_km * 0.7f, k * 3.7f + salt, salt}, 2);
+        const float segment = noise.fbm(glm::vec3{v_km * 1.2f, k * 3.7f + salt, salt}, 2);
         best = std::max(best, profile * std::clamp((segment + 0.05f) / 0.25f, 0.0f, 1.0f));
     }
     return best;

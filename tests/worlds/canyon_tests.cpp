@@ -35,11 +35,6 @@ terrain::TerrainConfig canyon_config(int resolution) {
     return cfg;
 }
 
-const terrain::TerrainData& canyon_world() {
-    static const terrain::TerrainData data = terrain::generate(canyon_config(kTestResolution));
-    return data;
-}
-
 float slope_deg(const terrain::Heightfield& hf, int x, int z) {
     const glm::vec3 n = hf.normal_at(x, z);
     return std::acos(std::clamp(n.y, -1.0f, 1.0f)) * 57.29578f;
@@ -150,6 +145,113 @@ TEST(MundoCanyon, EsUnRecorteSinOceanoConEstratosYAporteExterior) {
     EXPECT_EQ(terrain::parse_world_kind("canon"), terrain::WorldKind::Canyon);
 }
 
+namespace {
+
+// LEM pequeño con nivel de base en la columna x = 0 y una serie de capas de
+// 40 m que alterna roca blanda y dura (o neutra en todas, para el control).
+struct StrataRun {
+    std::vector<float> h;
+    std::vector<float> top_final; // techo de la serie al final (marco del LEM)
+    terrain::Stratigraphy strata;
+};
+
+constexpr int kLemRes = 96;
+constexpr float kLemCell = 20.0f;
+constexpr float kLemUpliftM = 400.0f;
+
+StrataRun run_layered_lem(bool contrast) {
+    const std::size_t n = static_cast<std::size_t>(kLemRes) * kLemRes;
+    std::vector<float> uplift(n, 1.0f);
+    for (int z = 0; z < kLemRes; ++z) {
+        uplift[static_cast<std::size_t>(z) * kLemRes] = 0.0f;
+    }
+    terrain::LemOptions opt;
+    for (int k = 0; k < 12; ++k) {
+        const float lith = contrast ? (k % 2 == 0 ? 1.0f : 0.0f) : 0.5f;
+        opt.strata.layers.push_back({40.0f, lith, 1.0f, {0.5f, 0.5f, 0.5f}});
+    }
+    opt.strata.res = kLemRes;
+    opt.strata.top_m.assign(n, 10.0f);
+    const auto h = terrain::run_lem(uplift, {}, kLemRes, kLemCell, kLemUpliftM, 150,
+                                    {0.0f, 0.0f}, {}, nullptr, /*closed_border=*/true, opt);
+    StrataRun run{h, std::vector<float>(n), opt.strata};
+    for (std::size_t i = 0; i < n; ++i) {
+        run.top_final[i] = opt.strata.top_m[i] + kLemUpliftM * uplift[i];
+    }
+    return run;
+}
+
+// Pendiente media (tan, a la vecina más baja) de las celdas cuya capa
+// aflorante es dura (`hard`) o blanda, según la serie CON contraste.
+float mean_slope_in(const StrataRun& run, const terrain::Stratigraphy& reference, bool hard) {
+    double sum = 0.0;
+    std::size_t count = 0;
+    for (int z = 1; z < kLemRes - 1; ++z) {
+        for (int x = 2; x < kLemRes - 1; ++x) {
+            const std::size_t i = static_cast<std::size_t>(z) * kLemRes + x;
+            const auto layer = reference.layer_at_depth(run.top_final[i] - run.h[i]);
+            if ((layer % 2 == 1) != hard) {
+                continue;
+            }
+            float drop = 0.0f;
+            for (int dz = -1; dz <= 1; ++dz) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const std::size_t j = static_cast<std::size_t>(z + dz) * kLemRes + (x + dx);
+                    const float d = (dx != 0 && dz != 0) ? 1.4142f : 1.0f;
+                    drop = std::max(drop, (run.h[i] - run.h[j]) / (d * kLemCell));
+                }
+            }
+            sum += drop;
+            ++count;
+        }
+    }
+    return count > 0 ? static_cast<float>(sum / static_cast<double>(count)) : 0.0f;
+}
+
+} // namespace
+
+TEST(LemEstratos, LaCapaDuraSostieneCantilesYLaBlandaTaludes) {
+    const StrataRun layered = run_layered_lem(true);
+    const StrataRun uniform = run_layered_lem(false);
+    const float hard = mean_slope_in(layered, layered.strata, true);
+    const float soft = mean_slope_in(layered, layered.strata, false);
+    // Control: las mismas franjas de cota sin contraste de roca. Ya difieren
+    // algo (la cota se correlaciona con la posición en la ladera); el
+    // contraste de roca tiene que separarlas mucho más.
+    const float hard_ctrl = mean_slope_in(uniform, layered.strata, true);
+    const float soft_ctrl = mean_slope_in(uniform, layered.strata, false);
+    std::printf("  LEM estratos: tan media dura %.3f blanda %.3f (control %.3f / %.3f)\n", hard,
+                soft, hard_ctrl, soft_ctrl);
+    EXPECT_GT(hard, 2.0f * soft);
+    EXPECT_GT(hard / soft, 1.5f * hard_ctrl / soft_ctrl);
+}
+
+TEST(LemEstratos, ElAporteExteriorLlegaAlNivelDeBase) {
+    const int res = 64;
+    const std::size_t n = static_cast<std::size_t>(res) * res;
+    std::vector<float> uplift(n, 1.0f);
+    for (int z = 0; z < res; ++z) {
+        uplift[static_cast<std::size_t>(z) * res] = 0.0f;
+    }
+    terrain::LemOptions opt;
+    opt.export_drainage = true;
+    opt.inflow_m2.assign(n, 0.0f);
+    const std::size_t entry = static_cast<std::size_t>(res / 2) * res + (res - 2);
+    constexpr float kBasinM2 = 1.0e9f;
+    opt.inflow_m2[entry] = kBasinM2;
+    terrain::LemStats stats;
+    terrain::run_lem(uplift, {}, res, 30.0f, 300.0f, 150, {0.0f, 0.0f}, {}, &stats, true, opt);
+    ASSERT_EQ(stats.receiver.size(), n);
+    // El camino D8 desde la entrada termina en el nivel de base con el caudal
+    // exterior entero: ningún pit lo retiene por el camino.
+    std::size_t c = entry;
+    for (std::size_t steps = 0; steps < n && stats.receiver[c] != c; ++steps) {
+        c = stats.receiver[c];
+    }
+    EXPECT_EQ(c % static_cast<std::size_t>(res), 0u);
+    EXPECT_GE(stats.drainage_m2[c], kBasinM2);
+}
+
 TEST(MundoCanyon, DeterministaPorSeed) {
     terrain::TerrainConfig cfg = canyon_config(256);
     const auto a = terrain::generate(cfg);
@@ -160,8 +262,9 @@ TEST(MundoCanyon, DeterministaPorSeed) {
     EXPECT_EQ(a.strata.top_m, b.strata.top_m);
 }
 
-TEST(MundoCanyon, MesetaYParedesEnProporcionDeCanyonlands) {
-    const auto& data = canyon_world();
+namespace {
+
+void check_plateau_and_walls(const terrain::TerrainData& data) {
     const auto& hf = data.height;
     const int res = hf.resolution();
     std::size_t flat = 0;
@@ -183,8 +286,7 @@ TEST(MundoCanyon, MesetaYParedesEnProporcionDeCanyonlands) {
     EXPECT_LT(wall_frac, 0.20);
 }
 
-TEST(MundoCanyon, ElCanyonPrincipalTieneMasDe400MDeDesnivel) {
-    const auto& data = canyon_world();
+void check_canyon_depth(const terrain::TerrainData& data) {
     const auto& h = data.height.data();
     const auto& flow = data.hydrology.flow;
     const float main = 0.5f * *std::max_element(flow.begin(), flow.end());
@@ -203,8 +305,7 @@ TEST(MundoCanyon, ElCanyonPrincipalTieneMasDe400MDeDesnivel) {
     EXPECT_GE(plateau - floor, 400.0f);
 }
 
-TEST(MundoCanyon, ElRioAloctonoEntraYSalePorBordesDistintos) {
-    const auto& data = canyon_world();
+void check_exogenous_river(const terrain::TerrainData& data) {
     const RiverPorts ports = river_ports(data);
     std::printf("  canon: entra por el lado %d con %.3g celdas de caudal exterior y sale por el %d "
                 "con %.3g (umbral de río %.3g)\n",
@@ -217,14 +318,13 @@ TEST(MundoCanyon, ElRioAloctonoEntraYSalePorBordesDistintos) {
     EXPECT_GE(ports.exit_flow, ports.entry_cells);
 }
 
-TEST(MundoCanyon, ElRelieveEsEscalonado) {
-    const int modes = height_modes(canyon_world());
+void check_stepped_relief(const terrain::TerrainData& data) {
+    const int modes = height_modes(data);
     std::printf("  canon: %d modas en el histograma de cotas\n", modes);
     EXPECT_GE(modes, 2);
 }
 
-TEST(MundoCanyon, ClimaAridoSinMarNiNieve) {
-    const auto& data = canyon_world();
+void check_arid_materials(const terrain::TerrainData& data) {
     const auto count = [&](terrain::Material m) {
         return std::count(data.material.begin(), data.material.end(), m);
     };
@@ -237,4 +337,32 @@ TEST(MundoCanyon, ClimaAridoSinMarNiNieve) {
                 100.0 * static_cast<double>(count(terrain::Material::Forest)) / cells,
                 100.0 * static_cast<double>(count(terrain::Material::Grass)) / cells,
                 100.0 * static_cast<double>(count(terrain::Material::Gravel)) / cells);
+}
+
+} // namespace
+
+// Un solo test para el mundo a 1024²: ctest lanza cada test en su proceso y
+// cada uno regeneraría el mundo (~8 s). Cada criterio va en su traza.
+TEST(MundoCanyon, CumpleElContratoDeCanyonlands) {
+    const terrain::TerrainData data = terrain::generate(canyon_config(kTestResolution));
+    {
+        SCOPED_TRACE("meseta >35 % bajo 10 grados y pared del 5 al 20 % sobre 50");
+        check_plateau_and_walls(data);
+    }
+    {
+        SCOPED_TRACE("desnivel meseta-fondo del cañón principal >= 400 m");
+        check_canyon_depth(data);
+    }
+    {
+        SCOPED_TRACE("río alóctono: entra y sale por bordes distintos con su caudal");
+        check_exogenous_river(data);
+    }
+    {
+        SCOPED_TRACE("histograma de cotas con al menos dos modas");
+        check_stepped_relief(data);
+    }
+    {
+        SCOPED_TRACE("sin lecho marino, marisma ni nieve");
+        check_arid_materials(data);
+    }
 }
