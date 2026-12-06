@@ -1,10 +1,12 @@
 #pragma once
 
+#include "terrain/strata.h"
 #include "terrain/terrain_config.h"
 
 #include <glm/vec2.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace terrain {
@@ -74,6 +76,40 @@ struct LemStats {
     // por iteración: ~u en equilibrio, >u en transitorio erosivo, <0 donde
     // agrada. Mide dónde el suelo no llega a formarse (roca desnuda).
     std::vector<float> denudation;
+    // Red de drenaje final (solo con LemOptions::export_drainage): área
+    // drenada geométrica en m² (aporte exterior incluido) y receptora D8 de
+    // cada celda (ella misma si es nivel de base o pit).
+    std::vector<float> drainage_m2;
+    std::vector<std::uint32_t> receiver;
+};
+
+// Procesos opcionales del LEM que activan algunos mundos. Por defecto, el
+// LEM clásico (isla y cordillera no cambian).
+struct LemOptions {
+    // Serie estratificada (vacía = litología 2D `lithology`): la formación de
+    // cada celda se evalúa en cada paso en la cota de su ROCA (h menos el
+    // uplift acumulado, porque los estratos suben con ella), así que un valle
+    // que se encaja atraviesa capas duras y blandas. `strata.top_m` va en el
+    // grid simulado y en el marco del relieve inicial.
+    Stratigraphy strata;
+    // Área drenada exterior (m² por celda, vacío = ninguna): la cuenca de un
+    // río alóctono que entra por el borde se suma al caudal de su celda de
+    // entrada.
+    std::vector<float> inflow_m2;
+    // Concavidad θ de los canales (≤ 0 = la calibrada de la isla).
+    float concavity = 0.0f;
+    // Escala de la erodibilidad K respecto a la calibrada y del área crítica
+    // de canalización (cabeceras) respecto a kChannelAreaM2.
+    float erodibility = 1.0f;
+    float channel_area_scale = 1.0f;
+    // Multiplicador de K por celda (vacío = 1): zonas de fractura o diaclasas
+    // regionales, más erodibles que la roca masiva.
+    std::vector<float> fracture_k;
+    // Relieve de partida (m por celda, vacío = ninguno) sumado a la semilla:
+    // la llanura previa al levantamiento, con el valle del río antecedente.
+    std::vector<float> initial_m;
+    // Exporta la red de drenaje final en LemStats.
+    bool export_drainage = false;
 };
 
 std::vector<float> run_lem(const std::vector<float>& uplift,
@@ -83,7 +119,8 @@ std::vector<float> run_lem(const std::vector<float>& uplift,
                            glm::vec2 wind = {0.0f, 0.0f},
                            const std::vector<float>& seabed = {},
                            LemStats* stats = nullptr,
-                           bool closed_border = false);
+                           bool closed_border = false,
+                           const LemOptions& options = {});
 inline std::vector<float> run_lem(const std::vector<float>& uplift,
                                   int macro_res, float cell_size_m,
                                   float uplift_total_m, int iterations = 150) {

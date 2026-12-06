@@ -42,6 +42,9 @@ add_library(terrain_gen STATIC
         src/terrain/world_cache.cpp
         src/terrain/impacts.cpp
         src/terrain/barren.cpp
+        src/terrain/strata.cpp
+        src/terrain/crop_window.cpp
+        src/terrain/lake_fill.cpp
         src/terrain/worlds/canyon.cpp
         src/terrain/worlds/dunes.cpp
         src/terrain/worlds/moon.cpp

@@ -1,5 +1,7 @@
 #include "terrain/lem.h"
 
+#include "terrain/lake_fill.h"
+
 #include <glm/geometric.hpp>
 
 #include <algorithm>
@@ -173,72 +175,39 @@ float joint_factor(size_t i, int res, float cell_size_m) {
 constexpr int kDx[8] = {-1, 0, 1, -1, 1, -1, 0, 1};
 constexpr int kDz[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
 
-// Priority-flood + epsilon (Barnes): rellena los pits con pendiente mínima
-// hacia el borde. Dentro del bucle LEM es el manejo de lagos: sin él, las
-// cuencas endorreicas se inflan en bloque hasta formar mesetas.
-// `outlet` (opcional): 1 = celda de desagüe. Vacío = el borde del grid.
-void fill_pits(std::vector<float>& h, int res,
-               const std::vector<std::uint8_t>& outlet = {}) {
-    struct Cell {
-        float height;
-        int x;
-        int z;
-    };
-    struct Higher {
-        bool operator()(const Cell& a, const Cell& b) const {
-            return a.height > b.height;
-        }
-    };
-    const auto idx = [res](int x, int z) {
-        return static_cast<size_t>(z) * static_cast<size_t>(res) + static_cast<size_t>(x);
-    };
+// Serie estratificada: el contraste de erodibilidad entre una arenisca
+// cementada y una lutita es de uno a dos órdenes de magnitud (Sklar y
+// Dietrich 2001: resistencia a tracción ×10-×100), no el ×2.9 de las
+// formaciones en planta de la isla. Con ×16 entre los extremos el perfil
+// escalonado (cantil en la capa dura, talud en la blanda) emerge de la
+// erosión diferencial.
+constexpr float kStrataErodSpan = 4.0f;
+// Difusión de ladera de la roca dura relativa a la blanda: una arenisca
+// desnuda apenas produce regolito que repte; la lutita se meteoriza en un
+// manto de arcilla que fluye. Sin esto el reptado redondeaba el borde de cada
+// cantil al ritmo de una ladera de suelo.
+constexpr float kHardRockDiffusion = 0.15f;
 
-    std::vector<bool> done(h.size(), false);
-    std::priority_queue<Cell, std::vector<Cell>, Higher> open;
-    if (outlet.empty()) {
-        for (int x = 0; x < res; ++x) {
-            for (const int z : {0, res - 1}) {
-                open.push({h[idx(x, z)], x, z});
-                done[idx(x, z)] = true;
-            }
-        }
-        for (int z = 1; z < res - 1; ++z) {
-            for (const int x : {0, res - 1}) {
-                open.push({h[idx(x, z)], x, z});
-                done[idx(x, z)] = true;
-            }
-        }
-    } else {
-        for (int z = 0; z < res; ++z) {
-            for (int x = 0; x < res; ++x) {
-                if (outlet[idx(x, z)]) {
-                    open.push({h[idx(x, z)], x, z});
-                    done[idx(x, z)] = true;
-                }
-            }
-        }
+// Parámetros del LEM de una capa (precalculados: la capa de cada celda cambia
+// en cada paso, sus constantes no).
+struct LayerLaw {
+    float k = 1.0f;
+    float a0 = 0.0f;
+    float g = 0.0f;
+    float diffusion = 1.0f;
+};
+
+std::vector<LayerLaw> layer_laws(const Stratigraphy& strata) {
+    std::vector<LayerLaw> laws;
+    laws.reserve(strata.layers.size());
+    for (const Stratum& s : strata.layers) {
+        const float lith = std::clamp(s.lith, 0.0f, 1.0f);
+        laws.push_back({std::pow(kStrataErodSpan, 2.0f * lith - 1.0f),
+                        kChannelAreaM2 * std::pow(kA0Span, 1.0f - 2.0f * lith),
+                        kDeposition * std::pow(kGSpan, 1.0f - 2.0f * lith),
+                        std::lerp(kHardRockDiffusion, 1.0f, lith)});
     }
-    while (!open.empty()) {
-        const Cell c = open.top();
-        open.pop();
-        for (int n = 0; n < 8; ++n) {
-            const int nx = c.x + kDx[n];
-            const int nz = c.z + kDz[n];
-            if (nx < 0 || nz < 0 || nx >= res || nz >= res) {
-                continue;
-            }
-            const size_t ni = idx(nx, nz);
-            if (done[ni]) {
-                continue;
-            }
-            done[ni] = true;
-            // Epsilon mínimo: solo para que el D8 desempate. Con 0.01 m/celda
-            // las cuencas grandes acumulaban rampas artificiales de ~1 m que
-            // la bicúbica luego amplificaba.
-            h[ni] = std::max(h[ni], c.height + 0.0005f);
-            open.push({h[ni], nx, nz});
-        }
-    }
+    return laws;
 }
 
 } // namespace
@@ -248,12 +217,15 @@ std::vector<float> run_lem(const std::vector<float>& uplift,
                            float cell_size_m, float uplift_total_m,
                            int iterations, glm::vec2 wind,
                            const std::vector<float>& seabed, LemStats* stats,
-                           bool closed_border) {
+                           bool closed_border, const LemOptions& options) {
     const int res = macro_res;
     const size_t n = static_cast<size_t>(res) * static_cast<size_t>(res);
     const float uplift_per_iter = uplift_total_m / static_cast<float>(iterations);
     // Modo batimetría (N2): mar = h vivo bajo cero, no una máscara de uplift.
     const bool has_seabed = !seabed.empty();
+    const float concavity = options.concavity > 0.0f ? options.concavity : kConcavity;
+    const bool stratified = !options.strata.empty() && options.strata.top_m.size() == n;
+    const bool has_inflow = options.inflow_m2.size() == n;
 
     // Erodibilidad y área crítica por celda desde la litología (invariantes
     // por iteración: precomputadas — el solver del paso 4 es serial y no puede
@@ -269,7 +241,13 @@ std::vector<float> run_lem(const std::vector<float>& uplift,
         }
     }
     for (size_t i = 0; i < n; ++i) {
-        k_lith[i] *= joint_factor(i, res, cell_size_m);
+        k_lith[i] *= joint_factor(i, res, cell_size_m) * options.erodibility;
+        a0[i] *= options.channel_area_scale;
+    }
+    if (options.fracture_k.size() == n) {
+        for (size_t i = 0; i < n; ++i) {
+            k_lith[i] *= options.fracture_k[i];
+        }
     }
 
     // Calibración física e independiente del grid: la pendiente de equilibrio
@@ -289,6 +267,11 @@ std::vector<float> run_lem(const std::vector<float>& uplift,
         h[i] = (has_seabed ? seabed[i] : 0.0f) + uplift[i] * 2.0f
              + kInitialRoughnessM * cell_hash01(static_cast<std::uint32_t>(i))
              + initial_relief(i, res, cell_size_m) * std::min(uplift[i] * 4.0f, 1.0f);
+    }
+    if (options.initial_m.size() == n) {
+        for (size_t i = 0; i < n; ++i) {
+            h[i] += options.initial_m[i];
+        }
     }
     // Distancia efectiva de las diagonales por celda (ρ8, Fairfield y
     // Leymarie 1991): √2 se sustituye por 2 − r con r ∈ [0, 1) fijo por
@@ -422,11 +405,44 @@ std::vector<float> run_lem(const std::vector<float>& uplift,
         return static_cast<size_t>(z) * static_cast<size_t>(res) + static_cast<size_t>(x);
     };
 
+    // Serie estratificada: las leyes por celda se reevalúan en cada paso con
+    // la capa que aflora en la cota de la roca. k_lith conserva el diaclasado
+    // (la serie no tiene litología 2D) y la capa lo multiplica.
+    const std::vector<LayerLaw> laws =
+        stratified ? layer_laws(options.strata) : std::vector<LayerLaw>{};
+    std::vector<float> k_cell;
+    std::vector<float> a0_cell;
+    std::vector<float> diff_cell;
+    if (stratified) {
+        k_cell.resize(n);
+        a0_cell.resize(n);
+        diff_cell.resize(n);
+    }
+    const auto update_layers = [&](int it) {
+        const float risen = uplift_per_iter * static_cast<float>(it);
+        std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int z) {
+            for (int x = 0; x < res; ++x) {
+                const size_t i = idx(x, z);
+                const float top = options.strata.top_m[i] + risen * uplift[i];
+                const LayerLaw& law = laws[options.strata.layer_at_depth(top - h[i])];
+                k_cell[i] = k_lith[i] * law.k;
+                a0_cell[i] = law.a0 * options.channel_area_scale;
+                g_src[i] = law.g;
+                diff_cell[i] = law.diffusion;
+            }
+        });
+    };
+    const std::vector<float>& k_use = stratified ? k_cell : k_lith;
+    const std::vector<float>& a0_use = stratified ? a0_cell : a0;
+
     for (int it = 0; it < iterations; ++it) {
         // Lluvia orográfica sobre el relieve VIVO (misma cadencia que el
         // manejo de lagos): la sombra de lluvia se muda con las montañas.
         if (has_wind && it % 10 == 0) {
             recompute_rain();
+        }
+        if (stratified) {
+            update_layers(it);
         }
         // 1) Receptor de cada celda: vecino con máxima pendiente de bajada.
         std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int z) {
@@ -497,6 +513,14 @@ std::vector<float> run_lem(const std::vector<float>& uplift,
             area[i] = cell_area * rain_w[i];
         }
         std::fill(area_geom.begin(), area_geom.end(), cell_area);
+        if (has_inflow) {
+            // La cuenca exterior llega con su agua pero sin su sedimento: el
+            // río alóctono entra con carga en equilibrio con su caudal.
+            for (size_t i = 0; i < n; ++i) {
+                area[i] += options.inflow_m2[i];
+                area_geom[i] += options.inflow_m2[i];
+            }
+        }
         for (size_t s = n; s-- > 0;) {
             const std::uint32_t i = stack[s];
             if (receiver[i] != i) {
@@ -530,8 +554,8 @@ std::vector<float> run_lem(const std::vector<float>& uplift,
             // deprisa la roca blanda de poco uplift, menos el núcleo.
             const float hardness =
                 std::pow(std::max(uplift[i], 0.05f), kHardness);
-            fcoef[i] = (1.0f + g_src[i]) * k_dt * k_lith[i]
-                     * std::pow(std::max(area[i], a0[i]) / a0[i], kConcavity)
+            fcoef[i] = (1.0f + g_src[i]) * k_dt * k_use[i]
+                     * std::pow(std::max(area[i], a0_use[i]) / a0_use[i], concavity)
                      / (rcv_dist[i] * hardness);
         }
         for (int sweep = 0; sweep < kDepositionSweeps; ++sweep) {
@@ -616,15 +640,27 @@ std::vector<float> run_lem(const std::vector<float>& uplift,
             }
         }
 
-        // 5) Difusión de laderas: crestas redondeadas, sin agujas.
+        // 5) Difusión de laderas: crestas redondeadas, sin agujas. Con
+        //    estratos, en forma de flujo con la difusividad menor de las dos
+        //    celdas de cada cara: conserva la masa y el borde de un cantil de
+        //    roca dura no repta aunque tenga lutita al pie.
         std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int z) {
             if (z < 1 || z >= res - 1) {
                 return;
             }
             for (int x = 1; x < res - 1; ++x) {
                 const size_t i = idx(x, z);
-                lap[i] = h[idx(x - 1, z)] + h[idx(x + 1, z)] + h[idx(x, z - 1)]
-                       + h[idx(x, z + 1)] - 4.0f * h[i];
+                if (!stratified) {
+                    lap[i] = h[idx(x - 1, z)] + h[idx(x + 1, z)] + h[idx(x, z - 1)]
+                           + h[idx(x, z + 1)] - 4.0f * h[i];
+                    continue;
+                }
+                float flux = 0.0f;
+                for (const size_t j : {idx(x - 1, z), idx(x + 1, z), idx(x, z - 1),
+                                       idx(x, z + 1)}) {
+                    flux += std::min(diff_cell[i], diff_cell[j]) * (h[j] - h[i]);
+                }
+                lap[i] = flux;
             }
         });
         std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int z) {
@@ -648,8 +684,15 @@ std::vector<float> run_lem(const std::vector<float>& uplift,
         }
 
         // 6) Manejo de lagos: relleno periódico para que las cuencas
-        // endorreicas drenen en vez de inflarse como mesetas.
-        if (it % 10 == 9) {
+        // endorreicas drenen en vez de inflarse como mesetas. Con estratos o
+        // aporte exterior, en cada paso: la difusión rellena antes la
+        // cabecera de una zanja (tres lados altos) que su receptora, la
+        // convierte en un pit y, hasta el siguiente relleno, el caudal que
+        // entra por ella se queda allí. Con un relleno cada 10 pasos el río
+        // alóctono perdía su caudal 9 de cada 10.
+        if (stratified || has_inflow) {
+            fill_pits_fifo(h, res, outlet);
+        } else if (it % 10 == 9) {
             fill_pits(h, res, outlet);
         }
     }
@@ -669,10 +712,21 @@ std::vector<float> run_lem(const std::vector<float>& uplift,
         }
         h.swap(smoothed);
     }
+    if (stratified || has_inflow) {
+        // El suavizado sube el fondo de un cañón hondo donde se estrecha (sus
+        // paredes pesan más en la media) y lo deja en escalones con lagos de
+        // decenas de metros que el río real no tendría: se vuelve a drenar,
+        // como en cada paso de este modo.
+        fill_pits_fifo(h, res, outlet);
+    }
     if (stats != nullptr) {
         stats->alluvium_m = std::move(alluvium);
         if (has_wind) {
             stats->rain = rain_w;
+        }
+        if (options.export_drainage) {
+            stats->drainage_m2 = std::move(area_geom);
+            stats->receiver = std::move(receiver);
         }
     }
     // El clamp a ≥0 solo tiene sentido sin batimetría: con fondo marino real
