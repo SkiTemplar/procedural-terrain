@@ -95,7 +95,13 @@ struct WorldRecipe {
         case WorldKind::Mars:
             return {.has_ocean = false, .sim_margin = 0.25f};
         case WorldKind::Jungle:
-            return {.has_ocean = false, .sim_margin = 0.25f};
+            // Llanura aluvial: el río entra con el caudal de su cuenca exterior;
+            // no hay roca desnuda que estratificar ni nieve que guardar.
+            return {.has_ocean = false,
+                    .sim_margin = 0.25f,
+                    .crag_terraces = false,
+                    .exterior_inflow = true,
+                    .relief_snowfields = false};
         case WorldKind::Fjord:
             return {.has_ocean = false, .sim_margin = 0.25f};
         case WorldKind::Island:
