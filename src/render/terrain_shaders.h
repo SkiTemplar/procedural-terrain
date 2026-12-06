@@ -467,21 +467,22 @@ void main() {
         }
     }
     // Micro-regolito a ras de suelo en cuerpos sin atmósfera (Luna): grano
-    // submétrico y pequeñas depresiones de impacto que la malla de 2.4 m no
-    // resuelve, desvanecidas al alejarse.
-    if (u_airless > 0.5 && u_smooth_blend > 0.5 && dist_cam < 120.0) {
-        float mfade = 1.0 - smoothstep(18.0, 120.0, dist_cam);
+    // submétrico fino que la malla de 2.4 m no resuelve, desvanecido al alejarse.
+    if (u_airless > 0.5 && u_smooth_blend > 0.5 && dist_cam < 80.0) {
+        float mfade = 1.0 - smoothstep(10.0, 80.0, dist_cam);
         if (mfade > 0.0) {
             vec2 p = v_world_pos.xz;
-            float e = 0.28;
-            float h0 = 0.60 * vnoise(p * 0.85) + 0.40 * vnoise(p * 2.6 + vec2(13.7, -5.2));
-            float hx = 0.60 * vnoise((p + vec2(e, 0.0)) * 0.85)
-                     + 0.40 * vnoise((p + vec2(e, 0.0)) * 2.6 + vec2(13.7, -5.2));
-            float hz = 0.60 * vnoise((p + vec2(0.0, e)) * 0.85)
-                     + 0.40 * vnoise((p + vec2(0.0, e)) * 2.6 + vec2(13.7, -5.2));
-            vec2 g = vec2(hx - h0, hz - h0) * (0.55 * mfade / e);
+            mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+            vec2 q = rot * p;
+            float e = 0.14;
+            float h0 = 0.55 * vnoise(p * 2.1) + 0.45 * vnoise(q * 5.3 + vec2(13.7, -5.2));
+            float hx = 0.55 * vnoise((p + vec2(e, 0.0)) * 2.1)
+                     + 0.45 * vnoise((rot * (p + vec2(e, 0.0))) * 5.3 + vec2(13.7, -5.2));
+            float hz = 0.55 * vnoise((p + vec2(0.0, e)) * 2.1)
+                     + 0.45 * vnoise((rot * (p + vec2(0.0, e))) * 5.3 + vec2(13.7, -5.2));
+            vec2 g = vec2(hx - h0, hz - h0) * (0.030 * mfade / e);
             normal = normalize(normal - vec3(g.x, 0.0, g.y));
-            albedo *= 1.0 + (h0 - 0.5) * 0.14 * mfade;
+            albedo *= 1.0 + (h0 - 0.5) * 0.10 * mfade;
         }
     }
 
