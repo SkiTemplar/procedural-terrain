@@ -14,6 +14,79 @@ enum class ReliefEngine : std::uint8_t {
     Impacts, // bombardeo de impactos con degradación difusiva (terrain/impacts.h)
 };
 
+// Cielo del render: parámetros físicos del modelo de dispersión simple
+// (render/atmosphere_glsl.h) y de la luz de exterior. Los valores por defecto
+// son los de la Tierra, idénticos a las constantes históricas del shader. Un
+// mundo sin atmósfera (has_atmosphere = false) no lo usa.
+struct SkyParams {
+    // β de Rayleigh relativo al aire terrestre a nivel del mar (proporcional
+    // a la densidad de la columna y a la sección eficaz del gas).
+    float rayleigh_scale = 1.0f;
+    // Aerosol (Mie): β de dispersión y de extinción por canal (R, G, B) a
+    // la cota 0, altura de escala y parámetro de asimetría de la fase. La
+    // diferencia entre extinción y dispersión es la absorción del aerosol.
+    std::array<float, 3> aerosol_scatter_per_m{21e-6f, 21e-6f, 21e-6f};
+    std::array<float, 3> aerosol_extinction_per_m{21e-6f / 0.9f, 21e-6f / 0.9f,
+                                                  21e-6f / 0.9f};
+    float aerosol_scale_height_m = 1200.0f;
+    float aerosol_g = 0.76f;
+    // Radio aparente del disco solar (rad): 0.27° a 1 UA.
+    float sun_angular_radius_rad = 0.00465f;
+    // Nubes de agua (cúmulos) y bruma de valle de gotas: 1 = las del
+    // panel, 0 = ninguna (sin agua en la atmósfera).
+    float water_clouds = 1.0f;
+    float valley_fog = 1.0f;
+    // Luz de exterior del terreno: color del cielo y del rebote del suelo
+    // en el ambiente hemisférico y color de la luz directa del sol.
+    std::array<float, 3> ambient_sky_rgb{0.56f, 0.68f, 0.90f};
+    std::array<float, 3> ambient_ground_rgb{0.30f, 0.31f, 0.26f};
+    std::array<float, 3> sun_rgb{1.0f, 0.94f, 0.82f};
+    // Albedo de la llanura que continúa el recorte bajo el horizonte;
+    // {0, 0, 0} = océano abierto.
+    std::array<float, 3> horizon_ground_rgb{0.0f, 0.0f, 0.0f};
+};
+
+// Color del regolito de un mundo sin vida (regolith_palette.h): matiz del
+// material oscuro y del claro y albedos entre los que se pasa de uno a otro.
+// Por defecto, el regolito lunar (basalto de mar y anortosita).
+struct RegolithColor {
+    std::array<float, 3> dark_tint{0.96f, 0.96f, 0.97f};
+    std::array<float, 3> bright_tint{1.00f, 0.97f, 0.92f};
+    float dark_albedo = 0.08f;
+    float bright_albedo = 0.14f;
+};
+
+// Marte: atmósfera de CO₂ de 6 mbar (Rayleigh ~1.5 % del terrestre) cargada
+// de polvo en suspensión con espesor óptico ~0.5 y altura de escala de
+// ~11 km. El polvo (óxidos de hierro, ~1.5 µm) dispersa casi todo el rojo y
+// absorbe parte del azul (albedo de dispersión simple 0.97 / 0.86 / 0.66,
+// Wolff et al. 2009): de ahí el cielo caramelo y la bruma rojiza del
+// horizonte. A 1.52 UA el disco solar mide 0.18°.
+inline constexpr SkyParams kMarsSky{
+    .rayleigh_scale = 0.015f,
+    .aerosol_scatter_per_m = {4.4e-5f, 3.9e-5f, 3.0e-5f},
+    .aerosol_extinction_per_m = {4.5e-5f, 4.5e-5f, 4.5e-5f},
+    .aerosol_scale_height_m = 11000.0f,
+    .aerosol_g = 0.65f,
+    .sun_angular_radius_rad = 0.00305f,
+    .water_clouds = 0.0f,
+    .valley_fog = 0.0f,
+    .ambient_sky_rgb = {0.86f, 0.62f, 0.44f},
+    .ambient_ground_rgb = {0.36f, 0.22f, 0.14f},
+    .sun_rgb = {1.0f, 0.93f, 0.84f},
+    .horizon_ground_rgb = {0.46f, 0.28f, 0.17f},
+};
+
+// Regolito marciano: el polvo brillante (albedo ~0.25) es ocre anaranjado
+// por la hematita nanofase; la arena y el basalto sin polvo (~0.10), gris
+// pardo oscuro.
+inline constexpr RegolithColor kMarsRegolith{
+    .dark_tint = {0.86f, 0.74f, 0.64f},
+    .bright_tint = {1.00f, 0.66f, 0.44f},
+    .dark_albedo = 0.12f,
+    .bright_albedo = 0.24f,
+};
+
 // Receta de un tipo de mundo: qué condiciones de contorno y qué procesos
 // aplica el pipeline único. El generador consulta la receta en vez de
 // preguntar por el tipo: un mundo nuevo es una fila nueva aquí más el motor
@@ -80,6 +153,12 @@ struct WorldRecipe {
     bool surface_water = true;
     // Color de la arena seca (RGB); {0, 0, 0} = arena de playa según clima.
     std::array<float, 3> sand_rgb{0.0f, 0.0f, 0.0f};
+    // Historia posterior al relieve del LEM (worlds/mars.h): impactos que
+    // caen sobre el relieve ya tallado y arena eólica atrapada en sus
+    // depresiones.
+    bool late_history = false;
+    SkyParams sky{};
+    RegolithColor regolith{};
 };
 
 [[nodiscard]] constexpr WorldRecipe recipe_for(WorldKind kind) noexcept {
@@ -114,7 +193,15 @@ struct WorldRecipe {
             return {.has_ocean = false, .sim_margin = 0.25f, .hillslope_noise = false,
                     .surface_lakes = false};
         case WorldKind::Mars:
-            return {.has_ocean = false, .sim_margin = 0.25f};
+            // Sin agua líquida ni vida hoy; el cañón y los estratos son de
+            // la época fluvial antigua (worlds/mars.cpp) y la superficie
+            // lleva cráteres posteriores y arena basáltica oscura.
+            return {.has_ocean = false, .sim_margin = 0.25f, .has_water = false,
+                    .has_life = false, .sun_altitude_deg = 24.0f,
+                    .crag_terraces = false, .slope_detail = false,
+                    .relief_snowfields = false, .hillslope_noise = false,
+                    .surface_lakes = false, .droplet_erosion = false,
+                    .surface_water = false, .late_history = true, .sky = kMarsSky, .regolith = kMarsRegolith};
         case WorldKind::Jungle:
             // Llanura aluvial: el río entra con el caudal de su cuenca exterior;
             // no hay roca desnuda que estratificar ni nieve que guardar.

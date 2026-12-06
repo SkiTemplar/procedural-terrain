@@ -71,6 +71,12 @@ void apply_impact(Surface& surface, const Impact& impact, bool parallel);
 // Radio de la ventana que toca un impacto, en celdas.
 [[nodiscard]] float impact_reach_cells(const Impact& impact, float cell_m) noexcept;
 
+// Aplica un lote de impactos contemporáneos (misma época). Los grandes, en
+// orden cronológico con las filas en paralelo; los pequeños, por teselas de
+// cuatro colores: dentro de un color ninguna ventana se solapa, así que el
+// resultado no depende del número de hilos.
+void apply_batch(Surface& surface, std::span<const Impact> batch);
+
 // Cronología lunar de Neukum: número acumulado de cráteres de D ≥ 1 km por
 // km² sobre una superficie de edad T (Ga).
 [[nodiscard]] double neukum_n1(double age_ga) noexcept;

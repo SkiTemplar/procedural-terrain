@@ -1,6 +1,8 @@
 #include "terrain/regolith_palette.h"
 
 #include "terrain/mesher.h"
+#include "terrain/strata.h"
+#include "terrain/world_recipe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -16,12 +18,7 @@ constexpr float kAlbedoGain = 2.6f;
 constexpr float kAlbedoOffset = 0.08f;
 constexpr float kMaxValue = 0.90f;
 constexpr float kFallbackAlbedo = 0.16f;
-// Matiz del regolito: gris pardo de las fotos en color del Apolo; el basalto
-// de mar, algo más frío.
-constexpr glm::vec3 kHighlandTint{1.00f, 0.97f, 0.92f};
-constexpr glm::vec3 kMareTint{0.96f, 0.96f, 0.97f};
-constexpr float kMareTintAlbedo = 0.08f;     // por debajo, matiz de mar
-constexpr float kHighlandTintAlbedo = 0.14f; // por encima, de tierras altas
+// El matiz del regolito lo fija la receta del mundo (WorldRecipe::regolith).
 // La roca de las paredes y los bloques del canchal están recién expuestos:
 // sin la pátina oscura del regolito maduro.
 constexpr float kRockLift = 1.18f;
@@ -30,6 +27,10 @@ constexpr float kScreeLift = 1.10f;
 constexpr float kMottleFine = 0.03f;
 constexpr float kMottleCoarse = 0.05f;
 constexpr float kFaceJump = 0.03f;
+
+// Parte de regolito que el canchal de un mundo estratificado mezcla con el
+// color de su pared de origen.
+constexpr float kScreeRegolithMix = 0.45f;
 
 float albedo_at(const TerrainData& data, float wx, float wz) {
     const int r = data.albedo_res;
@@ -63,7 +64,8 @@ float face_hash01(std::uint32_t h) {
 
 } // namespace
 
-glm::vec3 barren_ground(const TerrainData& data, Material m, float wx, float wz) {
+glm::vec3 barren_ground(const TerrainData& data, Material m, float wx, float wz, float y) {
+    const RegolithColor& color = recipe_for(data.config.world).regolith;
     const float albedo = albedo_at(data, wx, wz);
     float value = std::min(kAlbedoOffset + kAlbedoGain * albedo, kMaxValue);
     if (m == Material::Rock) {
@@ -74,10 +76,19 @@ glm::vec3 barren_ground(const TerrainData& data, Material m, float wx, float wz)
     const float mottle = 1.0f
         + kMottleFine * (2.0f * value_noise(wx * 0.25f, wz * 0.25f) - 1.0f)
         + kMottleCoarse * (2.0f * value_noise(wx * 0.033f + 7.0f, wz * 0.033f - 3.0f) - 1.0f);
-    const glm::vec3 tint = glm::mix(kMareTint, kHighlandTint,
-                                    glm::smoothstep(kMareTintAlbedo, kHighlandTintAlbedo,
+    const glm::vec3 dark{color.dark_tint[0], color.dark_tint[1], color.dark_tint[2]};
+    const glm::vec3 bright{color.bright_tint[0], color.bright_tint[1], color.bright_tint[2]};
+    const glm::vec3 tint = glm::mix(dark, bright,
+                                    glm::smoothstep(color.dark_albedo, color.bright_albedo,
                                                     albedo));
-    return tint * (value * mottle);
+    const glm::vec3 regolith = tint * (value * mottle);
+    if (m == Material::Sand || data.strata.empty()) {
+        return regolith;
+    }
+    const float fine = 2.0f * value_noise(wx * 0.25f, wz * 0.25f) - 1.0f;
+    const glm::vec3 rock = strata_color(data.strata, y, wx, wz, data.height.size())
+                         * (1.0f + kMottleFine * fine);
+    return m == Material::Rock ? rock : glm::mix(rock, regolith, kScreeRegolithMix);
 }
 
 glm::vec3 barren_face(glm::vec3 base, std::uint32_t id) {

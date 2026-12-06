@@ -78,11 +78,6 @@ constexpr float kHighlandAlbedo = 0.16f;
 constexpr float kMareAlbedo = 0.075f;
 constexpr float kFreshGain = 0.6f;
 constexpr float kMaturityGa = 0.3f;
-// Teselas para aplicar en paralelo los cráteres pequeños: cuatro colores de
-// teselas no vecinas; un cráter cuya ventana sea menor que media tesela no
-// alcanza otra tesela del mismo color.
-constexpr int kTileCells = 128;
-constexpr float kParallelReachCells = 48.0f;
 // Holgura del punto más bajo sobre el nivel del mar de la config (en los
 // mundos sin océano el mar queda por debajo de todo).
 constexpr float kDatumClearanceM = 20.0f;
@@ -98,43 +93,6 @@ float hash01(std::uint32_t seed, std::uint32_t k) {
     h *= 0x846CA68Bu;
     h ^= h >> 16u;
     return static_cast<float>(h & 0xFFFFFFu) / static_cast<float>(0x1000000u);
-}
-
-// Aplica un lote de impactos contemporáneos (misma época). Los grandes, en
-// orden cronológico con las filas en paralelo; los pequeños, por teselas de
-// cuatro colores: dentro de un color ninguna ventana se solapa, así que el
-// resultado no depende del número de hilos.
-void apply_batch(impacts::Surface& s, std::span<const Impact> batch) {
-    const float small_reach = 0.5f * static_cast<float>(kTileCells) - 1.0f;
-    const int tiles = (s.res + kTileCells - 1) / kTileCells;
-    std::vector<std::vector<const Impact*>> by_tile(static_cast<size_t>(tiles * tiles));
-    const auto tile_of = [&](float w) {
-        const float cell = std::clamp((w - s.origin_m) / s.cell_m, 0.0f,
-                                      static_cast<float>(s.res - 1));
-        return static_cast<int>(cell) / kTileCells;
-    };
-    for (const Impact& imp : batch) {
-        const float reach = impacts::impact_reach_cells(imp, s.cell_m);
-        if (reach >= small_reach) {
-            impacts::apply_impact(s, imp, reach >= kParallelReachCells);
-            continue;
-        }
-        by_tile[static_cast<size_t>(tile_of(imp.z_m) * tiles + tile_of(imp.x_m))]
-            .push_back(&imp);
-    }
-    for (int color = 0; color < 4; ++color) {
-        std::vector<int> group;
-        for (int tz = color >> 1; tz < tiles; tz += 2) {
-            for (int tx = color & 1; tx < tiles; tx += 2) {
-                group.push_back(tz * tiles + tx);
-            }
-        }
-        std::for_each(std::execution::par, group.begin(), group.end(), [&](int t) {
-            for (const Impact* imp : by_tile[static_cast<size_t>(t)]) {
-                impacts::apply_impact(s, *imp, false);
-            }
-        });
-    }
 }
 
 // Cota del cuantil q del relieve actual (submuestreo fijo: determinista).
@@ -181,7 +139,7 @@ void run_history(impacts::Surface& s, const std::vector<Impact>& history,
         while (next < history.size() && history[next].age_ga > age) {
             ++next;
         }
-        apply_batch(s, std::span(history).subspan(first, next - first));
+        impacts::apply_batch(s, std::span(history).subspan(first, next - first));
     };
     for (size_t e = 1; e < ages.size(); ++e) {
         const double end_age = e + 1 == ages.size() ? -1.0 : ages[e];

@@ -11,9 +11,11 @@
 // regolito, TerrainData::surface_albedo), sin vegetación ni nieve.
 namespace terrain {
 
-// Color base de regolito (Sand), pared desnuda (Rock) o canchal (Gravel).
-[[nodiscard]] glm::vec3 barren_ground(const TerrainData& data, Material m, float wx,
-                                      float wz);
+// Color base de regolito (Sand), pared desnuda (Rock) o canchal (Gravel) a la
+// cota `y`. Con serie estratificada la pared toma el color de la capa que
+// aflora y el canchal lo mezcla con el del regolito (deriva de la pared).
+[[nodiscard]] glm::vec3 barren_ground(const TerrainData& data, Material m, float wx, float wz,
+                                      float y);
 
 // Variación por faceta: solo el pequeño salto de valor entre caras vecinas
 // (el regolito no tiene pátinas ni líquenes que dependan de la orientación).

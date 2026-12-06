@@ -358,6 +358,44 @@ void apply_impact(Surface& s, const Impact& imp, bool parallel) {
     });
 }
 
+void apply_batch(Surface& s, std::span<const Impact> batch) {
+    // Teselas para aplicar en paralelo los cráteres pequeños: cuatro colores
+    // de teselas no vecinas; un cráter cuya ventana sea menor que media tesela
+    // no alcanza otra tesela del mismo color.
+    constexpr int kTileCells = 128;
+    constexpr float kParallelReachCells = 48.0f;
+    const float small_reach = 0.5f * static_cast<float>(kTileCells) - 1.0f;
+    const int tiles = (s.res + kTileCells - 1) / kTileCells;
+    std::vector<std::vector<const Impact*>> by_tile(static_cast<size_t>(tiles * tiles));
+    const auto tile_of = [&](float w) {
+        const float cell = std::clamp((w - s.origin_m) / s.cell_m, 0.0f,
+                                      static_cast<float>(s.res - 1));
+        return static_cast<int>(cell) / kTileCells;
+    };
+    for (const Impact& imp : batch) {
+        const float reach = impact_reach_cells(imp, s.cell_m);
+        if (reach >= small_reach) {
+            apply_impact(s, imp, reach >= kParallelReachCells);
+            continue;
+        }
+        by_tile[static_cast<size_t>(tile_of(imp.z_m) * tiles + tile_of(imp.x_m))]
+            .push_back(&imp);
+    }
+    for (int color = 0; color < 4; ++color) {
+        std::vector<int> group;
+        for (int tz = color >> 1; tz < tiles; tz += 2) {
+            for (int tx = color & 1; tx < tiles; tx += 2) {
+                group.push_back(tz * tiles + tx);
+            }
+        }
+        std::for_each(std::execution::par, group.begin(), group.end(), [&](int t) {
+            for (const Impact* imp : by_tile[static_cast<size_t>(t)]) {
+                apply_impact(s, *imp, false);
+            }
+        });
+    }
+}
+
 double neukum_n1(double age_ga) noexcept {
     return kNeukumA * (std::exp(kNeukumB * age_ga) - 1.0) + kNeukumC * age_ga;
 }

@@ -29,13 +29,28 @@ uniform float u_fog_density;  // bruma de valle: extinción a nivel del mar (1/m
 // 1 = mundo sin atmósfera (WorldRecipe::has_atmosphere): ni extinción ni
 // dispersión, así que el cielo es negro y el terreno no se vela a distancia.
 uniform float u_airless = 0.0;
+// Cielo de la receta del mundo (WorldRecipe::sky). Los valores por defecto
+// son los de la Tierra: Rayleigh del aire, aerosol con albedo 0.9 y fase de
+// asimetría 0.76.
+uniform float u_rayleigh_scale = 1.0;
+uniform vec3 u_mie_scat = vec3(21e-6);
+uniform vec3 u_mie_ext = vec3(21e-6 / 0.9);
+uniform float u_mie_scale_height = 1200.0;
+uniform float u_mie_g = 0.76;
+uniform float u_sun_angular_radius = 0.00465;
+uniform float u_water_clouds = 1.0;
+// Luz de exterior del terreno y llanura bajo el horizonte (SkyParams).
+uniform vec3 u_ambient_sky_rgb = vec3(0.56, 0.68, 0.90);
+uniform vec3 u_ambient_ground_rgb = vec3(0.30, 0.31, 0.26);
+uniform vec3 u_sun_rgb = vec3(1.0, 0.94, 0.82);
+uniform vec3 u_horizon_ground = vec3(0.0);
 
 const vec3 kBetaRayleigh = vec3(5.8e-6, 13.5e-6, 33.1e-6); // 680/550/440 nm
-const float kBetaMieScat = 21e-6;
-const float kBetaMieExt = kBetaMieScat / 0.9;
+
 // Inversa de la altura de escala de cada capa: x = Rayleigh, y = Mie, z = bruma.
-const vec3 kInvScaleHeight = vec3(1.0 / 8000.0, 1.0 / 1200.0, 1.0 / 400.0);
-const float kMieG = 0.76;
+vec3 inv_scale_height() {
+    return vec3(1.0 / 8000.0, 1.0 / u_mie_scale_height, 1.0 / 400.0);
+}
 // Irradiancia solar fuera de la atmósfera en las unidades de radiancia del
 // sombreado de materiales (calibrada para que el cenit y la bruma lejana
 // casen con la exposición del terreno a mediodía).
@@ -47,16 +62,16 @@ const float kExposure = 1.0;
 // la columna completa, mirar justo bajo o sobre el horizonte daría
 // proporciones distintas y una línea en el horizonte. Coincide con el far plane.
 const float kRatioLength = 20000.0;
-const float kSunAngularRadius = 0.00465; // rad (0.27°)
 
 // Columnas de densidad relativa (m) de las tres capas sobre un segmento que
 // parte a altura y0 y sube dy en una longitud dist. Integral analítica de
 // exp(-y/H); con |dy/H| pequeño la diferencia cancela y se usa el punto medio.
 vec3 density_columns(float y0, float dy, float dist) {
-    vec3 k = dy * kInvScaleHeight;
-    vec3 e0 = exp(-y0 * kInvScaleHeight);
-    vec3 e1 = exp(-(y0 + dy) * kInvScaleHeight);
-    vec3 mid = exp(-(y0 + 0.5 * dy) * kInvScaleHeight);
+    vec3 inv_h = inv_scale_height();
+    vec3 k = dy * inv_h;
+    vec3 e0 = exp(-y0 * inv_h);
+    vec3 e1 = exp(-(y0 + dy) * inv_h);
+    vec3 mid = exp(-(y0 + 0.5 * dy) * inv_h);
     bvec3 flat_ray = lessThan(abs(k), vec3(1e-3));
     vec3 k_safe = mix(k, vec3(1.0), flat_ray); // sin 0/0 en la rama descartada
     return dist * mix((e0 - e1) / k_safe, mid, flat_ray);
@@ -65,12 +80,14 @@ vec3 density_columns(float y0, float dy, float dist) {
 // Espesor óptico por canal de unas columnas (R, M, bruma).
 vec3 optical_depth(vec3 col) {
     return (1.0 - u_airless)
-         * (kBetaRayleigh * col.x + vec3(kBetaMieExt * col.y + u_fog_density * col.z));
+         * (u_rayleigh_scale * kBetaRayleigh * col.x + u_mie_ext * col.y
+            + vec3(u_fog_density * col.z));
 }
 
 // Transmitancia de la luz del sol hasta la altura y (rayo al infinito).
 vec3 sun_transmittance(float y) {
-    vec3 col = exp(-y * kInvScaleHeight) / kInvScaleHeight;
+    vec3 inv_h = inv_scale_height();
+    vec3 col = exp(-y * inv_h) / inv_h;
     return exp(-optical_depth(col) / max(u_sun_dir.y, 0.05));
 }
 
@@ -80,8 +97,8 @@ float phase_rayleigh(float mu) {
 
 // Cornette-Shanks: Henyey-Greenstein con el factor (1 + μ²) de Rayleigh.
 float phase_mie(float mu) {
-    const float g2 = kMieG * kMieG;
-    float denom = 1.0 + g2 - 2.0 * kMieG * mu;
+    float g2 = u_mie_g * u_mie_g;
+    float denom = 1.0 + g2 - 2.0 * u_mie_g * mu;
     return 0.1193662 * (1.0 - g2) * (1.0 + mu * mu)
          / ((2.0 + g2) * denom * sqrt(denom)); // 3/(8π)
 }
@@ -90,9 +107,9 @@ float phase_mie(float mu) {
 // con la proporción entre capas de col_ratio y coseno mu respecto del sol.
 vec3 inscattered(vec3 col_ratio, vec3 opacity, float mu, float y_cam) {
     float iso = kMultiScatter * 0.0795775; // 1/(4π)
-    float scat_mie = kBetaMieScat * col_ratio.y + u_fog_density * col_ratio.z;
+    vec3 scat_mie = u_mie_scat * col_ratio.y + vec3(u_fog_density * col_ratio.z);
     vec3 scat = (1.0 - u_airless)
-              * (kBetaRayleigh * col_ratio.x * (phase_rayleigh(mu) + iso)
+              * (u_rayleigh_scale * kBetaRayleigh * col_ratio.x * (phase_rayleigh(mu) + iso)
                  + scat_mie * (phase_mie(mu) + iso));
     vec3 albedo = scat / max(optical_depth(col_ratio), vec3(1e-12));
     return kSunIrradiance * sun_transmittance(y_cam) * albedo * opacity;
@@ -141,7 +158,8 @@ vec3 apply_atmosphere(vec3 radiance, vec3 cam, vec3 pos) {
 vec3 sky_color(vec3 dir) {
     float y = u_camera_pos.y;
     float mu_up = max(dir.y, 1e-3);
-    vec3 col = exp(-y * kInvScaleHeight) / (kInvScaleHeight * mu_up);
+    vec3 inv_h = inv_scale_height();
+    vec3 col = exp(-y * inv_h) / (inv_h * mu_up);
     vec3 col_ratio = density_columns(y, mu_up * kRatioLength, kRatioLength);
     vec3 opacity = 1.0 - exp(-optical_depth(col));
     return inscattered(col_ratio, opacity, dot(dir, u_sun_dir), y);
