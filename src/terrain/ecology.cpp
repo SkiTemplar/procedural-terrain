@@ -272,9 +272,12 @@ void water_balance(const EcoInputs& in, const EcoClimate& climate, float t_air,
     const float surplus = std::max(p_mm - budyko_et_mm(p_mm, pet), 0.0f);
     const float lateral =
         std::min(std::exp(in.twi - kTwiMid), kLateralMaxGain) - 1.0f;
-    const float water = std::max(
+    const float rain_water = std::max(
         p_mm + surplus * (kLateralShare * lateral + kRiparianShare * in.riparian),
         0.0f);
+    // El freático del cauce cubre el déficit hasta la demanda, nunca más.
+    const float water = rain_water
+                      + glm::clamp(in.phreatic, 0.0f, 1.0f) * std::max(pet - rain_water, 0.0f);
     out.pet_mm = pet;
     out.water_mm = water;
     out.dryness = pet > 0.0f

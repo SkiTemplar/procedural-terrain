@@ -1,5 +1,6 @@
 #include "terrain/palette.h"
 
+#include "terrain/biome_field.h"
 #include "terrain/mesher.h"
 #include "terrain/regolith_palette.h"
 #include "terrain/stand.h"
@@ -42,19 +43,9 @@ constexpr float kConcavityFull = 0.08f; // concavidad que satura canal/arista
 constexpr float kReliefMinFrac = 0.6f;  // cota (× límite del bosque) desde la que se mide
 constexpr float kWetSandBandM = 0.9f; // m sobre el mar que moja el lavado de ola
 constexpr float kBankProbeM = 9.0f;   // paso de la sonda de lámina dulce de la ribera
-// Suelo árido de una serie estratificada: déficit hídrico desde el que la
-// cubierta se aclara, fracción máxima de suelo desnudo y su sombreado (el
-// regolito suelto es algo más oscuro que la roca fresca).
-constexpr float kAridBareLo = 0.35f;
-constexpr float kAridBareHi = 0.75f;
-constexpr float kAridSoilMax = 0.75f;
-constexpr float kAridSoilShade = 0.92f;
-// Precipitación anual (mm) entre la que el clima pasa de árido (suelo visible
-// en todas partes) a subhúmedo, y sombra de suelo que da un bosque abierto
-// (sabina y pino piñonero: copas separadas).
-constexpr float kAridPrecipLo = 300.0f;
-constexpr float kAridPrecipHi = 900.0f;
-constexpr float kAridCanopyCover = 0.15f;
+// Sombreado del suelo desnudo: el regolito suelto es algo más oscuro que la
+// roca fresca de la que sale.
+constexpr float kBareSoilShade = 0.92f;
 // Roca volcánica (mundo volcán): colada y escoria frescas frente a
 // meteorizadas, con la edad de superficie que da la historia eruptiva.
 constexpr glm::vec3 kFreshLava{0.15f, 0.145f, 0.14f};
@@ -381,11 +372,13 @@ glm::vec3 Palette::ground(Material m, float forest_density, float climate,
     glm::vec3 c;
     if (m == Material::Grass || m == Material::Forest) {
         // Los claros del mosaico de rodales (terrain/stand.h) son pradera
-        // también en el suelo, no solo ausencia de árboles.
+        // también en el suelo, no solo ausencia de árboles. Hierba y suelo
+        // de bosque son los del bioma (pradera atlántica, pasto pajizo de
+        // estepa, verde de selva), mezclados en el ecotono.
+        const GroundLook look = ground_look_at(*data_, cx, cz);
         const float stand_density =
             forest_density * (1.0f - stand_gap(cx, cz, forest_density));
-        c = glm::mix(material_color(Material::Grass),
-                     material_color(Material::Forest), stand_density);
+        c = glm::mix(look.grass, look.floor, stand_density);
         // Calvas agostadas donde el balance hídrico deja déficit (1 − ET/PET:
         // solanas de cresta, sombra de lluvia); en el clima hiperoceánico la
         // mediana es ~0.05, así que la escala arranca en 0.12. El bosque
@@ -401,16 +394,14 @@ glm::vec3 Palette::ground(Material m, float forest_density, float climate,
         const float dryness = glm::clamp(
             alt_dry * 0.30f + 0.30f * deficit + 0.55f * patch, 0.0f, 0.85f);
         c = glm::mix(c, glm::vec3{0.62f, 0.55f, 0.31f}, dryness);
-        if (!data_->strata.empty()) {
-            // Suelo árido sobre la serie: la cubierta rala deja ver el
-            // regolito, que tiene el color de su roca madre. Cuánto se ve lo
-            // decide el déficit local y, sobre todo, el clima: con 250 mm al
-            // año hasta la ladera más regada es estepa, no prado.
-            const float arid = 1.0f - glm::smoothstep(kAridPrecipLo, kAridPrecipHi,
-                                                      data_->config.mean_precip_mm);
-            const float bare = std::max(glm::smoothstep(kAridBareLo, kAridBareHi, deficit), arid)
-                             * (1.0f - kAridCanopyCover * forest_density);
-            c = glm::mix(c, rock_base(y, climate, cx, cz) * kAridSoilShade, kAridSoilMax * bare);
+        // Suelo desnudo entre las matas (biome.h): el de la cubierta rala del
+        // bioma, el que abre el déficit local y el de una superficie joven
+        // que la sucesión aún no ha cubierto. El regolito tiene el color de
+        // su roca madre (estratos, colada por edad o la formación del LEM).
+        const float bare =
+            bare_soil_fraction(look, deficit, surface_age_at(cx, cz), forest_density);
+        if (bare > 0.0f) {
+            c = glm::mix(c, rock_base(y, climate, cx, cz) * kBareSoilShade, bare);
         }
     } else if (m == Material::Sand) {
         // Arena de ribera (limo y arena fina húmedos junto a un cauce): parda
@@ -748,7 +739,7 @@ glm::vec3 Palette::face_variation(glm::vec3 c, Material m, float cx, float cz,
         // de ~25 m (claros de hojarasca), no cara a cara.
         const float litter = glm::smoothstep(
             0.55f, 0.75f, value_noise(cx * 0.04f - 3.0f, cz * 0.04f + 19.0f));
-        c = glm::mix(c, glm::vec3{0.36f, 0.29f, 0.19f}, 0.40f * litter);
+        c = glm::mix(c, ground_look_at(*data_, cx, cz).litter, 0.40f * litter);
     }
     // En la arena el salto por cara se reduce: de cerca dibujaba triángulos.
     // En la roca, algo mayor: las caras de una pared se separan en valor.

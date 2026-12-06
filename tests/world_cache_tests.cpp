@@ -49,6 +49,8 @@ TEST(WorldCache, IdaYVueltaConservaElMundo) {
     EXPECT_TRUE(same_bits(loaded->hydrology.whitewater, data.hydrology.whitewater));
     EXPECT_TRUE(same_bits(loaded->material, data.material));
     EXPECT_TRUE(same_bits(loaded->forest_density, data.forest_density));
+    ASSERT_EQ(data.biome.size(), data.material.size());
+    EXPECT_TRUE(same_bits(loaded->biome, data.biome));
     EXPECT_TRUE(same_bits(loaded->climate, data.climate));
     EXPECT_TRUE(same_bits(loaded->wave_energy, data.wave_energy));
     EXPECT_TRUE(same_bits(loaded->lithology, data.lithology));

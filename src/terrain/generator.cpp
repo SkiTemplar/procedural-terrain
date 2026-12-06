@@ -1,6 +1,7 @@
 #include "terrain/generator.h"
 
 #include "terrain/barren.h"
+#include "terrain/biome_field.h"
 #include "terrain/coast.h"
 #include "terrain/crop_window.h"
 #include "terrain/ecology.h"
@@ -929,6 +930,10 @@ void classify_materials(TerrainData& data, const Noise& noise,
             bank = riparian;
         }
     }
+    // Bioma por celda (biome_field.h): clasificación de Whittaker del clima
+    // de cada celda; su tope de dosel limita el bosque de la ecología.
+    const BiomeMapper biomes(data, climate);
+    data.biome.assign(data.material.size(), Biome::TemperateForest);
 
     std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int z) {
         for (int x = 0; x < res; ++x) {
@@ -1018,6 +1023,7 @@ void classify_materials(TerrainData& data, const Noise& noise,
             }
 
             Material m = Material::Grass;
+            data.biome[i] = biomes.zonal(x, z);
             if (h <= cfg.sea_level) {
                 m = Material::Seabed;
             } else if (!std::isnan(wl) && h < wl - 0.05f) {
@@ -1053,11 +1059,14 @@ void classify_materials(TerrainData& data, const Noise& noise,
                     in.slope = std::min(in.slope, slope);
                     in.alluvium_m += kBankDepositM;
                 }
+                in.phreatic = biomes.riparian_at(i);
                 in.jitter =
                     noise.fbm(p_km * 1.7f + glm::vec3{7.3f, 0.0f, 91.4f}, 3);
                 in.edge = noise.fbm(p_km * 0.45f + glm::vec3{14.3f, 0.0f, -7.2f},
                                     3, 2.0f, 0.48f);
                 const EcoCell eco = evaluate_ecology(in, climate);
+                const BiomeMapper::Cell site = biomes.classify(x, z, eco, in);
+                data.biome[i] = site.biome;
                 if (eco.snow_margin_c > 0.0f) {
                     m = Material::Snow;
                 } else if (!talus_m.empty() && talus_m[i] >= kScreeMinDepthM
@@ -1077,11 +1086,14 @@ void classify_materials(TerrainData& data, const Noise& noise,
                 } else {
                     // GRADIENTE, no binario: la densidad crece suave a través
                     // del umbral; el material solo etiqueta el núcleo denso.
-                    data.forest_density[i] = eco.forest;
-                    if (eco.forest > 0.5f) {
+                    data.forest_density[i] = site.forest;
+                    if (site.forest > 0.5f) {
                         m = Material::Forest;
                     }
                 }
+            }
+            if (m == Material::Marsh) {
+                data.biome[i] = Biome::Wetland;  // marisma: humedal litoral
             }
             data.material[i] = m;
         }
@@ -1104,6 +1116,7 @@ void classify_materials(TerrainData& data, const Noise& noise,
                                + static_cast<size_t>(x);
                 EcoInputs in = probe.inputs_at(x, z);
                 in.riparian = riparian[i] ? 1.0f : 0.0f;
+                in.phreatic = biomes.riparian_at(i);
                 data.dryness[static_cast<size_t>(gz) * static_cast<size_t>(pres)
                              + static_cast<size_t>(gx)] =
                     evaluate_ecology(in, climate).dryness;
