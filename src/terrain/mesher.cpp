@@ -1,5 +1,6 @@
 #include "terrain/mesher.h"
 
+#include "terrain/river_ribbon.h"
 #include "terrain/water_flow.h"
 #include "terrain/water_surface.h"
 #include "terrain/world_recipe.h"
@@ -171,6 +172,8 @@ std::optional<render::Mesh> build_water_mesh(const TerrainData& data) {
     // El shader advecta el rizado con este vector (flow map de dos fases),
     // sin depender de la posición absoluta.
     const RiverFlowField flow = compute_river_flow(data);
+    // T3: eje suavizado y semiancho de la lámina (terrain/river_ribbon).
+    const RiverRibbon ribbon = compute_river_ribbon(data);
 
     // Malla indexada con vértices compartidos entre celdas vecinas (~4x menos
     // memoria y ancho de banda que un quad suelto por celda).
@@ -194,16 +197,18 @@ std::optional<render::Mesh> build_water_mesh(const TerrainData& data) {
         const glm::vec2 vel = flow.at(i);
         // light.x lleva la marca de whitewater de la hidrología (0 = agua
         // tranquila, 0.5 = rápidos, 1 = cascada) para la espuma del shader;
-        // light.y = 1 en lagos (oleaje de viento por vértice, sin corriente).
+        // light.y = semiancho de la cinta de río (0 = lámina entera: lagos,
+        // remanso).
         const float ww =
             static_cast<float>(data.hydrology.whitewater[i]) * 0.5f;
-        const float is_lake = data.hydrology.lake[i] ? 1.0f : 0.0f;
-        // color = normal suave de la lámina (el agua no lleva tinte: su
-        // color sale de la óptica del shader).
+        // color = (n.x, desvío lateral al eje, n.z) de la normal suave de la
+        // lámina (n.y se reconstruye: el agua no lleva tinte, su color sale
+        // de la óptica del shader).
+        const glm::vec3 n = surface_normal(surface, x, z, hf.cell_size());
         vertices.push_back({{hf.world_x(x), y, hf.world_z(z)},
-                            surface_normal(surface, x, z, hf.cell_size()),
+                            {n.x, ribbon.lateral_m[i], n.z},
                             {vel.x, depth, vel.y},
-                            {ww, is_lake}});
+                            {ww, ribbon.half_width_m[i]}});
         return vertex_of[i];
     };
 
@@ -289,8 +294,9 @@ void append_sea_skirt(std::vector<render::Vertex>& vertices,
 render::Mesh build_sea_plane(float island_size_m, float sea_level) {
     const float half = sea_plane_half(island_size_m);
 
-    // Subdividido para que las olas de vértice del shader se noten. El color
-    // del vértice es la normal de reposo de la lámina (+y), como en los ríos.
+    // Subdividido (las olas son de normal por píxel, pero la rejilla acota el
+    // tamaño de los triángulos que recorta el plano cercano). El color del
+    // vértice es la normal de reposo de la lámina (+y), como en los ríos.
     constexpr int kRes = kSeaPlaneRes;
     std::vector<render::Vertex> vertices;
     vertices.reserve((kRes + 1) * (kRes + 1) + 4 * kRes);
@@ -313,6 +319,58 @@ render::Mesh build_sea_plane(float island_size_m, float sea_level) {
         }
     }
     append_sea_skirt(vertices, indices, kRes, sea_level);
+    return render::Mesh{vertices, indices};
+}
+
+std::optional<render::Mesh> build_shore_sheet(const TerrainData& data) {
+    if (!recipe_for(data.config.world).has_ocean || data.wave_energy.empty()) {
+        return std::nullopt;
+    }
+    const Heightfield& hf = data.height;
+    const int res = hf.resolution();
+    const float sea = data.config.sea_level;
+    const auto index = [res](int x, int z) {
+        return static_cast<size_t>(z) * static_cast<size_t>(res) + static_cast<size_t>(x);
+    };
+    // Muestra de la franja: playa o roca de la banda litoral entre poco bajo
+    // el mar y el remonte máximo posible.
+    const auto in_band = [&](int x, int z) {
+        const size_t i = index(x, z);
+        const float rel = hf.data()[i] - sea;
+        return data.wave_energy[i] > kShoreSheetMinEnergy && rel > -kShoreSheetBelowM
+            && rel < kShoreSheetTopM;
+    };
+    constexpr std::uint32_t kNoVertex = std::numeric_limits<std::uint32_t>::max();
+    std::vector<std::uint32_t> vertex_of(static_cast<size_t>(res) * res, kNoVertex);
+    std::vector<render::Vertex> vertices;
+    std::vector<std::uint32_t> indices;
+    const auto get_or_create = [&](int x, int z) {
+        const size_t i = index(x, z);
+        if (vertex_of[i] == kNoVertex) {
+            vertex_of[i] = static_cast<std::uint32_t>(vertices.size());
+            vertices.push_back({{hf.world_x(x), hf.data()[i] + kShoreSheetLiftM, hf.world_z(z)},
+                                {0.0f, 1.0f, 0.0f},
+                                {0.0f, 0.0f, 0.0f},
+                                {0.0f, 0.0f}});
+        }
+        return vertex_of[i];
+    };
+    for (int z = 0; z < res - 1; ++z) {
+        for (int x = 0; x < res - 1; ++x) {
+            if (!in_band(x, z) && !in_band(x + 1, z) && !in_band(x, z + 1)
+                && !in_band(x + 1, z + 1)) {
+                continue;
+            }
+            const std::uint32_t v00 = get_or_create(x, z);
+            const std::uint32_t v10 = get_or_create(x + 1, z);
+            const std::uint32_t v01 = get_or_create(x, z + 1);
+            const std::uint32_t v11 = get_or_create(x + 1, z + 1);
+            indices.insert(indices.end(), {v00, v01, v10, v10, v01, v11});
+        }
+    }
+    if (indices.empty()) {
+        return std::nullopt;
+    }
     return render::Mesh{vertices, indices};
 }
 

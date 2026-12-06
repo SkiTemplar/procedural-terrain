@@ -11,80 +11,43 @@
 
 namespace render {
 
-// Vértice del agua: olas largas por vértice en mar y lagos; los ríos llevan
-// su calado y su corriente por vértice (malla a resolución plena) y la normal
-// suave de su lámina en a_color. El mar muestrea su calado por píxel de
-// u_seabed (r = calado, g = energía de oleaje).
+// Vértice del agua. Tres mallas: el plano del mar (u_is_sea = 1), la lámina
+// de lavado sobre la playa (2, build_shore_sheet) y la malla interior de
+// ríos y lagos (0), que lleva su calado y su corriente por vértice y la
+// normal suave de su lámina en a_color. Ninguna ondula por vértice: el
+// oleaje es de normal por píxel (el plano del mar tiene vértices cada 625 m,
+// y una cota de vértice movía la línea de agua sin relación con el lavado).
 constexpr const char* kWaterVert = R"glsl(
 #version 460 core
 layout (location = 0) in vec3 a_pos;
-layout (location = 1) in vec3 a_color;  // normal suave de la lámina
+layout (location = 1) in vec3 a_color;  // (n.x, desvío lateral al eje, n.z) de la lámina
 layout (location = 2) in vec3 a_normal; // ríos: (v.x m/s, calado m, v.z m/s)
-layout (location = 3) in vec2 a_light;  // x = whitewater (0/0.5/1), y = 1 en lagos
+layout (location = 3) in vec2 a_light;  // x = whitewater (0/0.5/1), y = semiancho de cinta
 
 uniform mat4 u_view;
 uniform mat4 u_proj;
-uniform float u_time;
 uniform vec3 u_camera_pos;
-uniform vec3 u_wave_dir; // xz = dirección de VIAJE del oleaje dominante
-uniform int u_is_sea;    // 1 = plano del mar, 0 = malla de ríos/lagos
+uniform int u_is_sea;      // 1 = plano del mar, 2 = lavado, 0 = ríos/lagos
 uniform float u_sea_level; // m
-uniform float u_sea_half;  // semiancho del plano del mar (m)
-uniform float u_sea_grid;  // quads por lado del plano del mar
 
 out vec3 v_world_pos;
 out vec3 v_surf_n; // normal suave de la lámina (sin olas)
 out vec3 v_river;  // (velocidad.x, calado, velocidad.z) interpolado
 out float v_ww;    // whitewater interpolado
 out float v_remanso; // 1 = lámina de río a cota de mar (estuario)
-
-// Ola de vértice del mar de fondo en un punto (C4-W4: viaja con la rosa de
-// vientos, dos trenes, el secundario sesgado ~20°). Se aplana con la
-// distancia: a >4 km una ola de 15 cm subtiende <0.5 px y solo aporta ruido
-// de normal a incidencia rasante.
-float swell_at(vec2 xz) {
-    float dist = length(xz - u_camera_pos.xz);
-    float wave_k = clamp(1.0 - (dist - 2000.0) / 2000.0, 0.0, 1.0);
-    vec2 wd = normalize(u_wave_dir.xz + vec2(1e-5, 0.0));
-    vec2 wd2 = normalize(wd + vec2(-wd.y, wd.x) * 0.35);
-    return wave_k * (0.15 * sin(dot(xz, wd) * 0.05 - u_time * 1.1)
-                     + 0.08 * sin(dot(xz, wd2) * 0.13 - u_time * 1.7));
-}
-
-// Altura de ola del PLANO DEL MAR en xz: la que interpola su rejilla de
-// u_sea_grid² quads (triángulos tl-bl-tr / tr-bl-br, ver build_sea_plane).
-float sea_plane_swell(vec2 xz) {
-    float cell = 2.0 * u_sea_half / u_sea_grid;
-    vec2 g = (xz + vec2(u_sea_half)) / cell;
-    vec2 q = clamp(floor(g), vec2(0.0), vec2(u_sea_grid - 1.0));
-    vec2 f = g - q;
-    vec2 o = q * cell - vec2(u_sea_half);
-    float tl = swell_at(o);
-    float tr = swell_at(o + vec2(cell, 0.0));
-    float bl = swell_at(o + vec2(0.0, cell));
-    float br = swell_at(o + vec2(cell, cell));
-    return f.x + f.y <= 1.0 ? tl + f.x * (tr - tl) + f.y * (bl - tl)
-                            : br + (1.0 - f.x) * (bl - br) + (1.0 - f.y) * (tr - br);
-}
+out float v_lateral; // desvío con signo al eje suavizado del río (m)
+out float v_half;    // semiancho de la cinta (m); 0 = lámina entera
 
 void main() {
     vec3 p = a_pos;
-    // Los RÍOS no ondulan por vértice (auditoría 2026-10 #1): la fase
-    // dot(pos, dir) con direcciones distintas en vértices vecinos daba alturas
-    // sin correlación (la lámina "vibraba"). Su movimiento lo pone el flow map
-    // del fragment shader. Mar y lagos (a_light.y = 1) llevan oleaje de viento.
-    v_remanso = 0.0;
-    if (u_is_sea == 1 || a_light.y > 0.5) {
-        p.y += swell_at(a_pos.xz);
-    } else {
-        // REMANSO DEL ESTUARIO: la lámina a cota de mar sube y baja con el
-        // plano del mar (su misma interpolación), así que en la costura las
-        // dos superficies coinciden y el recorte del mar no deja grietas.
-        v_remanso = 1.0 - smoothstep(0.05, 0.5, a_pos.y - u_sea_level);
-        p.y += v_remanso * sea_plane_swell(a_pos.xz);
-    }
+    // REMANSO DEL ESTUARIO: la lámina interior a cota de mar toma el oleaje
+    // del mar en el fragment shader para que la costura no se lea.
+    v_remanso = u_is_sea == 0 ? 1.0 - smoothstep(0.05, 0.5, a_pos.y - u_sea_level) : 0.0;
     v_world_pos = p;
-    v_surf_n = a_color;
+    v_surf_n = vec3(a_color.x, sqrt(max(1.0 - a_color.x * a_color.x - a_color.z * a_color.z,
+                                        0.0)), a_color.z);
+    v_lateral = u_is_sea == 0 ? a_color.y : 0.0;
+    v_half = u_is_sea == 0 ? a_light.y : 0.0;
     v_river = a_normal;
     v_ww = a_light.x;
     // A distancia la faceta del terreno (10-40 m) puentea el cauce, más
@@ -95,10 +58,18 @@ void main() {
     // adelantan los vértices con calado: los de orilla (enterrados bajo el
     // talud) se quedan, o el quad entero de la celda asomaba y el cauce se
     // dibujaba como una escalera de rombos alineada con la rejilla.
+    // La lámina de lavado va pegada al heightfield y el terreno visible es su
+    // LOD facetado (con el relieve fino del DetailSampler de cerca): se
+    // adelanta 0.3 m + 0.6 % de la distancia para quedar siempre encima.
     vec3 to_cam = u_camera_pos - p;
     float cam_d = length(to_cam);
-    float pull = u_is_sea == 1 ? 0.0 : smoothstep(150.0, 600.0, cam_d) * 0.012 * cam_d
-                                       * smoothstep(0.05, 0.40, a_normal.y);
+    float pull = 0.0;
+    if (u_is_sea == 0) {
+        pull = smoothstep(150.0, 600.0, cam_d) * 0.012 * cam_d
+             * smoothstep(0.05, 0.40, a_normal.y);
+    } else if (u_is_sea == 2) {
+        pull = 0.3 + 0.006 * cam_d;
+    }
     gl_Position = u_proj * u_view * vec4(p + to_cam * (pull / max(cam_d, 1e-3)), 1.0);
 }
 )glsl";
@@ -120,6 +91,8 @@ in vec3 v_surf_n;
 in vec3 v_river;
 in float v_ww;
 in float v_remanso;
+in float v_lateral;
+in float v_half;
 
 uniform vec3 u_camera_pos;
 uniform int u_is_sea;        // 1 = plano del mar, 0 = malla de ríos/lagos
@@ -200,12 +173,10 @@ vec3 flow_phases(vec2 pos) {
 }
 
 // Superficie microfacetada: normal resuelta + α² de GGX (rugosidad al
-// cuadrado) con la varianza de pendiente que el píxel no resuelve, y la
-// fracción de espuma de cabrilla (whitecap) de la faceta (0 fuera del mar).
+// cuadrado) con la varianza de pendiente que el píxel no resuelve.
 struct WaterSurf {
     vec3 n;
     float alpha2;
-    float cap;
 };
 
 // Rugosidad del rizado capilar no resuelto (α de GGX) en mar y lagos.
@@ -245,21 +216,26 @@ WaterSurf inland_surface(vec2 xz, vec2 wd, float footprint) {
     }
     n = normalize(n + vec3(-slope.x, 0.0, -slope.y) * wr);
     float alpha = mix(0.04, 0.14, rough) + 0.04 * (1.0 - wr);
-    WaterSurf s = WaterSurf(n, alpha * alpha, 0.0);
+    WaterSurf s = WaterSurf(n, alpha * alpha);
     if (v_remanso > 0.0) {
-        WaterSurf sea = sea_waves(xz, wd, footprint, 0.0, 0.6);
+        WaterSurf sea = sea_waves(xz, wd, 0.6);
         s.n = normalize(mix(s.n, sea.n, v_remanso));
         s.alpha2 = mix(s.alpha2, sea.alpha2, v_remanso);
     }
     return s;
 }
 )glsl" R"glsl(
-// Calado del mar en el píxel (y energía de oleaje). Descarta donde la lámina
-// interior cubre el quad: el mar no se mete en el cauce (en el remanso enrasa
-// con el mar y es la única superficie). El recorte se encoge kSeaClipMargin
-// para que las dos mallas solapen en vez de dejar grietas de un píxel. Fuera
-// del heightfield el CLAMP devuelve el fondo del perímetro, que es abisal.
-vec2 sea_depth_energy() {
+vec2 domain_uv() {
+    return clamp((v_world_pos.xz + vec2(u_domain_half)) / (2.0 * u_domain_half), 0.0, 1.0);
+}
+
+// Fondo del mar en el píxel: (calado con signo, energía de oleaje, τ). Descarta
+// donde la lámina interior cubre el quad: el mar no se mete en el cauce (en el
+// remanso enrasa con el mar y es la única superficie). El recorte se encoge
+// kSeaClipMargin para que las dos mallas solapen en vez de dejar grietas de
+// un píxel. Fuera del heightfield el CLAMP devuelve el fondo del perímetro,
+// que es abisal.
+vec3 sea_bottom() {
     vec2 uv = (v_world_pos.xz + vec2(u_domain_half)) / (2.0 * u_domain_half);
     const float kSeaClipMargin = 0.05; // m
     float e = kSeaClipMargin / (2.0 * u_domain_half);
@@ -270,8 +246,7 @@ vec2 sea_depth_energy() {
     if (clip > 0.5) {
         discard;
     }
-    vec2 de = texture(u_seabed, clamp(uv, 0.0, 1.0)).rg;
-    return vec2(max(de.r, 0.0), de.g);
+    return texture(u_seabed, clamp(uv, 0.0, 1.0)).rgb;
 }
 
 // Coeficientes ópticos (1/m) a ~650/550/450 nm. Absorción del agua pura
@@ -281,14 +256,24 @@ vec2 sea_depth_energy() {
 const vec3 kSigmaA = vec3(0.45, 0.065, 0.02);
 const vec3 kCdomA = vec3(0.01, 0.04, 0.13);
 const float kWaterIor = 1.333;
-const float kSeaGlintMinAlpha2 = 0.08; // α ≈ 0.28
+// Rugosidad mínima del destello en el mar (α ≈ 0.12): por debajo, las olas
+// resueltas de cerca encendían píxeles sueltos de un blanco saturado.
+const float kSeaGlintMinAlpha2 = 0.015;
+// Agua de rompiente: extinción (1/m) y reflectancia difusa de la arena fina y
+// las burbujas que levantan los bores (verde lechoso claro).
+const float kTurbidExtinction = 5.0;
+// La lámina de lavado (pocos cm) es más clara: se ve la arena a través.
+const float kSwashTurbid = 0.35;
+const vec3 kTurbidReflectance = vec3(0.40, 0.50, 0.47);
 
 // Radiancia que sale del agua (sin fondo) y transmitancia del camino
 // sol → lecho → cámara para un calado h. Ángulos refractados por Snell sobre
 // la lámina en reposo (el camino no depende del rizado fino). marine = 1 en el
 // mar y en la boca del río ya mezclada con él (agua clara sobre arena), 0 en
-// el agua dulce turbia de cauces y lagos.
-vec3 water_column(float h, vec3 view_dir, float marine, out vec3 trans) {
+// el agua dulce turbia de cauces y lagos. turbid ∈ [0,1]: arena en suspensión
+// de la zona de rompiente (T3): los bores levantan el fondo y el agua somera
+// se vuelve lechosa, verde claro arenoso, y deja de transparentar el lecho.
+vec3 water_column(float h, vec3 view_dir, float marine, float turbid, out vec3 trans) {
     vec3 sigma_a = kSigmaA + kCdomA * (1.0 - marine);
     float b = mix(0.25, 0.06, marine);
     // Mar con partícula fina: azul verdoso hondo (iter. 7: menos verde y
@@ -301,12 +286,18 @@ vec3 water_column(float h, vec3 view_dir, float marine, out vec3 trans) {
     float cv = sqrt(1.0 - (1.0 - view_dir.y * view_dir.y) * inv_n2);
     float sy = max(u_sun_dir.y, 0.0);
     float cs = sqrt(1.0 - (1.0 - sy * sy) * inv_n2);
-    trans = exp(-(sigma_a + b) * h * (1.0 / cv + 1.0 / cs));
+    float path = h * (1.0 / cv + 1.0 / cs);
+    // Arena y burbujas en suspensión: dispersor casi conservativo (albedo de
+    // dispersión simple alto) que se suma a la extinción del agua.
+    vec3 tau_w = (sigma_a + b) * path;
+    float tau_t = kTurbidExtinction * turbid * path;
+    trans = exp(-(tau_w + tau_t));
     // Irradiancia bajo la superficie en las unidades del terreno
     // (cielo 0.40 + sol 1.10·cos), menos lo que refleja la lámina al sol.
     float e_w = 0.40 + 1.10 * sy * 0.97;
     vec3 r_inf = 0.33 * b_b / (sigma_a + b_b);
-    return e_w * r_inf * (1.0 - trans);
+    vec3 r = (r_inf * tau_w + kTurbidReflectance * tau_t) / max(tau_w + tau_t, vec3(1e-4));
+    return e_w * r * (1.0 - trans);
 }
 
 // Destello solar: BRDF de microfacetas GGX + visibilidad de Smith correlada
@@ -326,53 +317,63 @@ vec3 sun_glint(vec3 n, vec3 v, float alpha2) {
     return vec3(1.0, 0.95, 0.86) * (3.4557 * d * vis * f * nl);
 }
 )glsl" R"glsl(
-// ESPUMA DE ROMPIENTE (auditoría 2026-10 #3): H_s = H_abierto·√E (oleaje
-// limitado por fetch) y la ola rompe donde H ≥ γ·h, así que la zona de
-// rompiente acaba en h_b = H_s/γ. Los frentes de ola viajan hacia la orilla
-// paralelos a las isóbatas (la refracción los alinea con el fondo): su fase
-// avanza hacia calado menor con el tiempo. La espuma es un encaje de ruido
-// cuya cobertura crece con la rotura, no una banda dura; a lo lejos el ruido
-// se sustituye por su media (sin aliasing). Costa abrigada: sin espuma.
-// fw = variación del calado en un píxel (fwidth): a lo lejos la rompiente y
-// el cordón de orilla, de pocos metros, se ensanchan a 1.5-3 px para que toda
-// la costa conserve su línea de espuma.
-float sea_foam(float depth, float wave_e, vec2 wd, float footprint, float fw) {
-    float h_s = u_wave_hmax * sqrt(wave_e);
-    float h_b = max(h_s / u_breaker_index, 0.05);
-    float zone = 1.0 - smoothstep(0.25 * h_b, max(1.3 * h_b, 3.0 * fw), depth);
-    float whiteness = smoothstep(0.3, 1.1, h_s);
-    vec2 p = v_world_pos.xz;
-    float warp = w_vnoise(p * 0.08 + wd * (u_time * 0.05));
-    float front = 0.5 + 0.5 * sin(depth / h_b * 8.0 + u_time * 1.6 + warp * 5.0);
-    vec2 drift = wd * (u_time * 0.35);
-    float lace = 0.6 * w_vnoise((p - drift) * 0.45)
-               + 0.4 * w_vnoise((p - drift * 1.6) * 1.7 + vec2(5.2, 1.3));
-    lace = mix(lace, 0.5, smoothstep(0.4, 2.5, footprint));
-    float cover = zone * whiteness * (0.30 + 0.70 * front);
-    // Lámina de lavado: el agua que sube por la playa deja espuma fina.
-    float swash = (1.0 - smoothstep(0.0, 0.18 * h_b + 0.04, depth)) * whiteness;
-    cover = max(cover, swash * (0.55 + 0.45 * front));
-    float lace_foam = smoothstep(1.0 - cover, 1.45 - cover, lace)
-                    * smoothstep(0.0, 0.15, cover);
-    // Línea de orilla continua: el borde del lavado deja siempre un cordón
-    // de espuma, ondulado por el mismo warp; en costa abrigada es más fino.
-    float line_w = max((0.06 + 0.10 * warp) * (0.5 + 0.5 * whiteness) + 0.03, 1.5 * fw);
-    float line = 1.0 - smoothstep(0.35 * line_w, line_w, depth);
-    float far_k = smoothstep(0.5, 3.0, footprint);
-    return max(lace_foam, line * mix(0.55 + 0.35 * whiteness, 0.85, far_k));
+// LAVADO Y ARENA MOJADA (T3). elev = cota sobre el mar del punto (negativa
+// bajo el agua) leída del MISMO calado filtrado en el plano del mar y en la
+// lámina de lavado: en la línea de agua las dos mallas dan el mismo valor y
+// el contacto no se ve aunque el terreno visible sea un LOD facetado.
+// La paleta ya pinta la arena mojada sobre el mar (beach_sand) y el terreno
+// sumergido toma el gris del fondo marino: en la línea de agua había un salto
+// de tono que seguía las caras del LOD. Bajo pocos cm de agua la transmitancia
+// lleva ese gris al de la arena mojada (kSeabedToWetSand = cociente de los dos
+// albedos, misma luz a ambos lados) y lo suelta con el calado, cuando ya
+// manda el color del agua.
+const vec3 kSeabedToWetSand = vec3(1.0, 0.86, 0.76);
+// Empapado extra que deja la retirada de cada ola sobre la arena mojada.
+const vec3 kSoakedSand = vec3(0.84, 0.86, 0.90);
+
+struct Swash {
+    float covered; // 1 = bajo el lavado o el mar
+    float front;   // espuma del frente del lavado
+    vec3 wet;      // transmitancia de la arena mojada
+    float sheen;   // película brillante que deja la retirada
+    float film;    // espesor de la lámina de lavado (m)
+    float uprush;  // 1 mientras la lámina sube
+};
+
+Swash shore_swash(float elev, ShoreWave s, float fw) {
+    float z = swash_level(s);
+    float aw = max(fw, 0.003);
+    float covered = smoothstep(-aw, aw, z - elev);
+    // El frente lleva ~1 m de espuma en horizontal (pendiente × 1 m en cota):
+    // al subir es un bore blanco, al retirarse un cordón fino.
+    float band = s.beach * 1.2 + aw;
+    float uprush = 1.0 - smoothstep(0.18, 0.40, s.shore_q);
+    float front = covered * (1.0 - smoothstep(0.0, band, z - elev)) * mix(0.5, 1.0, uprush)
+                * smoothstep(0.0, 0.04, s.runup);
+    float sheen = (1.0 - covered) * (1.0 - smoothstep(0.0, 0.5 * s.runup_max + 0.02, elev - z))
+                * smoothstep(0.3, 0.6, s.shore_q);
+    // Bajo el mar: gris del fondo → arena mojada en la playa somera (la
+    // pendiente suave delata arena; la roca y la grava son empinadas).
+    float sandy = 1.0 - smoothstep(0.08, 0.20, s.beach);
+    vec3 wet = elev < 0.0
+        ? mix(vec3(1.0), kSeabedToWetSand, sandy * (1.0 - smoothstep(0.05, 0.9, -elev)))
+        : mix(vec3(1.0), kSoakedSand, sheen);
+    // Espesor de agua hasta la cota del lavado: el mismo a los dos lados de
+    // la línea de agua (en el mar, calado + cota del lavado).
+    return Swash(covered, front, wet, sheen, max(z - elev, 0.0), uprush);
 }
 
-// Boca del río: la lámina dulce a cota de mar dentro de la banda de oleaje
-// recibe la rompiente (espuma donde el cauce se encuentra con las olas).
-float mouth_foam(float depth, float wave_e, vec2 wd, float footprint, float fw) {
-    float k = v_remanso * smoothstep(0.05, 0.30, wave_e);
-    return k > 0.0 ? k * sea_foam(depth, wave_e, wd, footprint, fw) : 0.0;
+// Brillo de la arena empapada: reflejo especular del cielo con el Fresnel de
+// una película plana.
+vec3 wet_sheen(vec3 view_dir, float sheen) {
+    vec3 r = reflect(-view_dir, vec3(0.0, 1.0, 0.0));
+    float f = 0.02 + 0.98 * pow(1.0 - max(view_dir.y, 0.0), 5.0);
+    return sheen * 0.6 * f * sky_color(r);
 }
 
 // Energía de oleaje bajo la lámina interior (banda litoral; 0 tierra adentro).
 float shore_energy() {
-    vec2 uv = (v_world_pos.xz + vec2(u_domain_half)) / (2.0 * u_domain_half);
-    return texture(u_seabed, clamp(uv, 0.0, 1.0)).g;
+    return texture(u_seabed, domain_uv()).g;
 }
 
 // Óptica de boca: la lámina dulce que se mezcla con el mar (remanso a su cota
@@ -402,36 +403,16 @@ float river_foam(vec2 vel, float footprint) {
     return clamp(mix(0.30, 0.95, step_k) * streak * smoothstep(0.05, 0.5, v_ww), 0.0, 1.0);
 }
 )glsl" R"glsl(
-void main() {
-    // Huella del píxel en el plano del agua (m): decide qué olas se resuelven.
-    vec3 dpx = dFdx(v_world_pos);
-    vec3 dpy = dFdy(v_world_pos);
-    float footprint = max(length(dpx.xz), length(dpy.xz)) + 1e-3;
-    vec3 face_n = normalize(cross(dpx, dpy));
-    vec3 view_dir = normalize(u_camera_pos - v_world_pos);
-    vec2 wd = normalize(u_wave_dir.xz + vec2(1e-5, 0.0));
+struct Optics {
+    vec3 radiance; // radiancia que añade el agua
+    vec3 trans;    // transmitancia por canal de lo que hay detrás
+};
 
-    bool sea = u_is_sea == 1;
-    vec2 de = sea ? sea_depth_energy() : vec2(max(v_river.y, 0.0), shore_energy());
-    float depth = de.x;
-    float fw = fwidth(depth);
-    float marine = sea ? 1.0 : estuary_marine(de.y);
-    WaterSurf surf = sea ? sea_waves(v_world_pos.xz, wd, footprint, sea_cap_probability(de),
-                                     sea_amplitude(de))
-                         : inland_surface(v_world_pos.xz, wd, footprint);
-    // PARED DE AGUA: en el borde de la cinta del río los triángulos que caen
-    // a la orilla son casi verticales; se desvanecen salvo en cascadas y
-    // rápidos declarados (whitewater), donde la cortina es real.
-    float wall_k = sea ? 0.0 : (1.0 - smoothstep(0.30, 0.60, face_n.y))
-                             * (1.0 - smoothstep(0.40, 0.75, v_ww));
-
-    // Una película de pocos cm rota por el lecho no forma un espejo continuo:
-    // la reflexión especular escala con el calado (sin esto el ángulo rasante
-    // opaca los márgenes someros y el río se lee "desbordado"). Cauce lejano
-    // (huella > 0.5 m): una cinta de un píxel con el Fresnel rasante del
-    // cielo se leía como raya blanca; a distancia pesa el color del agua.
-    float film_k = sea ? 1.0 : 1.0 - exp(-depth * 4.0);
-    float far_river = sea ? 0.0 : smoothstep(0.5, 3.0, footprint);
+// Óptica de la lámina: Fresnel entre el cielo (y la isla) reflejado y la luz
+// que sale de la columna, más el destello solar. refl_k escala la reflexión
+// (película somera, cinta lejana) y glint_k el destello.
+Optics water_optics(WaterSurf surf, vec3 view_dir, float optical_depth, float marine,
+                    float turbid, bool sea, float refl_k, float glint_k) {
     vec3 refl;
     float fresnel;
     if (sea) {
@@ -439,83 +420,215 @@ void main() {
     } else {
         refl = reflect(-view_dir, surf.n);
         float cos_v = max(dot(view_dir, surf.n), 0.0);
-        fresnel = (0.02 + 0.98 * pow(1.0 - cos_v, 5.0)) * film_k * (1.0 - 0.2 * far_river);
+        fresnel = 0.02 + 0.98 * pow(1.0 - cos_v, 5.0);
     }
+    fresnel *= refl_k;
     refl.y = abs(refl.y); // el espejo del agua nunca mira bajo el horizonte
-
     vec3 trans;
-    // Estilización del mar: la columna óptica se acorta (kSeaOpticalScale)
-    // para que el degradado arena → turquesa → azul marino se extienda más
-    // mar adentro y se lea la batimetría desde lejos.
-    // Ríos y lagos (iter. 10): al revés, la columna se alarga ×kInlandOpticalScale
-    // (menos en la boca, que ya es agua clara de mar). Con el calado físico un
-    // cauce de 0.3-1 m transmitía el 60-80 % y toda la sección se leía como una
-    // banda de grava gris; así el núcleo es una cinta opaca y solo el margen
-    // de pocos centímetros deja ver el lecho. Con ×5 el núcleo salía casi
-    // negro (grieta oscura en el bosque); ×2 conserva el color propio.
-    const float kSeaOpticalScale = 0.6;
-    const float kInlandOpticalScale = 2.0;
-    float optical = sea ? depth * kSeaOpticalScale
-                        : depth * mix(kInlandOpticalScale, 1.0, marine);
-    vec3 body = water_column(optical, view_dir, marine, trans);
-    // Iter. 10: en la plataforma somera el cuerpo turquesa es claro y el ±35 %
-    // por cara pintaba las caras de 28 m (de borde sin antialiasing) como un
-    // damero de escalones; ahí la cara se separa sobre todo por su reflejo.
-    float facet_light = sea ? mix(1.0, sea_facet_light(surf.n),
-                                  mix(0.35, 1.0, smoothstep(2.0, 8.0, depth)))
-                            : 1.0;
+    vec3 body = water_column(optical_depth, view_dir, marine, turbid, trans);
     vec4 cloud = cloud_layer(refl);
     vec3 sky_refl = mix(sky_color(refl), cloud.rgb,
                         cloud.a * (sea ? kSeaCloudRefl : kInlandCloudRefl));
-    // Reflejo de la isla (iter. 11): el rayo reflejado, con la normal de
-    // faceta a medio camino de la vertical (las caras rompen el reflejo en
-    // trozos sin dispersarlo por todo el cielo), se marcha sobre el relieve.
-    // Solo donde el Fresnel pesa: mirando hacia abajo no se ve y no se paga.
+    // Reflejo de la isla: solo donde el Fresnel pesa (mirando hacia abajo no
+    // se ve y no se paga).
     if (sea && fresnel > 0.03) {
         vec3 r_isl = reflect(-view_dir, normalize(mix(vec3(0.0, 1.0, 0.0), surf.n, 0.75)));
         r_isl.y = abs(r_isl.y);
-        vec4 isl = island_reflection(v_world_pos, r_isl);
+        float soft = clamp(1.4 * sqrt(surf.alpha2), 0.01, 0.2);
+        vec4 isl = island_reflection(v_world_pos, r_isl, soft);
         sky_refl = mix(sky_refl, isl.rgb, isl.a * smoothstep(0.03, 0.05, fresnel));
     }
-    // Mar a contraluz: con la rugosidad de una faceta lisa cada cara de 7-28 m
-    // que caía en el lóbulo especular se encendía entera y el destello salía
-    // como un damero de cuadros blancos. Rugosidad mínima en el mar: el
-    // destello se reparte en una estela continua.
-    float glint_a2 = sea ? max(surf.alpha2, kSeaGlintMinAlpha2) : surf.alpha2;
-    vec3 radiance = fresnel * sky_refl + (1.0 - fresnel) * body * facet_light
-                  + sun_glint(surf.n, view_dir, glint_a2) * film_k * (1.0 - wall_k)
-                    * (1.0 - 0.3 * far_river);
-    trans *= 1.0 - fresnel;
+    float a2 = sea ? max(surf.alpha2, kSeaGlintMinAlpha2) : surf.alpha2;
+    vec3 radiance = fresnel * sky_refl + (1.0 - fresnel) * body
+                  + sun_glint(surf.n, view_dir, a2) * glint_k;
+    return Optics(radiance, trans * (1.0 - fresnel));
+}
 
-    float foam = sea ? max(sea_foam(depth, de.y, wd, footprint, fw), surf.cap)
-                     : max(river_foam(v_river.xz, footprint),
-                           mouth_foam(depth, de.y, wd, footprint, fw));
-    // Espuma = agua aireada: difusor blanco opaco; en el mar la cabrilla toma
-    // la luz de su faceta (las caras de espuma también se separan en valor).
-    vec3 foam_col = vec3(0.86, 0.89, 0.90) * (0.40 + 1.10 * max(u_sun_dir.y, 0.0))
-                  * mix(1.0, facet_light, 0.6);
-    radiance = mix(radiance, foam_col, foam * 0.85);
-    trans *= 1.0 - foam * 0.85;
+// Espuma = agua aireada: difusor blanco casi opaco.
+Optics add_foam(Optics o, float foam) {
+    vec3 foam_col = vec3(0.95, 0.97, 0.98) * (0.55 + 1.15 * max(u_sun_dir.y, 0.0));
+    return Optics(mix(o.radiance, foam_col, foam * 0.9), o.trans * (1.0 - foam * 0.9));
+}
 
+// Estilización del mar: la columna óptica se acorta (kSeaOpticalScale) para
+// que el degradado arena → turquesa → azul marino se extienda más mar adentro
+// y se lea la batimetría desde lejos. Ríos y lagos (iter. 10): al revés, la
+// columna se alarga ×kInlandOpticalScale (menos en la boca, que ya es agua
+// clara de mar): así el núcleo es una cinta de color propio y solo el margen
+// de pocos centímetros deja ver el lecho.
+const float kSeaOpticalScale = 0.6;
+const float kInlandOpticalScale = 2.0;
+
+// Espuma del frente del lavado, con el encaje rompiendo su borde de atrás.
+float swash_foam(Swash s, float lace) {
+    float body = s.covered * s.uprush * 0.45 * smoothstep(0.45, 0.85, lace)
+               * (1.0 - smoothstep(0.0, 0.06, s.film));
+    return max(s.front * mix(0.55, 1.0, smoothstep(0.25, 0.65, lace)), body);
+}
+
+Optics shade_sea(vec2 wd, float footprint, vec3 view_dir) {
+    vec3 bottom = sea_bottom();
+    float fw_depth = fwidth(bottom.r);
+    vec2 uv = domain_uv();
+    vec2 p = v_world_pos.xz;
+    float depth = max(bottom.r, 0.0);
+    vec2 de = vec2(depth, bottom.g);
+    ShoreWave sw = shore_wave(p, uv, depth, sea_open_energy(de), bottom.b, wd);
+    float phase_aw = fwidth(sw.phase);
+    WaterSurf surf = sea_surface(p, wd, de, sw);
+    Swash s = shore_swash(-bottom.r, sw, fw_depth);
+    // Película de pocos cm: no forma un espejo continuo (sin esto la orilla
+    // somera reflejaba el cielo entero y dibujaba la línea de agua).
+    float film_k = 1.0 - exp(-s.film * 6.0);
+    // Turbidez de rompiente: donde rompen las olas y hacia la orilla; en la
+    // línea de agua, la misma que la lámina de lavado (sin costura).
+    float turbid = sw.weight * smoothstep(0.45, 1.2, sw.ratio) * smoothstep(0.05, 0.25, de.y);
+    turbid = mix(kSwashTurbid * smoothstep(0.05, 0.25, de.y), turbid, smoothstep(0.0, 0.5, depth));
+    Optics o = water_optics(surf, view_dir, s.film * kSeaOpticalScale, 1.0, turbid, true,
+                            film_k, film_k);
+    o.radiance = o.radiance * s.covered + wet_sheen(view_dir, s.sheen);
+    o.trans = mix(vec3(1.0), o.trans, s.covered) * s.wet;
+    float lace = foam_lace(p, wd);
+    float foam = max(surf_foam(sw, p, footprint, lace, phase_aw), swash_foam(s, lace));
+    return add_foam(o, foam);
+}
+
+// Lámina de lavado sobre la playa (mesher: build_shore_sheet): solo donde la
+// ola sube o acaba de retirarse; lo demás se descarta.
+Optics shade_swash_sheet(vec2 wd, float footprint, vec3 view_dir) {
+    vec2 uv = domain_uv();
+    vec4 b = texture(u_seabed, uv);
+    float elev = -b.r;
+    float fw = fwidth(elev);
+    vec2 p = v_world_pos.xz;
+    ShoreWave sw = shore_wave(p, uv, 0.0, b.g, u_travel_cap, wd);
+    if (elev > sw.setup + sw.runup_max + 0.05) {
+        discard;
+    }
+    // El calado filtrado (texel de 4.9 m) y el LOD del terreno no cortan el
+    // mar en el mismo sitio: donde la textura ya da mar pero el terreno sigue
+    // fuera del agua, la lámina continúa con la película de la orilla. Donde
+    // el plano del mar sí se ve, la lámina queda debajo y no pasa el z-test.
+    Swash s = shore_swash(max(elev, 0.0), sw, fw);
+    if (s.covered <= 0.0 && s.sheen <= 0.005) {
+        discard; // arena seca o con la mojadura que ya pinta la paleta
+    }
+    Optics o = Optics(wet_sheen(view_dir, s.sheen), s.wet);
+    if (s.covered > 0.0) {
+        WaterSurf surf = sea_waves(p, wd, 0.25);
+        float film_k = 1.0 - exp(-s.film * 6.0);
+        float turbid = kSwashTurbid * smoothstep(0.05, 0.25, b.g);
+        Optics w = water_optics(surf, view_dir, s.film * kSeaOpticalScale, 1.0, turbid, false,
+                                film_k, film_k);
+        o.radiance = mix(o.radiance, w.radiance, s.covered);
+        o.trans = mix(o.trans, w.trans * s.wet, s.covered);
+    }
+    return add_foam(o, swash_foam(s, foam_lace(p, wd)));
+}
+
+// Boca del río: la lámina dulce a cota de mar dentro de la banda de oleaje
+// recibe la rompiente (espuma donde el cauce se encuentra con las olas).
+float mouth_foam(float depth, float energy, vec2 wd, float footprint, float phase_aw) {
+    float k = v_remanso * smoothstep(0.05, 0.30, energy);
+    if (k <= 0.0) {
+        return 0.0;
+    }
+    vec2 uv = domain_uv();
+    vec2 p = v_world_pos.xz;
+    ShoreWave sw = shore_wave(p, uv, depth, energy, texture(u_seabed, uv).b, wd);
+    return k * surf_foam(sw, p, footprint, foam_lace(p, wd), phase_aw);
+}
+
+// CINTA DEL RÍO (T3, terrain/river_ribbon): solo hay agua a menos de un
+// semiancho del eje suavizado; la orilla sigue la curva, no los escalones de
+// celda del cauce tallado. Devuelve (cobertura, distancia relativa al eje).
+// Una cinta más estrecha que el píxel se ensancha hasta un píxel con la
+// opacidad repartida (la cobertura media se conserva: no centellea).
+vec2 river_ribbon(float footprint) {
+    if (v_half <= 0.0) {
+        return vec2(1.0, 0.0);
+    }
+    float hw = max(v_half, 0.75 * footprint);
+    float edge = max(0.8 * footprint, 0.10);
+    float r = abs(v_lateral);
+    float cover = (1.0 - smoothstep(hw - 0.5 * edge, hw + 0.5 * edge, r)) * (v_half / hw);
+    return vec2(cover, r / hw);
+}
+
+// Grava mojada de la orilla (transmitancia): banda de ~0.7 m fuera de la
+// cinta, donde la lámina sube y baja con el caudal.
+vec3 wet_bank(float rel, float half_w) {
+    float band = 0.7 / max(half_w, 0.5);
+    float k = smoothstep(1.0, 1.0 + 0.3 * band, rel) * (1.0 - smoothstep(1.0 + 0.5 * band, 1.0 + band, rel));
+    return mix(vec3(1.0), vec3(0.78, 0.80, 0.82), k);
+}
+
+Optics shade_inland(vec2 wd, float footprint, vec3 view_dir, vec3 face_n) {
+    vec2 rib = river_ribbon(footprint);
+    // Sección parabólica: hondo en el eje y somero hacia la orilla.
+    float profile = v_half > 0.0 ? clamp(1.6 * (1.0 - rib.y * rib.y), 0.0, 1.5) : 1.0;
+    float depth = max(v_river.y, 0.0) * profile;
+    float energy = shore_energy();
+    float marine = estuary_marine(energy);
+    float phase_aw = fwidth(texture(u_seabed, domain_uv()).b / u_wave_period);
+    WaterSurf surf = inland_surface(v_world_pos.xz, wd, footprint);
+    // PARED DE AGUA: en el borde de la cinta del río los triángulos que caen
+    // a la orilla son casi verticales; se desvanecen salvo en cascadas y
+    // rápidos declarados (whitewater), donde la cortina es real.
+    float wall_k = (1.0 - smoothstep(0.30, 0.60, face_n.y))
+                 * (1.0 - smoothstep(0.40, 0.75, v_ww));
+    // Una película de pocos cm rota por el lecho no forma un espejo continuo;
+    // cauce lejano (huella > 0.5 m): una cinta de un píxel con el Fresnel
+    // rasante del cielo se leía como raya blanca: pesa el color del agua.
+    float film_k = 1.0 - exp(-depth * 4.0);
+    float far_river = smoothstep(0.5, 3.0, footprint);
+    float optical = depth * mix(kInlandOpticalScale, 1.0, marine);
+    Optics o = water_optics(surf, view_dir, optical, marine, 0.0, false,
+                            film_k * (1.0 - 0.2 * far_river),
+                            film_k * (1.0 - wall_k) * (1.0 - 0.3 * far_river));
+    o = add_foam(o, max(river_foam(v_river.xz, footprint),
+                        mouth_foam(depth, energy, wd, footprint, phase_aw)));
     // FLECO de orilla: en el agua de pocos cm el borde se deshilacha con
     // ruido fino en vez de cortar al escalón de la celda. Junto con la pared
     // de cinta, devuelve la transmitancia hacia 1 (solo queda la orilla).
     float keep = 1.0 - 0.85 * wall_k;
-    if (!sea && depth < 0.15) {
+    if (v_half <= 0.0 && depth < 0.15) {
         keep *= mix(0.4 + 0.6 * w_vnoise(v_world_pos.xz * 1.7), 1.0, depth / 0.15);
     }
-    radiance *= keep;
-    trans = mix(vec3(1.0), trans, keep);
+    keep *= rib.x;
+    o.radiance *= keep;
+    o.trans = mix(v_half > 0.0 ? wet_bank(rib.y, v_half) : vec3(1.0), o.trans, keep);
+    return o;
+}
+)glsl" R"glsl(
+void main() {
+    // Huella del píxel en el plano del agua (m): decide qué olas se resuelven.
+    vec3 dpx = dFdx(v_world_pos);
+    vec3 dpy = dFdy(v_world_pos);
+    float footprint = max(length(dpx.xz), length(dpy.xz)) + 1e-3;
+    g_pixel_xz = vec4(dpx.xz, dpy.xz);
+    vec3 face_n = normalize(cross(dpx, dpy));
+    vec3 view_dir = normalize(u_camera_pos - v_world_pos);
+    vec2 wd = normalize(u_wave_dir.xz + vec2(1e-5, 0.0));
+
+    Optics o;
+    if (u_is_sea == 1) {
+        o = shade_sea(wd, footprint, view_dir);
+    } else if (u_is_sea == 2) {
+        o = shade_swash_sheet(wd, footprint, view_dir);
+    } else {
+        o = shade_inland(wd, footprint, view_dir, face_n);
+    }
 
     // La perspectiva aérea actúa sobre el conjunto agua + lecho: el lecho ya
     // lleva la suya, así que basta con aplicarla a la parte opaca (1 − T) del
     // agua. lit es la radiancia HDR por unidad de opacidad; se tonemapea como
     // cualquier otro material antes de la mezcla de doble fuente.
-    vec3 opacity = max(vec3(1.0) - trans, vec3(1e-3));
-    vec3 lit = radiance / opacity;
+    vec3 opacity = max(vec3(1.0) - o.trans, vec3(1e-3));
+    vec3 lit = o.radiance / opacity;
     vec3 color = tonemap(apply_atmosphere(lit, u_camera_pos, v_world_pos));
     frag_color = vec4(color * opacity, 1.0);
-    frag_trans = vec4(trans, 1.0);
+    frag_trans = vec4(o.trans, 1.0);
 }
 )glsl";
 

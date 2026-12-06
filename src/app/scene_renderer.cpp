@@ -7,6 +7,7 @@
 #include "render/terrain_shaders.h"
 #include "terrain/coast.h"
 #include "terrain/mesher.h"
+#include "terrain/shore_waves.h"
 #include "terrain/world_recipe.h"
 #include "ui/debug_ui.h"
 
@@ -288,9 +289,8 @@ void SceneRenderer::draw_water(World& world, const render::Camera& camera,
     water_shader_.set_float("u_wave_hmax", terrain::kOpenSeaWaveHeightM);
     water_shader_.set_float("u_breaker_index", terrain::kBreakerIndex);
     water_shader_.set_float("u_sea_level", world.data.config.sea_level);
-    water_shader_.set_float("u_sea_half",
-                            terrain::sea_plane_half(world.data.config.size_m));
-    water_shader_.set_float("u_sea_grid", static_cast<float>(terrain::kSeaPlaneRes));
+    water_shader_.set_float("u_wave_period", terrain::kShoreWavePeriodS);
+    water_shader_.set_float("u_travel_cap", terrain::kShoreTravelCapS);
     water_shader_.set_int("u_seabed", 0);
     set_land_uniforms(water_shader_, world.data);
     water_shader_.set_int("u_sea_clip", 1);
@@ -310,6 +310,10 @@ void SceneRenderer::draw_water(World& world, const render::Camera& camera,
         world.sea.draw();
         glDepthFunc(GL_LESS);
         glDisable(GL_DEPTH_CLAMP);
+        if (world.shore_sheet) {
+            water_shader_.set_int("u_is_sea", 2);
+            world.shore_sheet->draw();
+        }
     }
     water_shader_.set_int("u_is_sea", 0);
     if (world.water) {

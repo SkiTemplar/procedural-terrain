@@ -1,5 +1,6 @@
 #include "app/world.h"
 
+#include "terrain/shore_waves.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -22,26 +23,21 @@ void SeabedTexture::release() {
 void SeabedTexture::rebuild(const terrain::TerrainData& data) {
     release();
     constexpr int kRes = 2048;
-    const auto& hf = data.height;
-    const int res = hf.resolution();
-    const float sea = data.config.sea_level;
-    std::vector<float> texels(static_cast<size_t>(kRes) * kRes * 2);
-    for (int z = 0; z < kRes; ++z) {
-        for (int x = 0; x < kRes; ++x) {
-            const int sx = x * (res - 1) / (kRes - 1);
-            const int sz = z * (res - 1) / (kRes - 1);
-            const size_t si = static_cast<size_t>(sz) * res + sx;
-            const size_t ti = (static_cast<size_t>(z) * kRes + x) * 2;
-            // Calado CON SIGNO (negativo en tierra): el filtrado bilineal
-            // interpola el cero entre texeles (orilla lisa, sin escalera de
-            // texel) y el reflejo de la isla lee de aquí la cota del terreno.
-            texels[ti] = sea - hf.data()[si];
-            texels[ti + 1] = data.wave_energy.empty() ? 0.0f : data.wave_energy[si];
-        }
+    const int res = data.height.resolution();
+    // r = calado CON SIGNO (negativo en tierra): el filtrado bilineal
+    // interpola el cero entre texeles (orilla lisa, sin escalera de texel) y
+    // el reflejo de la isla lee de aquí la cota del terreno. g = energía de
+    // oleaje, b = tiempo de viaje de la ola hasta la orilla (terrain/shore_waves).
+    const terrain::SeabedField field = terrain::compute_seabed_field(data, kRes);
+    std::vector<float> texels(static_cast<size_t>(kRes) * kRes * 4, 0.0f);
+    for (size_t i = 0; i < field.depth_m.size(); ++i) {
+        texels[i * 4] = field.depth_m[i];
+        texels[i * 4 + 1] = field.energy[i];
+        texels[i * 4 + 2] = field.travel_s[i];
     }
     glGenTextures(1, &id);
     glBindTexture(GL_TEXTURE_2D, id);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RG16F, kRes, kRes, 0, GL_RG, GL_FLOAT,
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, kRes, kRes, 0, GL_RGBA, GL_FLOAT,
                  texels.data());
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -74,6 +70,7 @@ World::World(terrain::TerrainData&& ready)
       ground(data, sampler),
       water(terrain::build_water_mesh(data)),
       sea(terrain::build_sea_plane(data.config.size_m, data.config.sea_level)),
+      shore_sheet(terrain::build_shore_sheet(data)),
       plinth(terrain::build_domain_plinth(data)),
       vegetation(data, sampler),
       grass(data, sampler) {

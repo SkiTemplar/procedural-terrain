@@ -18,7 +18,9 @@ float hash01(int x, int z);
 float value_noise(float x, float z);
 
 // Lámina de agua interior (lagos + ríos). std::nullopt si no hay agua.
-// Vértice: color = normal suave de la lámina, normal = (v.x, calado, v.z).
+// Vértice: color = (n.x, desvío lateral al eje del río, n.z) de la normal
+// suave de la lámina, normal = (v.x, calado, v.z), light = (whitewater,
+// semiancho de la cinta; 0 = lámina entera).
 std::optional<render::Mesh> build_water_mesh(const TerrainData& data);
 
 // Plano del mar, bastante mayor que la isla para que se pierda en la niebla.
@@ -32,6 +34,17 @@ inline constexpr float kSeaHorizonRadiusM = 200000.0f;
     return island_size_m * 2.0f;
 }
 render::Mesh build_sea_plane(float island_size_m, float sea_level);
+
+// LÁMINA DE LAVADO (T3): malla pegada a la playa (heightfield + kShoreSheetLiftM)
+// en la banda litoral entre kShoreSheetBelowM bajo el mar y kShoreSheetTopM
+// sobre él. El shader del agua pinta en ella la arena mojada y el lavado que
+// sube y baja por la playa hasta el remonte de cada ola, cosa que el plano del
+// mar (a cota fija) no puede. std::nullopt sin océano.
+inline constexpr float kShoreSheetTopM = 2.5f;     // remonte máximo (Hunt, H = 2 m)
+inline constexpr float kShoreSheetBelowM = 0.3f;
+inline constexpr float kShoreSheetLiftM = 0.03f;
+inline constexpr float kShoreSheetMinEnergy = 0.005f;
+std::optional<render::Mesh> build_shore_sheet(const TerrainData& data);
 
 // Zócalo de un recorte de tierra firme: pared de roca que baja desde el
 // contorno del terreno hasta una base plana bajo el punto más bajo del mundo.

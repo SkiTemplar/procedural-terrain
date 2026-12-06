@@ -37,6 +37,8 @@ add_library(terrain_gen STATIC
         src/terrain/water_flow.cpp
         src/terrain/water_metrics.cpp
         src/terrain/water_surface.cpp
+        src/terrain/shore_waves.cpp
+        src/terrain/river_ribbon.cpp
         src/terrain/world_cache.cpp
         src/terrain/impacts.cpp
         src/terrain/barren.cpp
@@ -120,6 +122,7 @@ add_executable(terrain_tests
         tests/rockfall_tests.cpp
         tests/ecology_tests.cpp
         tests/water_tests.cpp
+        tests/agua_t3_tests.cpp
         tests/terrain_texture_tests.cpp
         tests/camera_path_tests.cpp
         tests/world_cache_tests.cpp
