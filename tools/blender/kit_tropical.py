@@ -1,4 +1,5 @@
-"""Familia tropical: palmera, ceiba emergente, árbol de sotobosque y helecho.
+"""Familia tropical: palmera, ceiba emergente, árbol de dosel, árbol en flor,
+árbol de sotobosque y helecho.
 
 Uso: blender --background --factory-startup --python tools/blender/kit_tropical.py [-- <carpeta>]
 """
@@ -22,6 +23,14 @@ KAPOK_LEAF = (0.15, 0.33, 0.12)
 UNDER_LEAF = (0.22, 0.47, 0.13)
 UNDER_BARK = (0.36, 0.31, 0.25)
 FERN_FROND = (0.17, 0.42, 0.13)
+CANOPY_BARK = (0.33, 0.27, 0.21)
+# El dosel de una selva mezcla muchas especies: cada variante es una hoja
+# distinta (verde botella, verde medio y verde oliva de brote nuevo).
+CANOPY_LEAVES = [(0.09, 0.23, 0.10), (0.14, 0.31, 0.11), (0.22, 0.34, 0.11)]
+IPE_BARK = (0.42, 0.38, 0.33)
+# Árbol en flor (floración masiva sin hojas): guayacán amarillo, lapacho
+# rosado y jacarandá lila.
+IPE_BLOOMS = [(0.86, 0.66, 0.10), (0.80, 0.40, 0.55), (0.56, 0.40, 0.74)]
 
 
 def _offset(rng):
@@ -172,6 +181,76 @@ def kapok(rng, species, variant, lod):
     return mb
 
 
+def _dome_tree(rng, species, variant, lod, bark, leaf, bole, spread, flare):
+    """Árbol de fuste recto y limpio con la copa arriba: se abre en cuatro
+    brazos ascendentes y la copa es una cúpula de grupos de follaje de base
+    plana. `bole` es la fracción de altura sin ramas, `spread` el semiancho
+    de la copa y `flare` el ensanche de la base del tronco."""
+    h = kl.variant_height(species, variant, rng)
+    off = _offset(rng)
+    trunk_h = bole * h * rng.uniform(0.94, 1.06)
+    r0 = 0.022 * h
+    tilt = Vector((rng.uniform(-1, 1), rng.uniform(-1, 1), 0.0)) * 0.025 * h
+    phase = rng.uniform(0, math.tau)
+    limbs = [{"az": phase + i * math.pi / 2 + rng.uniform(-0.3, 0.3),
+              "reach": rng.uniform(0.75, 1.0) * spread, "z": rng.uniform(0.04, 0.10)}
+             for i in range(4)]
+    periph = [{"az": phase + 0.6 + k * math.tau / 5 + rng.uniform(-0.25, 0.25),
+               "d": rng.uniform(0.8, 1.05), "dz": rng.uniform(-0.05, 0.05),
+               "r": rng.uniform(0.62, 0.8) * spread} for k in range(5)]
+
+    mb = kl.MeshBuilder()
+    mb.target_height = h
+    top = tilt + Vector((0.0, 0.0, trunk_h))
+    if lod == 0:
+        path = [Vector((0, 0, 0)), tilt * 0.1 + Vector((0, 0, trunk_h * 0.12)), top]
+        radii = [r0 * flare, r0 * 1.0, r0 * 0.7]
+    else:
+        path = [Vector((0, 0, 0)), top]
+        radii = [r0 * (0.5 + 0.5 * flare), r0 * 0.7]
+    kl.tube(mb, path, radii, 7 if lod == 0 else 5, lambda i, k: bark)
+    crown_z = trunk_h + 0.5 * (h - trunk_h)
+    for limb in limbs:
+        d = Vector((math.cos(limb["az"]), math.sin(limb["az"]), 0.0))
+        end = d * limb["reach"] * h + Vector((0.0, 0.0, crown_z + limb["z"] * h))
+        ctrl = [top, top + d * 0.03 * h + Vector((0, 0, 0.06 * h)),
+                end - d * 0.04 * h - Vector((0, 0, 0.05 * h)), end]
+        limb_r = [r0 * 0.5, r0 * 0.34, r0 * 0.2] if lod == 0 else [r0 * 0.5, r0 * 0.2]
+        kl.tube(mb, kl.bezier_path(*ctrl, 2 if lod == 0 else 1), limb_r,
+                4 if lod == 0 else 3, lambda i, k: bark)
+    mb.tone(0, 0.10, 0.8, off)
+
+    shape = ("ico", 1) if lod == 0 else ("ring", 6, 3)
+    first = len(mb.faces)
+    c = tilt + Vector((0.0, 0.0, crown_z))
+    half_h = 0.5 * (h - trunk_h)
+    kl.blob(mb, c + Vector((0, 0, 0.25 * half_h)), (spread * h, 0.96 * spread * h, 0.8 * half_h),
+            leaf, off, shape, lump=0.24, flat_bottom=0.5)
+    for k, p in enumerate(periph):
+        d = Vector((math.cos(p["az"]), math.sin(p["az"]), 0.0))
+        pc = c + d * spread * h * p["d"] + Vector((0.0, 0.0, p["dz"] * h))
+        r = p["r"] * h
+        kl.blob(mb, pc, (r, r * 0.95, min(r * 0.7, 0.75 * half_h)), leaf,
+                off + Vector((0, k * 5.1, 0)), shape, lump=0.27, flat_bottom=0.5)
+    mb.shade_vertical(first, trunk_h, h, dark=0.66, light=1.12, under=0.7)
+    mb.tone(first, 0.08, 0.5, off)
+    return mb
+
+
+def canopy(rng, species, variant, lod):
+    """Árbol del dosel cerrado: fuste limpio con aletones en la base y copa
+    densa en cúpula. Cada variante lleva una hoja de otro verde."""
+    return _dome_tree(rng, species, variant, lod, CANOPY_BARK, CANOPY_LEAVES[variant],
+                      bole=0.55, spread=0.2, flare=1.9)
+
+
+def ipe(rng, species, variant, lod):
+    """Árbol en flor: copa más abierta y ligera, entera del color de la
+    floración (amarilla, rosa o lila según la variante)."""
+    return _dome_tree(rng, species, variant, lod, IPE_BARK, IPE_BLOOMS[variant],
+                      bole=0.5, spread=0.17, flare=1.3)
+
+
 def _tier(mb, center, radius, lobes, phase, h, off, lod):
     """Piso de copa en parasol con el borde lobulado y caído (hojas grandes
     que cuelgan en la punta), con cara inferior oscura."""
@@ -271,6 +350,8 @@ BUILDERS = {
     "tropical_fern": fern,
     "palm": palm,
     "tropical_kapok": kapok,
+    "tropical_canopy": canopy,
+    "tropical_ipe": ipe,
     "tropical_understory": understory,
 }
 

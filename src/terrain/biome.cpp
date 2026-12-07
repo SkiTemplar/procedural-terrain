@@ -126,10 +126,15 @@ constexpr SpeciesWeight kTropicalDrySpecies[] = {
     {S::CactusSaguaro, 0.1f, 0.0f, -0.2f, 0.0f, 0.5f, 0.0f},
     {S::TropicalUnderstory, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
 };
+// Dosel de selva: lo cierran los árboles de dosel; las ceibas emergentes
+// asoman sueltas por encima, las palmas se agrupan en la ribera y un árbol
+// de cada cuarenta está en flor.
 constexpr SpeciesWeight kRainforestSpecies[] = {
-    {S::TropicalKapok, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
-    {S::BroadleafOak, 0.4f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
-    {S::Palm, 0.4f, 1.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {S::TropicalCanopy, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {S::TropicalKapok, 0.3f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {S::BroadleafOak, 0.35f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {S::Palm, 0.25f, 1.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {S::TropicalIpe, 0.05f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
     {S::TropicalUnderstory, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
     {S::TropicalFern, 3.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
 };
@@ -190,6 +195,8 @@ const std::array<SpeciesInfo, kSpeciesCount> kSpecies{{
     {"tropical_kapok", GrowthForm::Tree},
     {"tropical_understory", GrowthForm::Shrub},
     {"tropical_fern", GrowthForm::Shrub},
+    {"tropical_canopy", GrowthForm::Tree},
+    {"tropical_ipe", GrowthForm::Tree},
     {"dead_snag", GrowthForm::Tree},
     {"boulder", GrowthForm::Shrub},
 }};
@@ -363,6 +370,22 @@ float bare_soil_fraction(const GroundLook& look, float dryness, float surface_ag
 
 float cover_succession(Biome b, float surface_age_yr, float stage_frac) noexcept {
     return succession(surface_age_yr, biome_traits(b).succession_yr * stage_frac);
+}
+
+float canopy_mixing(Biome b) noexcept {
+    switch (b) {
+        case Biome::Rainforest: return 0.75f;
+        case Biome::TropicalDry: return 0.4f;
+        default: return 0.0f;
+    }
+}
+
+float canopy_variety(Biome b) noexcept {
+    switch (b) {
+        case Biome::Rainforest: return 1.7f;
+        case Biome::TropicalDry: return 1.6f;
+        default: return 1.0f;
+    }
 }
 
 GroundLook ground_look(Biome b) noexcept {

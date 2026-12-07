@@ -717,6 +717,71 @@
         }
       ]
     },
+    "tropical_canopy": {
+      "file": "tropical_canopy.glb",
+      "height_m": [
+        20.0,
+        32.0
+      ],
+      "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
+      "lod0_budget": 600,
+      "meshes": [
+        {
+          "name": "tropical_canopy_v0_lod0",
+          "size": [
+            14.269,
+            22.689,
+            13.533
+          ],
+          "tris": 572
+        },
+        {
+          "name": "tropical_canopy_v0_lod1",
+          "size": [
+            13.73,
+            22.689,
+            13.118
+          ],
+          "tris": 178
+        },
+        {
+          "name": "tropical_canopy_v1_lod0",
+          "size": [
+            17.441,
+            26.808,
+            16.042
+          ],
+          "tris": 572
+        },
+        {
+          "name": "tropical_canopy_v1_lod1",
+          "size": [
+            16.776,
+            26.808,
+            15.168
+          ],
+          "tris": 178
+        },
+        {
+          "name": "tropical_canopy_v2_lod0",
+          "size": [
+            18.085,
+            30.515,
+            19.244
+          ],
+          "tris": 572
+        },
+        {
+          "name": "tropical_canopy_v2_lod1",
+          "size": [
+            16.74,
+            30.515,
+            18.436
+          ],
+          "tris": 178
+        }
+      ]
+    },
     "tropical_fern": {
       "file": "tropical_fern.glb",
       "height_m": [
@@ -779,6 +844,71 @@
             3.871
           ],
           "tris": 60
+        }
+      ]
+    },
+    "tropical_ipe": {
+      "file": "tropical_ipe.glb",
+      "height_m": [
+        16.0,
+        26.0
+      ],
+      "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
+      "lod0_budget": 600,
+      "meshes": [
+        {
+          "name": "tropical_ipe_v0_lod0",
+          "size": [
+            9.935,
+            17.92,
+            9.364
+          ],
+          "tris": 572
+        },
+        {
+          "name": "tropical_ipe_v0_lod1",
+          "size": [
+            9.188,
+            17.92,
+            9.034
+          ],
+          "tris": 178
+        },
+        {
+          "name": "tropical_ipe_v1_lod0",
+          "size": [
+            12.07,
+            22.028,
+            10.895
+          ],
+          "tris": 572
+        },
+        {
+          "name": "tropical_ipe_v1_lod1",
+          "size": [
+            11.469,
+            22.028,
+            10.205
+          ],
+          "tris": 178
+        },
+        {
+          "name": "tropical_ipe_v2_lod0",
+          "size": [
+            13.511,
+            25.04,
+            12.575
+          ],
+          "tris": 572
+        },
+        {
+          "name": "tropical_ipe_v2_lod1",
+          "size": [
+            12.283,
+            25.04,
+            11.712
+          ],
+          "tris": 178
         }
       ]
     },

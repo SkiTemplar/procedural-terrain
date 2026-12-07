@@ -210,6 +210,21 @@ SpeciesVisual species_visual(Species species) {
                              recolored(stretched(make_bush(), {1.6f, 1.8f, 1.6f}), tint, nullptr),
                              1.1f, bush_foliage * tint, 1.0f, false);
         }
+        case Species::TropicalCanopy: {
+            const glm::vec3 tint{0.8f, 0.95f, 0.7f};
+            return broadleaf(
+                species,
+                recolored(stretched(make_broadleaf(), {1.6f, 2.2f, 1.6f}), tint, nullptr),
+                6.0f, bush_foliage * tint, 1.0f, false);
+        }
+        case Species::TropicalIpe: {
+            const glm::vec3 bloom{0.74f, 0.52f, 0.40f};
+            return broadleaf(
+                species,
+                recolored(stretched(make_broadleaf(), {1.3f, 1.8f, 1.3f}), {2.4f, 1.2f, 1.2f},
+                          nullptr),
+                4.5f, bloom, 1.0f, false);
+        }
         case Species::TropicalFern: {
             const glm::vec3 tint{0.6f, 0.9f, 0.55f};
             return conifer(species,

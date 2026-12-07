@@ -37,6 +37,9 @@ out vec4 v_canopy; // rgb follaje del dosel, a = peso de mezcla (interpolado)
 // huecos sombreados entre ellas devuelven menos luz que un plano del mismo
 // albedo. La cobertura satura antes del 100 % (las copas se solapan).
 const float kCanopySelfShade = 0.76;
+// Dosel cerrado: copas apretadas a distinta altura se sombrean más entre sí
+// que las de un bosque claro.
+const float kCanopyClosedShade = 0.58;
 // Sotobosque a media distancia: el suelo entre copas está en su sombra y
 // toma la mitad del tono del dosel; sin esto la pradera clara entre árboles
 // sueltos convertía el bosque en un moteado de alto contraste.
@@ -57,7 +60,8 @@ vec4 far_canopy(vec3 p) {
     vec4 c = textureLod(u_canopy, uv, lod);
     // Interpolado entre vértices (estilo cartoon): sin grano por faceta, el
     // bosque lejano es una masa continua.
-    return vec4(c.rgb * kCanopySelfShade, smoothstep(0.04, 0.60, c.a) * far_k);
+    float self_shade = mix(kCanopySelfShade, kCanopyClosedShade, smoothstep(0.5, 1.0, c.a));
+    return vec4(c.rgb * self_shade, smoothstep(0.04, 0.60, c.a) * far_k);
 }
 
 void main() {
@@ -169,6 +173,15 @@ vec2 material_warp(vec2 w) {
 // EXAGERABA (×2.4-2.6): en las caras de 20-80 m de media distancia cada
 // triángulo saltaba de luz a sombra y la montaña parecía papel arrugado. En
 // el low-poly de juego la faceta se lee cerca; lejos manda la silueta.
+// Grano del dosel lejano: tamaño de copa y de rodal (m), contraste de valor
+// de cada uno, deriva de matiz por rodal y distancias entre las que el grano
+// de copa se funde.
+const float kCanopyCrownM = 7.0;
+const float kCanopyStandM = 70.0;
+const float kCanopyCrownContrast = 0.45;
+const float kCanopyStandContrast = 0.45;
+const float kCanopyStandHue = 0.14;
+const vec2 kCanopyGrainFadeM = vec2(2500.0, 7000.0);
 const float kFacetReliefNear = 1.0;
 const float kFacetReliefFar = 0.4;
 const vec2 kFacetReliefRampM = vec2(300.0, 2500.0);
@@ -431,7 +444,22 @@ void main() {
     // Dosel lejano: donde los árboles ya no se dibujan, la faceta toma el color
     // medio de las copas que hay encima (misma población que de cerca).
     // Solo sobre la superficie del terreno (u_smooth_blend > 0), nunca en el zócalo.
-    albedo = mix(albedo, v_canopy.rgb, v_canopy.a * u_smooth_blend);
+    // El color medio interpolado dejaba el monte lejano como una mancha lisa
+    // junto a los árboles dibujados: se modula con el grano de las copas
+    // (claro de copa y hueco en sombra, que se funde cuando una copa ya no
+    // llena un píxel) y con el mosaico de rodales (valor y matiz).
+    vec3 canopy = v_canopy.rgb;
+    if (v_canopy.a > 0.0) {
+        float crown = smoothstep(0.30, 0.62, vnoise(v_world_pos.xz / kCanopyCrownM));
+        float stand = 0.6 * vnoise(v_world_pos.xz / kCanopyStandM + 31.7)
+                    + 0.4 * vnoise(v_world_pos.xz / (3.7 * kCanopyStandM) - 12.3) - 0.5;
+        float grain = 1.0 - smoothstep(kCanopyGrainFadeM.x, kCanopyGrainFadeM.y, dist_cam);
+        float value = 1.0 + kCanopyCrownContrast * (crown - 0.6) * grain
+                    + kCanopyStandContrast * stand;
+        float hue = kCanopyStandHue * stand;
+        canopy *= value * vec3(1.0 + hue, 1.0, 1.0 - 1.5 * hue);
+    }
+    albedo = mix(albedo, canopy, v_canopy.a * u_smooth_blend);
     // Lecho marino (iter. 10): color continuo por calado, el mismo degradado
     // que Palette::ground da a Material::Seabed (kSeaDepthRange = 25 m) sin el
     // moteado por vértice. Interpolado en las caras del LOD, ese moteado se

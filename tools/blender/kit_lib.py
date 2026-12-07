@@ -43,6 +43,8 @@ SPECIES = {
     "tropical_kapok": {"height": (30.0, 45.0), "budget": 900},
     "tropical_understory": {"height": (6.0, 12.0), "budget": 600},
     "tropical_fern": {"height": (0.6, 1.6), "budget": 250},
+    "tropical_canopy": {"height": (20.0, 32.0), "budget": 600},
+    "tropical_ipe": {"height": (16.0, 26.0), "budget": 600},
     "dead_snag": {"height": (4.0, 10.0), "budget": 600},
     "boulder": {"height": (0.5, 3.0), "budget": 250},
     "rock_slab": {"height": (0.2, 1.5), "budget": 250},

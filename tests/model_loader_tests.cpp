@@ -34,6 +34,7 @@ const SpeciesSpec kKit[] = {
     {"tropical_kapok", 30.0f, 45.0f, 900},   {"tropical_understory", 6.0f, 12.0f, 600},
     {"dead_snag", 4.0f, 10.0f, 600},         {"boulder", 0.5f, 3.0f, 250},
     {"rock_slab", 0.2f, 1.5f, 250},          {"tropical_fern", 0.6f, 1.6f, 250},
+    {"tropical_canopy", 20.0f, 32.0f, 600},  {"tropical_ipe", 16.0f, 26.0f, 600},
 };
 
 std::filesystem::path models_dir() { return std::filesystem::path(PT_SOURCE_DIR) / "assets" / "models"; }

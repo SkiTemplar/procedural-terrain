@@ -55,6 +55,8 @@ enum class Species : std::uint8_t {
     TropicalKapok,
     TropicalUnderstory,
     TropicalFern, // helecho de suelo de selva
+    TropicalCanopy, // árbol del dosel cerrado de la selva
+    TropicalIpe,    // árbol en flor (guayacán, lapacho, jacarandá)
     DeadSnag,
     Boulder,
 };
@@ -188,5 +190,14 @@ inline constexpr float kAlluvialShrubFrac = 0.40f;
 // edad `surface_age_yr`: `stage_frac` es la fracción del tiempo de sucesión
 // del bioma que tarda esa etapa en cerrarse (1 = el dosel).
 [[nodiscard]] float cover_succession(Biome b, float surface_age_yr, float stage_frac) noexcept;
+
+// Mezcla de especies del dosel [0, 1]: fracción de árboles cuya especie se
+// tira pie a pie en vez de por rodal. Un bosque templado va por rodales casi
+// puros; una selva mezcla decenas de especies árbol a árbol.
+[[nodiscard]] float canopy_mixing(Biome b) noexcept;
+
+// Variedad de tono entre copas vecinas (1 = bosque templado): en la selva
+// cada copa es de otra especie y otro estado de la hoja.
+[[nodiscard]] float canopy_variety(Biome b) noexcept;
 
 } // namespace terrain

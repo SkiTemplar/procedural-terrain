@@ -20,6 +20,10 @@ namespace {
 // Celdas de margen sin árboles a cada lado de la lámina de agua (~7 m).
 constexpr int kRiparianCells = 3;
 constexpr float kOldSurfaceYr = 1.0e9f; // sin campo de edad: superficie antigua
+// Un árbol de llanura aluvial alcanza su porte en este tiempo; el regenerado
+// más joven se dibuja a esta fracción del porte adulto.
+constexpr float kTreeMaturityYr = 60.0f;
+constexpr float kSaplingScale = 0.3f;
 
 // ¿Hay lámina de agua (ríos, lagos) a kRiparianCells o menos de (x, z)?
 bool near_water(const std::vector<float>& water_level, int res, int x, int z) {
@@ -133,8 +137,8 @@ const glm::vec2 kSunXZ{std::cos(terrain::kSunAzimuthDeg * 0.01745329f),
 // un grupo de árboles de la misma edad o el mismo suelo.
 glm::vec3 canopy_tint(float hue_r, float value_r, float dryness, float climate,
                       bool conifer, bool deciduous, float vigor, float stand_cast,
-                      float autumn, float clump) {
-    const float hue = (hue_r - 0.5f) * (conifer ? 0.06f : 0.10f) + 0.30f * vigor;
+                      float autumn, float clump, float variety = 1.0f) {
+    const float hue = (hue_r - 0.5f) * (conifer ? 0.06f : 0.10f) * variety + 0.30f * vigor;
     glm::vec3 t{1.0f + hue, 1.0f + 0.10f * vigor, 1.0f - 1.6f * hue};
     t *= conifer ? kConiferCast : kBroadleafCast;
     const float stress = std::clamp((dryness - 0.08f) / 0.30f, 0.0f, 1.0f);
@@ -148,7 +152,7 @@ glm::vec3 canopy_tint(float hue_r, float value_r, float dryness, float climate,
         t *= glm::mix(glm::vec3{1.0f}, kSenescentCast[stand_cast < 0.6f ? 0 : 1],
                       0.55f + 0.45f * turn);
     }
-    return t * (0.92f + 0.16f * value_r) * (1.0f + 0.30f * vigor);
+    return t * (1.0f + 0.16f * variety * (value_r - 0.5f)) * (1.0f + 0.30f * vigor);
 }
 
 // Probabilidades del sitio para los árboles y arbustos según el rodal:
@@ -315,11 +319,15 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
             // depositada está desnuda, luego llega la hierba y después el
             // matorral, bastante antes que el dosel (que ya limita la
             // ecología con la misma edad de superficie).
+            float young_growth = 1.0f;
             if (vegetated && alluvial) {
                 const float age = field_nearest(data.surface_age_yr, data.litho_res, cfg.size_m,
                                                 hf.world_x(x), hf.world_z(z), kOldSurfaceYr);
                 tuft_p *= terrain::cover_succession(biome, age, terrain::kAlluvialHerbFrac);
                 bush_p *= terrain::cover_succession(biome, age, terrain::kAlluvialShrubFrac);
+                // El árbol no es más viejo que el suelo donde arraiga: en la
+                // barra reciente todo es regenerado joven.
+                young_growth = std::clamp(std::sqrt(age / kTreeMaturityYr), kSaplingScale, 1.0f);
             }
             // Ribera despejada: un árbol a menos de kRiparianCells de la lámina
             // de agua tapaba con su copa (radio 3-5 m) un cauce de pocos metros
@@ -390,11 +398,19 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                 // ~250 m) con poco ruido individual: casi todos los rodales
                 // son puros y la mezcla queda en sus bordes, en vez del
                 // salpicado oscuro/claro de copas sueltas.
-                const float u = std::clamp(
+                const float stand_u = std::clamp(
                     0.5f + 1.6f * terrain::stand_composition(wx, wz)
                         + 0.3f * (hash01(static_cast<std::uint32_t>(x),
                                          static_cast<std::uint32_t>(z), salt + 6) - 0.5f),
                     0.0f, 0.999f);
+                // En la selva la mayoría de los pies tiran su especie uno a
+                // uno: el dosel es una mezcla, no un mosaico de rodales puros.
+                const bool mixed = hash01(static_cast<std::uint32_t>(x),
+                                          static_cast<std::uint32_t>(z), salt + 15)
+                                 < terrain::canopy_mixing(biome);
+                const float u = mixed ? 0.999f * hash01(static_cast<std::uint32_t>(x),
+                                                        static_cast<std::uint32_t>(z), salt + 16)
+                                      : stand_u;
                 const auto species =
                     terrain::pick_species(biome, terrain::GrowthForm::Tree, niche, u);
                 if (!species) {
@@ -411,11 +427,13 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                 const float stand_age = terrain::value_noise(wx * 0.0125f + 9.0f,
                                                              wz * 0.0125f - 51.0f);
                 const float scale = (0.55f + 1.05f * scale_r * std::sqrt(scale_r))
-                                  * (0.70f + 0.60f * stand_age) * site.scale_mult * look.scale;
+                                  * (0.70f + 0.60f * stand_age) * site.scale_mult * look.scale
+                                  * young_growth;
                 // Base bien hundida: en pendiente los troncos no quedan al aire.
                 const glm::vec3 crown =
                     look.living ? canopy_tint(hue_r, value_r, site_dry, site_climate, look.conifer,
-                                              look.deciduous, vigor, stand_cast, autumn, clump)
+                                              look.deciduous, vigor, stand_cast, autumn, clump,
+                                              terrain::canopy_variety(biome))
                                 : glm::vec3{0.85f + 0.30f * value_r};
                 const glm::vec3 t = crown * veg_light;
                 render::Instance inst{{wx, wy - 0.35f * scale, wz, scale},
