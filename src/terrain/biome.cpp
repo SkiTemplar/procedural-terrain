@@ -127,14 +127,14 @@ constexpr SpeciesWeight kTropicalDrySpecies[] = {
     {S::TropicalUnderstory, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
 };
 // Dosel de selva: lo cierran los árboles de dosel; las ceibas emergentes
-// asoman sueltas por encima, las palmas se agrupan en la ribera y un árbol
-// de cada cuarenta está en flor.
+// asoman sueltas por encima y las palmas se agrupan en la ribera. Sin árboles
+// en flor (Rodrigo 2026-12-08: las copas de colores no convencen); el ipé
+// sigue en el kit.
 constexpr SpeciesWeight kRainforestSpecies[] = {
     {S::TropicalCanopy, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
     {S::TropicalKapok, 0.3f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
     {S::BroadleafOak, 0.35f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
     {S::Palm, 0.25f, 1.5f, 0.0f, 0.0f, 0.0f, 0.0f},
-    {S::TropicalIpe, 0.05f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
     {S::TropicalUnderstory, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
     {S::TropicalFern, 3.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
 };
