@@ -110,28 +110,59 @@ std::string_view kit_asset_name(Species s) {
     return terrain::species_info(s).name;
 }
 
-std::vector<ModelData> load_kit_or(Species species, ModelData fallback) {
+// Malla `name` del fichero ya leído, o nullptr si no la trae.
+ModelData* find_mesh(ModelFileResult& file, const std::string& name) {
+    for (NamedModel& m : file.meshes) {
+        if (m.name == name) {
+            return &m.data;
+        }
+    }
+    return nullptr;
+}
+
+// Variantes del kit con sus niveles de detalle. LOD0 y LOD1 son obligatorios
+// (si faltan, la especie usa el modelo procedural); el LOD2 es opcional y su
+// ausencia no avisa: la variante se queda con dos niveles. Todos los niveles
+// de una variante se escalan con el factor de su LOD0, así no cambian de
+// tamaño al alternar.
+std::vector<ModelLods> load_kit_or(Species species, ModelData fallback) {
     static const auto dir = find_models_directory(std::filesystem::current_path());
     if (!dir) {
-        return {std::move(fallback)};
+        return {ModelLods{std::move(fallback)}};
     }
     const float ref_h = model_height(fallback);
     const std::string_view asset = kit_asset_name(species);
-    std::vector<ModelData> out;
+    ModelFileResult file = load_glb_file(species_model_path(*dir, asset));
+    if (!file.ok()) {
+        std::cerr << "AVISO: " << file.error << "; " << asset << " usa el modelo procedural\n";
+        return {ModelLods{std::move(fallback)}};
+    }
+    std::vector<ModelLods> out;
     out.reserve(kModelVariants);
     for (int variant = 0; variant < kModelVariants; ++variant) {
-        ModelLoadResult r = load_species_model(*dir, asset, variant, 0);
-        if (!r.ok()) {
-            std::cerr << "AVISO: " << r.error << "; " << asset
-                      << " usa el modelo procedural\n";
-            return {std::move(fallback)};
+        ModelLods lods;
+        for (int lod = 0; lod < kMaxModelLods; ++lod) {
+            const std::string name = model_name(asset, variant, lod);
+            ModelData* mesh = find_mesh(file, name);
+            if (mesh == nullptr && lod < kModelLods) {
+                std::cerr << "AVISO: " << species_model_path(*dir, asset).string()
+                          << " no contiene la malla " << name << "; " << asset
+                          << " usa el modelo procedural\n";
+                return {ModelLods{std::move(fallback)}};
+            }
+            if (mesh == nullptr) {
+                break; // LOD opcional ausente
+            }
+            lods.push_back(std::move(*mesh));
         }
-        const float top = model_height(r.model);
+        const float top = model_height(lods.front());
         const float k = (ref_h > 0.0f && top > 0.0f) ? ref_h / top : 1.0f;
-        for (render::Vertex& v : r.model.vertices) {
-            v.position *= k;
+        for (ModelData& m : lods) {
+            for (render::Vertex& v : m.vertices) {
+                v.position *= k;
+            }
         }
-        out.push_back(std::move(r.model));
+        out.push_back(std::move(lods));
     }
     return out;
 }

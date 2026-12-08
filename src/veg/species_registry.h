@@ -9,11 +9,15 @@
 
 namespace veg {
 
+// Niveles de detalle de una malla: [0] el de máximo detalle, siempre presente;
+// los siguientes, más simples, solo si el kit los trae.
+using ModelLods = std::vector<ModelData>;
+
 // Lo que la vegetación necesita de una especie para dibujarla: sus variantes
 // de malla (3 del kit de Blender en assets/models si existen, o el modelo
 // procedural de respaldo), su lectura lejana en el dosel y cómo la tiñe el clima.
 struct SpeciesVisual {
-    std::vector<ModelData> variants;
+    std::vector<ModelLods> variants;
     float crown_radius_m = 2.5f;     // radio de copa a escala 1 (dosel lejano)
     glm::vec3 foliage{0.3f, 0.5f, 0.2f}; // color medio de follaje (dosel lejano)
     float scale = 1.0f;              // escala media del individuo

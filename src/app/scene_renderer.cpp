@@ -41,6 +41,13 @@ constexpr float kSlopeBiasFactor = 2.0f;
 // Franja de desvanecido de los árboles instanciados, en fracción de la
 // distancia de dibujo: desde ahí encogen y el terreno pasa al dosel lejano.
 constexpr float kVegFadeStartFrac = 0.70f;
+// Desde esta cascada la vegetación proyecta sombra con un LOD más simple que
+// el de pantalla: su texel ya mide más que el detalle que se quita.
+constexpr int kVegShadowCoarseCascade = 2;
+
+// Fracción final de cada cascada en que el shader ya mezcla con la siguiente
+// (smoothstep 0.85-1 de csm_visibility), con margen.
+constexpr float kCascadeBlendFrac = 0.20f;
 
 std::string indexed(const char* name, int i) {
     return std::string(name) + "[" + std::to_string(i) + "]";
@@ -126,6 +133,7 @@ SceneRenderer::~SceneRenderer() {
 
 void SceneRenderer::draw(World* world, const render::Camera& camera, float aspect,
                          ui::DebugState& state, float time_s, int max_rebuilds) {
+    timer_.begin_frame();
     const float airless = airless_of(world);
     const terrain::SkyParams sky = sky_of(world);
     const glm::vec3 clear = kSkyColor * (1.0f - airless);
@@ -151,6 +159,7 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
             state.veg_counts[5] = vc.logs;
         }
 
+        world->vegetation.reset_stats();
         if (state.csm_shadows) {
             render_shadows(*world, camera, aspect, state);
         }
@@ -171,6 +180,7 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
         world->vegetation.bind_canopy(PT_CANOPY_UNIT);
         world->ground.bind_detail_textures(terrain_shader_, state.detail_textures,
                                            state.detail_texture_intensity);
+        timer_.begin(render::GpuPass::Terrain);
         for (const render::Mesh* chunk : world->ground.visible_meshes()) {
             chunk->draw();
         }
@@ -189,6 +199,7 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
                 glEnable(GL_CULL_FACE);
             }
         }
+        timer_.end();
 
         veg_shader_.use();
         set_common_uniforms(veg_shader_, camera, aspect, state, airless, sky);
@@ -200,7 +211,10 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
         veg_shader_.set_float("u_sharp_relief", 0.0f);
         veg_shader_.set_float("u_sand_ripples", 0.0f);
         set_veg_fade_uniforms(veg_shader_, state);
-        world->vegetation.draw(camera.position, state.veg_draw_distance);
+        timer_.begin(render::GpuPass::Veg);
+        world->vegetation.draw(render::Frustum(camera.proj(aspect) * camera.view()),
+                               camera.position, state.veg_draw_distance);
+        timer_.end();
 
         // Césped del LOD cercano: shader propio con viento + desvanecido
         // por distancia (encoge la altura entre 70 y 104 m → sin pop al
@@ -212,11 +226,31 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
         grass_shader_.set_float("u_grass_fade_start", 70.0f);
         grass_shader_.set_float("u_grass_fade_end", 104.0f);
         world->grass.update(camera.position);
+        timer_.begin(render::GpuPass::Grass);
         world->grass.draw();
+        timer_.end();
 
+        timer_.begin(render::GpuPass::Water);
         draw_water(*world, camera, aspect, state, time_s);
+        timer_.end();
     }
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+}
+
+// Tramo del frustum de la cámara cuyos píxeles muestrean la cascada i: su
+// rango de profundidad de vista más la franja final de la anterior, donde
+// csm_visibility mezcla las dos.
+glm::mat4 SceneRenderer::receiver_slice(const render::Camera& camera, float aspect, int i) const {
+    const render::ShadowCascade& c = cascades_[static_cast<size_t>(i)];
+    float near_m = render::Camera::kNear;
+    if (i > 0) {
+        const render::ShadowCascade& prev = cascades_[static_cast<size_t>(i - 1)];
+        near_m = std::max(near_m, prev.split_far
+                                      - kCascadeBlendFrac * (prev.split_far - prev.split_near));
+    }
+    const float far_m = std::max(c.split_far, near_m + 1.0f);
+    return glm::perspective(glm::radians(render::Camera::kFovDeg), aspect, near_m, far_m)
+         * camera.view();
 }
 
 // Pase de profundidad del sol, una vez por cascada. Proyectan el terreno (con
@@ -252,6 +286,7 @@ void SceneRenderer::render_shadows(World& world, const render::Camera& camera, f
         const render::Frustum light(c.light_vp);
         shadow_map_.begin_cascade(i);
 
+        timer_.begin(render::GpuPass::ShadowTerrain);
         shadow_terrain_shader_.use();
         shadow_terrain_shader_.set_mat4("u_light_vp", c.light_vp);
         casters_.clear();
@@ -259,12 +294,19 @@ void SceneRenderer::render_shadows(World& world, const render::Camera& camera, f
         for (const render::Mesh* mesh : casters_) {
             mesh->draw();
         }
+        timer_.end();
 
         shadow_veg_shader_.use();
         shadow_veg_shader_.set_mat4("u_light_vp", c.light_vp);
         shadow_veg_shader_.set_vec3("u_camera_pos", camera.position);
         set_veg_fade_uniforms(shadow_veg_shader_, state);
-        world.vegetation.draw_casters(light, camera.position, state.veg_draw_distance);
+        timer_.begin(render::GpuPass::ShadowVeg);
+        const veg::VegRenderer::ShadowReceivers receivers{
+            render::Frustum(receiver_slice(camera, aspect, i)), state.sun_dir()};
+        world.vegetation.draw_casters(light, receivers, camera.position,
+                                      state.veg_draw_distance,
+                                      i >= kVegShadowCoarseCascade ? 1 : 0);
+        timer_.end();
     }
     glDisable(GL_POLYGON_OFFSET_FILL);
     glDisable(GL_DEPTH_CLAMP);

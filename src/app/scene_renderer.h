@@ -1,11 +1,14 @@
 #pragma once
 
+#include "render/gpu_pass_timer.h"
 #include "render/shader.h"
 #include "render/shadow_map.h"
 
 #include <glad/glad.h>
+#include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
 
+#include <array>
 #include <vector>
 
 namespace render {
@@ -43,7 +46,13 @@ public:
     void draw(World* world, const render::Camera& camera, float aspect,
               ui::DebugState& state, float time_s, int max_rebuilds = 2);
 
+    // Desglose del tiempo de GPU por pase (--bench). Activo, cada draw()
+    // marca sus pases; pass_times() espera a las marcas del último draw().
+    void set_profiling(bool enabled) { timer_.set_enabled(enabled); }
+    std::array<double, render::kGpuPassCount> pass_times() const { return timer_.resolve(); }
+
 private:
+    render::GpuPassTimer timer_;
     render::Shader terrain_shader_;
     render::Shader veg_shader_;
     render::Shader grass_shader_;
@@ -63,6 +72,7 @@ private:
 
     void render_shadows(World& world, const render::Camera& camera, float aspect,
                         const ui::DebugState& state);
+    glm::mat4 receiver_slice(const render::Camera& camera, float aspect, int cascade) const;
     void set_shadow_uniforms(const render::Shader& shader, const render::Camera& camera,
                              bool enabled) const;
     void draw_sky(const render::Camera& camera, float aspect,

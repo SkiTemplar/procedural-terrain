@@ -17,6 +17,9 @@ namespace veg {
 // variantes de forma y `kModelLods` niveles de detalle (LOD0 = máximo detalle).
 inline constexpr int kModelVariants = 3;
 inline constexpr int kModelLods = 2;
+// Niveles que se pueden pedir: los kModelLods obligatorios más un LOD2
+// opcional (silueta mínima para la distancia); si falta, se usa el LOD1.
+inline constexpr int kMaxModelLods = 3;
 
 // Malla con nombre tal como figura en el nodo del glTF.
 struct NamedModel {

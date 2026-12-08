@@ -18,6 +18,7 @@
 #include <stb_image_write.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -282,9 +283,14 @@ int run_bench(Session& s, const OffscreenArgs& args) {
         return 1;
     }
     csv << "toma,ancho,alto,frames,gpu_ms_mediana,gpu_ms_p95,frame_ms_mediana,frame_ms_p95,"
-           "chunks_visibles\n";
+           "chunks_visibles";
+    for (const char* name : render::kGpuPassNames) {
+        csv << ",ms_" << name;
+    }
+    csv << ",veg_lotes,veg_mtris,veg_mtris_soto,veg_sombra_lotes,veg_sombra_mtris\n";
     GLuint query = 0;
     glGenQueries(1, &query);
+    s.renderer->set_profiling(true);
     for (const Shot& shot : shots) {
         s.place(shot);
         for (int w = 0; w < 30; ++w) {
@@ -293,6 +299,7 @@ int run_bench(Session& s, const OffscreenArgs& args) {
         glFinish();
         std::vector<double> gpu_ms;
         std::vector<double> wall_ms;
+        std::array<std::vector<double>, render::kGpuPassCount> pass_ms;
         for (int f = 0; f < args.bench_frames; ++f) {
             const auto c0 = std::chrono::steady_clock::now();
             glBeginQuery(GL_TIME_ELAPSED, query);
@@ -304,16 +311,29 @@ int run_bench(Session& s, const OffscreenArgs& args) {
             glGetQueryObjectui64v(query, GL_QUERY_RESULT, &ns);
             glFinish();
             gpu_ms.push_back(static_cast<double>(ns) * 1e-6);
+            const auto passes = s.renderer->pass_times();
+            for (std::size_t p = 0; p < render::kGpuPassCount; ++p) {
+                pass_ms[p].push_back(passes[p]);
+            }
             wall_ms.push_back(std::chrono::duration<double, std::milli>(
                                   std::chrono::steady_clock::now() - c0).count());
         }
         csv << shot.name << ',' << args.width << ',' << args.height << ',' << args.bench_frames
             << ',' << percentile(gpu_ms, 0.5) << ',' << percentile(gpu_ms, 0.95) << ','
             << percentile(wall_ms, 0.5) << ',' << percentile(wall_ms, 0.95) << ','
-            << s.state.visible_chunks << '\n';
+            << s.state.visible_chunks;
+        for (const auto& v : pass_ms) {
+            csv << ',' << percentile(v, 0.5);
+        }
+        const auto& vm = s.world->vegetation.main_stats();
+        const auto& vs = s.world->vegetation.shadow_stats();
+        csv << ',' << vm.draws << ',' << static_cast<double>(vm.triangles) * 1e-6 << ','
+            << static_cast<double>(vm.near_triangles) * 1e-6 << ','
+            << vs.draws << ',' << static_cast<double>(vs.triangles) * 1e-6 << '\n';
         std::cout << "bench " << shot.name << ": gpu mediana " << percentile(gpu_ms, 0.5)
                   << " ms, frame mediana " << percentile(wall_ms, 0.5) << " ms" << std::endl;
     }
+    s.renderer->set_profiling(false);
     glDeleteQueries(1, &query);
     return 0;
 }

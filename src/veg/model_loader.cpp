@@ -323,7 +323,7 @@ ModelFileResult load_glb_file(const std::filesystem::path& path) {
 ModelLoadResult load_species_model(const std::filesystem::path& dir, std::string_view species,
                                    int variant, int lod) {
     ModelLoadResult out;
-    if (variant < 0 || variant >= kModelVariants || lod < 0 || lod >= kModelLods) {
+    if (variant < 0 || variant >= kModelVariants || lod < 0 || lod >= kMaxModelLods) {
         out.error = "variante o LOD fuera de rango: " + model_name(species, variant, lod);
         return out;
     }
