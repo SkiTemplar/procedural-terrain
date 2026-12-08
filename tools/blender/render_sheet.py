@@ -207,6 +207,8 @@ def variants_sheet(models_dir, out_png):
             continue
         front = [objs[f"{species}_v{v}_lod0"] for v in range(3)]
         back = [objs[f"{species}_v{v}_lod1"] for v in range(3)]
+        for o in set(objs.values()) - set(front) - set(back):
+            bpy.data.objects.remove(o, do_unlink=True)
         fig = human_figure()
         layout_row([fig] + front, gap=1.0)
         layout_row(back, gap=1.0)
@@ -232,10 +234,61 @@ def variants_sheet(models_dir, out_png):
     print(f"variantes: {out_png}")
 
 
+def grid(cells, cols):
+    """Compone celdas (arrays de Blender, filas de abajo arriba) en rejilla."""
+    cell_w = max(c.shape[1] for c in cells)
+    rows = []
+    for r in range(0, len(cells), cols):
+        chunk = cells[r:r + cols]
+        cell_h = max(c.shape[0] for c in chunk)
+        row = np.ones((cell_h, cell_w * cols, 4), dtype=np.float32)
+        for i, c in enumerate(chunk):
+            row[cell_h - c.shape[0]:, i * cell_w:i * cell_w + c.shape[1]] = c
+            row[:, i * cell_w:i * cell_w + 3] = 0.2
+        rows.append(row)
+        rows.append(np.ones((4, cell_w * cols, 4), dtype=np.float32) * 0.2)
+    return np.concatenate(list(reversed(rows[:-1])), axis=0)
+
+
+def lods_sheet(models_dir, out_png, variant=1):
+    """Una celda por especie con LOD0, LOD1 y LOD2 de la misma variante de
+    izquierda a derecha, con color por vértice; debajo, sus siluetas."""
+    cells = []
+    tmp_dir = os.path.splitext(out_png)[0] + "_celdas"
+    os.makedirs(tmp_dir, exist_ok=True)
+    for species in kl.SPECIES:
+        kl.reset_scene()
+        objs = import_species(models_dir, species)
+        names = [f"{species}_v{variant}_lod{lod}" for lod in range(kl.LODS)]
+        if not all(n in objs for n in names):
+            print(f"AVISO: {species} sin los {kl.LODS} LOD")
+            continue
+        row = [objs[n] for n in names]
+        for o in set(objs.values()) - set(row):
+            bpy.data.objects.remove(o, do_unlink=True)
+        lo, hi = world_bounds(row[:1])
+        layout_row(row, gap=0.25 * (hi.x - lo.x) + 0.3)
+        ortho_camera(row, az_deg=30.0, el_deg=12.0, aspect=2.0)
+        setup_render(silhouette=False)
+        bpy.context.scene.render.resolution_percentage = 30
+        color = render_to_array(os.path.join(tmp_dir, f"{species}.png"))
+        ortho_camera(row, az_deg=0.0, el_deg=0.0, aspect=4.0)
+        setup_render(silhouette=True)
+        bpy.context.scene.render.resolution_percentage = 30
+        sil = render_to_array(os.path.join(tmp_dir, f"{species}_silueta.png"))
+        cells.append(stack_vertical([color, sil], max(color.shape[1], sil.shape[1])))
+    save_array(grid(cells, 4), out_png)
+    print(f"LOD: {out_png}")
+
+
 if __name__ == "__main__":
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    if len(args) == 3 and args[0] == "--lods":
+        lods_sheet(os.path.abspath(args[1]), os.path.abspath(args[2]))
+        sys.exit(0)
     if len(args) < 2:
-        raise SystemExit("uso: render_sheet.py -- <modelos> <lamina.png> [<variantes.png>]")
+        raise SystemExit("uso: render_sheet.py -- <modelos> <lamina.png> [<variantes.png>]\n"
+                         "     render_sheet.py -- --lods <modelos> <lods.png>")
     main_sheet(os.path.abspath(args[0]), os.path.abspath(args[1]))
     if len(args) > 2:
         variants_sheet(os.path.abspath(args[0]), os.path.abspath(args[2]))

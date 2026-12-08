@@ -25,7 +25,8 @@ def main():
         total_bytes += size
         for m in entry["meshes"]:
             w, h, d = m["size"]
-            ok = lo <= h <= hi and (not m["name"].endswith("lod0") or m["tris"] <= entry["lod0_budget"])
+            budget = {"lod0": entry["lod0_budget"], "lod2": entry.get("lod2_budget")}.get(m["name"][-4:])
+            ok = lo <= h <= hi and (budget is None or m["tris"] <= budget)
             failures += not ok
             print(f"{m['name']:<32}{m['tris']:>6}{w:>8.2f}{h:>8.2f}{d:>8.2f}  [{lo}, {hi}] m"
                   f"{'' if ok else '  FUERA'}")

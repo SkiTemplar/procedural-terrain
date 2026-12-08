@@ -10,6 +10,7 @@
       ],
       "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
       "lod0_budget": 250,
+      "lod2_budget": 16,
       "meshes": [
         {
           "name": "boulder_v0_lod0",
@@ -30,6 +31,15 @@
           "tris": 28
         },
         {
+          "name": "boulder_v0_lod2",
+          "size": [
+            1.162,
+            0.959,
+            0.996
+          ],
+          "tris": 16
+        },
+        {
           "name": "boulder_v1_lod0",
           "size": [
             2.135,
@@ -48,6 +58,15 @@
           "tris": 28
         },
         {
+          "name": "boulder_v1_lod2",
+          "size": [
+            2.135,
+            1.855,
+            2.894
+          ],
+          "tris": 16
+        },
+        {
           "name": "boulder_v2_lod0",
           "size": [
             3.478,
@@ -64,6 +83,15 @@
             4.115
           ],
           "tris": 28
+        },
+        {
+          "name": "boulder_v2_lod2",
+          "size": [
+            3.478,
+            2.755,
+            4.345
+          ],
+          "tris": 16
         }
       ]
     },
@@ -75,6 +103,7 @@
       ],
       "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
       "lod0_budget": 600,
+      "lod2_budget": 48,
       "meshes": [
         {
           "name": "broadleaf_birch_v0_lod0",
@@ -95,6 +124,15 @@
           "tris": 164
         },
         {
+          "name": "broadleaf_birch_v0_lod2",
+          "size": [
+            2.968,
+            9.39,
+            1.978
+          ],
+          "tris": 48
+        },
+        {
           "name": "broadleaf_birch_v1_lod0",
           "size": [
             3.374,
@@ -113,6 +151,15 @@
           "tris": 164
         },
         {
+          "name": "broadleaf_birch_v1_lod2",
+          "size": [
+            3.374,
+            11.953,
+            2.779
+          ],
+          "tris": 48
+        },
+        {
           "name": "broadleaf_birch_v2_lod0",
           "size": [
             4.422,
@@ -129,6 +176,15 @@
             3.191
           ],
           "tris": 164
+        },
+        {
+          "name": "broadleaf_birch_v2_lod2",
+          "size": [
+            4.422,
+            14.317,
+            3.316
+          ],
+          "tris": 48
         }
       ]
     },
@@ -140,6 +196,7 @@
       ],
       "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
       "lod0_budget": 600,
+      "lod2_budget": 48,
       "meshes": [
         {
           "name": "broadleaf_oak_v0_lod0",
@@ -160,6 +217,15 @@
           "tris": 178
         },
         {
+          "name": "broadleaf_oak_v0_lod2",
+          "size": [
+            9.84,
+            11.593,
+            10.209
+          ],
+          "tris": 48
+        },
+        {
           "name": "broadleaf_oak_v1_lod0",
           "size": [
             12.984,
@@ -178,6 +244,15 @@
           "tris": 178
         },
         {
+          "name": "broadleaf_oak_v1_lod2",
+          "size": [
+            12.984,
+            14.733,
+            12.853
+          ],
+          "tris": 48
+        },
+        {
           "name": "broadleaf_oak_v2_lod0",
           "size": [
             16.282,
@@ -194,6 +269,15 @@
             14.946
           ],
           "tris": 178
+        },
+        {
+          "name": "broadleaf_oak_v2_lod2",
+          "size": [
+            16.282,
+            17.351,
+            16.07
+          ],
+          "tris": 48
         }
       ]
     },
@@ -205,6 +289,7 @@
       ],
       "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
       "lod0_budget": 250,
+      "lod2_budget": 48,
       "meshes": [
         {
           "name": "cactus_saguaro_v0_lod0",
@@ -225,6 +310,15 @@
           "tris": 50
         },
         {
+          "name": "cactus_saguaro_v0_lod2",
+          "size": [
+            0.685,
+            4.156,
+            0.704
+          ],
+          "tris": 24
+        },
+        {
           "name": "cactus_saguaro_v1_lod0",
           "size": [
             1.769,
@@ -243,6 +337,15 @@
           "tris": 65
         },
         {
+          "name": "cactus_saguaro_v1_lod2",
+          "size": [
+            1.764,
+            6.337,
+            1.206
+          ],
+          "tris": 36
+        },
+        {
           "name": "cactus_saguaro_v2_lod0",
           "size": [
             2.541,
@@ -259,6 +362,15 @@
             2.444
           ],
           "tris": 80
+        },
+        {
+          "name": "cactus_saguaro_v2_lod2",
+          "size": [
+            2.478,
+            8.457,
+            2.458
+          ],
+          "tris": 48
         }
       ]
     },
@@ -270,6 +382,7 @@
       ],
       "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
       "lod0_budget": 600,
+      "lod2_budget": 48,
       "meshes": [
         {
           "name": "conifer_pine_v0_lod0",
@@ -290,6 +403,15 @@
           "tris": 160
         },
         {
+          "name": "conifer_pine_v0_lod2",
+          "size": [
+            6.353,
+            11.945,
+            6.571
+          ],
+          "tris": 48
+        },
+        {
           "name": "conifer_pine_v1_lod0",
           "size": [
             9.516,
@@ -308,6 +430,15 @@
           "tris": 190
         },
         {
+          "name": "conifer_pine_v1_lod2",
+          "size": [
+            9.516,
+            16.056,
+            9.065
+          ],
+          "tris": 48
+        },
+        {
           "name": "conifer_pine_v2_lod0",
           "size": [
             10.451,
@@ -324,6 +455,15 @@
             11.436
           ],
           "tris": 190
+        },
+        {
+          "name": "conifer_pine_v2_lod2",
+          "size": [
+            10.451,
+            18.797,
+            12.014
+          ],
+          "tris": 48
         }
       ]
     },
@@ -335,6 +475,7 @@
       ],
       "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
       "lod0_budget": 600,
+      "lod2_budget": 48,
       "meshes": [
         {
           "name": "conifer_spruce_v0_lod0",
@@ -355,6 +496,15 @@
           "tris": 104
         },
         {
+          "name": "conifer_spruce_v0_lod2",
+          "size": [
+            4.874,
+            14.461,
+            4.83
+          ],
+          "tris": 48
+        },
+        {
           "name": "conifer_spruce_v1_lod0",
           "size": [
             6.991,
@@ -373,6 +523,15 @@
           "tris": 104
         },
         {
+          "name": "conifer_spruce_v1_lod2",
+          "size": [
+            6.991,
+            20.059,
+            7.026
+          ],
+          "tris": 48
+        },
+        {
           "name": "conifer_spruce_v2_lod0",
           "size": [
             7.125,
@@ -389,6 +548,15 @@
             6.975
           ],
           "tris": 104
+        },
+        {
+          "name": "conifer_spruce_v2_lod2",
+          "size": [
+            7.125,
+            24.127,
+            7.348
+          ],
+          "tris": 48
         }
       ]
     },
@@ -400,6 +568,7 @@
       ],
       "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
       "lod0_budget": 600,
+      "lod2_budget": 16,
       "meshes": [
         {
           "name": "dead_snag_v0_lod0",
@@ -420,6 +589,15 @@
           "tris": 55
         },
         {
+          "name": "dead_snag_v0_lod2",
+          "size": [
+            1.02,
+            5.378,
+            1.499
+          ],
+          "tris": 16
+        },
+        {
           "name": "dead_snag_v1_lod0",
           "size": [
             2.759,
@@ -438,6 +616,15 @@
           "tris": 55
         },
         {
+          "name": "dead_snag_v1_lod2",
+          "size": [
+            2.719,
+            7.705,
+            0.98
+          ],
+          "tris": 16
+        },
+        {
           "name": "dead_snag_v2_lod0",
           "size": [
             2.766,
@@ -454,6 +641,15 @@
             2.521
           ],
           "tris": 43
+        },
+        {
+          "name": "dead_snag_v2_lod2",
+          "size": [
+            2.573,
+            9.273,
+            1.975
+          ],
+          "tris": 16
         }
       ]
     },
@@ -465,6 +661,7 @@
       ],
       "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
       "lod0_budget": 250,
+      "lod2_budget": 16,
       "meshes": [
         {
           "name": "juniper_v0_lod0",
@@ -485,6 +682,15 @@
           "tris": 74
         },
         {
+          "name": "juniper_v0_lod2",
+          "size": [
+            2.648,
+            2.594,
+            2.798
+          ],
+          "tris": 16
+        },
+        {
           "name": "juniper_v1_lod0",
           "size": [
             4.398,
@@ -503,6 +709,15 @@
           "tris": 74
         },
         {
+          "name": "juniper_v1_lod2",
+          "size": [
+            4.398,
+            3.667,
+            4.314
+          ],
+          "tris": 16
+        },
+        {
           "name": "juniper_v2_lod0",
           "size": [
             5.823,
@@ -519,6 +734,15 @@
             4.198
           ],
           "tris": 74
+        },
+        {
+          "name": "juniper_v2_lod2",
+          "size": [
+            5.823,
+            4.642,
+            4.697
+          ],
+          "tris": 16
         }
       ]
     },
@@ -530,6 +754,7 @@
       ],
       "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
       "lod0_budget": 600,
+      "lod2_budget": 48,
       "meshes": [
         {
           "name": "palm_v0_lod0",
@@ -550,6 +775,15 @@
           "tris": 94
         },
         {
+          "name": "palm_v0_lod2",
+          "size": [
+            4.947,
+            9.92,
+            4.916
+          ],
+          "tris": 40
+        },
+        {
           "name": "palm_v1_lod0",
           "size": [
             8.056,
@@ -568,6 +802,15 @@
           "tris": 94
         },
         {
+          "name": "palm_v1_lod2",
+          "size": [
+            8.056,
+            13.825,
+            7.001
+          ],
+          "tris": 40
+        },
+        {
           "name": "palm_v2_lod0",
           "size": [
             9.031,
@@ -584,6 +827,15 @@
             8.798
           ],
           "tris": 94
+        },
+        {
+          "name": "palm_v2_lod2",
+          "size": [
+            9.031,
+            16.7,
+            8.802
+          ],
+          "tris": 40
         }
       ]
     },
@@ -595,6 +847,7 @@
       ],
       "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
       "lod0_budget": 250,
+      "lod2_budget": 12,
       "meshes": [
         {
           "name": "rock_slab_v0_lod0",
@@ -615,6 +868,15 @@
           "tris": 16
         },
         {
+          "name": "rock_slab_v0_lod2",
+          "size": [
+            2.315,
+            0.504,
+            1.474
+          ],
+          "tris": 12
+        },
+        {
           "name": "rock_slab_v1_lod0",
           "size": [
             4.745,
@@ -633,6 +895,15 @@
           "tris": 16
         },
         {
+          "name": "rock_slab_v1_lod2",
+          "size": [
+            4.745,
+            1.006,
+            4.324
+          ],
+          "tris": 12
+        },
+        {
           "name": "rock_slab_v2_lod0",
           "size": [
             6.849,
@@ -649,6 +920,15 @@
             4.901
           ],
           "tris": 16
+        },
+        {
+          "name": "rock_slab_v2_lod2",
+          "size": [
+            6.849,
+            1.333,
+            5.736
+          ],
+          "tris": 12
         }
       ]
     },
@@ -660,6 +940,7 @@
       ],
       "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
       "lod0_budget": 250,
+      "lod2_budget": 16,
       "meshes": [
         {
           "name": "shrub_sage_v0_lod0",
@@ -680,6 +961,15 @@
           "tris": 64
         },
         {
+          "name": "shrub_sage_v0_lod2",
+          "size": [
+            1.144,
+            0.651,
+            1.156
+          ],
+          "tris": 16
+        },
+        {
           "name": "shrub_sage_v1_lod0",
           "size": [
             1.517,
@@ -698,6 +988,15 @@
           "tris": 64
         },
         {
+          "name": "shrub_sage_v1_lod2",
+          "size": [
+            1.517,
+            0.934,
+            1.579
+          ],
+          "tris": 16
+        },
+        {
           "name": "shrub_sage_v2_lod0",
           "size": [
             2.154,
@@ -714,6 +1013,15 @@
             1.773
           ],
           "tris": 64
+        },
+        {
+          "name": "shrub_sage_v2_lod2",
+          "size": [
+            2.154,
+            1.154,
+            2.086
+          ],
+          "tris": 16
         }
       ]
     },
@@ -725,6 +1033,7 @@
       ],
       "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
       "lod0_budget": 600,
+      "lod2_budget": 48,
       "meshes": [
         {
           "name": "tropical_canopy_v0_lod0",
@@ -745,6 +1054,15 @@
           "tris": 178
         },
         {
+          "name": "tropical_canopy_v0_lod2",
+          "size": [
+            14.269,
+            22.689,
+            13.533
+          ],
+          "tris": 48
+        },
+        {
           "name": "tropical_canopy_v1_lod0",
           "size": [
             17.441,
@@ -763,6 +1081,15 @@
           "tris": 178
         },
         {
+          "name": "tropical_canopy_v1_lod2",
+          "size": [
+            17.441,
+            26.808,
+            16.042
+          ],
+          "tris": 48
+        },
+        {
           "name": "tropical_canopy_v2_lod0",
           "size": [
             18.085,
@@ -779,6 +1106,15 @@
             18.436
           ],
           "tris": 178
+        },
+        {
+          "name": "tropical_canopy_v2_lod2",
+          "size": [
+            18.085,
+            30.515,
+            19.244
+          ],
+          "tris": 48
         }
       ]
     },
@@ -790,6 +1126,7 @@
       ],
       "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
       "lod0_budget": 250,
+      "lod2_budget": 16,
       "meshes": [
         {
           "name": "tropical_fern_v0_lod0",
@@ -810,6 +1147,15 @@
           "tris": 60
         },
         {
+          "name": "tropical_fern_v0_lod2",
+          "size": [
+            1.388,
+            0.798,
+            2.072
+          ],
+          "tris": 16
+        },
+        {
           "name": "tropical_fern_v1_lod0",
           "size": [
             2.906,
@@ -828,6 +1174,15 @@
           "tris": 60
         },
         {
+          "name": "tropical_fern_v1_lod2",
+          "size": [
+            2.906,
+            1.156,
+            3.287
+          ],
+          "tris": 16
+        },
+        {
           "name": "tropical_fern_v2_lod0",
           "size": [
             2.865,
@@ -844,6 +1199,15 @@
             3.871
           ],
           "tris": 60
+        },
+        {
+          "name": "tropical_fern_v2_lod2",
+          "size": [
+            2.865,
+            1.514,
+            3.764
+          ],
+          "tris": 16
         }
       ]
     },
@@ -855,6 +1219,7 @@
       ],
       "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
       "lod0_budget": 600,
+      "lod2_budget": 48,
       "meshes": [
         {
           "name": "tropical_ipe_v0_lod0",
@@ -875,6 +1240,15 @@
           "tris": 178
         },
         {
+          "name": "tropical_ipe_v0_lod2",
+          "size": [
+            9.935,
+            17.92,
+            9.364
+          ],
+          "tris": 48
+        },
+        {
           "name": "tropical_ipe_v1_lod0",
           "size": [
             12.07,
@@ -893,6 +1267,15 @@
           "tris": 178
         },
         {
+          "name": "tropical_ipe_v1_lod2",
+          "size": [
+            12.07,
+            22.028,
+            10.895
+          ],
+          "tris": 48
+        },
+        {
           "name": "tropical_ipe_v2_lod0",
           "size": [
             13.511,
@@ -909,6 +1292,15 @@
             11.712
           ],
           "tris": 178
+        },
+        {
+          "name": "tropical_ipe_v2_lod2",
+          "size": [
+            13.511,
+            25.04,
+            12.575
+          ],
+          "tris": 48
         }
       ]
     },
@@ -920,6 +1312,7 @@
       ],
       "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
       "lod0_budget": 900,
+      "lod2_budget": 64,
       "meshes": [
         {
           "name": "tropical_kapok_v0_lod0",
@@ -940,6 +1333,15 @@
           "tris": 234
         },
         {
+          "name": "tropical_kapok_v0_lod2",
+          "size": [
+            26.943,
+            33.683,
+            28.382
+          ],
+          "tris": 60
+        },
+        {
           "name": "tropical_kapok_v1_lod0",
           "size": [
             35.702,
@@ -958,6 +1360,15 @@
           "tris": 234
         },
         {
+          "name": "tropical_kapok_v1_lod2",
+          "size": [
+            35.702,
+            39.059,
+            29.918
+          ],
+          "tris": 48
+        },
+        {
           "name": "tropical_kapok_v2_lod0",
           "size": [
             34.55,
@@ -974,6 +1385,15 @@
             33.158
           ],
           "tris": 234
+        },
+        {
+          "name": "tropical_kapok_v2_lod2",
+          "size": [
+            34.55,
+            43.977,
+            35.113
+          ],
+          "tris": 58
         }
       ]
     },
@@ -985,6 +1405,7 @@
       ],
       "license": "CC0-1.0 (modelo original generado por script; sin fuentes externas)",
       "lod0_budget": 600,
+      "lod2_budget": 48,
       "meshes": [
         {
           "name": "tropical_understory_v0_lod0",
@@ -1005,6 +1426,15 @@
           "tris": 122
         },
         {
+          "name": "tropical_understory_v0_lod2",
+          "size": [
+            5.361,
+            7.213,
+            4.845
+          ],
+          "tris": 48
+        },
+        {
           "name": "tropical_understory_v1_lod0",
           "size": [
             5.797,
@@ -1023,6 +1453,15 @@
           "tris": 122
         },
         {
+          "name": "tropical_understory_v1_lod2",
+          "size": [
+            5.797,
+            9.629,
+            6.1
+          ],
+          "tris": 48
+        },
+        {
           "name": "tropical_understory_v2_lod0",
           "size": [
             7.031,
@@ -1039,6 +1478,15 @@
             8.318
           ],
           "tris": 122
+        },
+        {
+          "name": "tropical_understory_v2_lod2",
+          "size": [
+            7.031,
+            11.329,
+            8.764
+          ],
+          "tris": 48
         }
       ]
     }

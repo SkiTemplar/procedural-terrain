@@ -10,6 +10,8 @@ volver a ejecutar los scripts regenera los mismos .glb. Reglas del kit:
 - El azar estructural (ramas, alturas) sale de `random.Random(semilla)` y no
   depende del LOD; las irregularidades finas salen de ruido evaluado en la
   posición. Así LOD0 y LOD1 comparten silueta.
+- El LOD2 (larga distancia) no lo dibuja el constructor de la especie: lo
+  deriva kit_lod2.py del LOD0 ya escalado, así que hereda su caja y su color.
 """
 
 import json
@@ -26,7 +28,10 @@ REPO_DIR = os.path.normpath(os.path.join(KIT_DIR, "..", ".."))
 DEFAULT_OUT_DIR = os.path.join(REPO_DIR, "assets", "models")
 
 VARIANTS = 3
-LODS = 2
+LODS = 3
+# Niveles que dibuja el constructor de cada especie; los demás salen de
+# kit_lod2.build_lod2 a partir del LOD0.
+BUILDER_LODS = 2
 
 # Especificación del kit: rango de altura (m) y presupuesto de triángulos del
 # LOD0. La misma tabla vive en tests/model_loader_tests.cpp, que
@@ -103,6 +108,10 @@ class MeshBuilder:
         self.verts = []
         self.faces = []
         self.colors = []
+        # Esqueleto: un registro por tubo u hoja ({"kind", "path", "radii"}),
+        # en las mismas coordenadas que los vértices. No afecta a la malla;
+        # lo usa el LOD2.
+        self.parts = []
 
     def vert(self, p):
         self.verts.append(Vector(p))
@@ -153,6 +162,9 @@ class MeshBuilder:
         z_min = min(v.z for v in self.verts)
         for v in self.verts:
             v.z -= z_min
+        for part in self.parts:
+            for p in part["path"]:
+                p.z -= z_min
 
     def fit_height(self, height):
         """Escala uniforme alrededor del origen para que la altura total sea
@@ -161,6 +173,10 @@ class MeshBuilder:
         f = height / max(z_max, 1e-6)
         for v in self.verts:
             v *= f
+        for part in self.parts:
+            for p in part["path"]:
+                p *= f
+            part["radii"] = [r * f for r in part["radii"]]
 
     def clamp_ground(self, z_floor=0.0):
         for v in self.verts:
@@ -208,6 +224,7 @@ def tube(mb, path, radii, sides, color_fn, cap_end=False, phase=0.0,
     multiplica el radio (estrías, nudos). Devuelve los índices del último
     anillo."""
     frames = transport_frames(path)
+    mb.parts.append({"kind": "tube", "path": [Vector(p) for p in path], "radii": list(radii)})
     rings = []
     for i, (p, (t, n, b)) in enumerate(zip(path, frames)):
         ring = []
@@ -333,9 +350,12 @@ def blob(mb, center, radii, color, offset, lod_shape, lump=0.22, freq=1.6,
         mb.face(idx, color)
 
 
-def convex_hull(points):
+def convex_hull(points, dissolve=True):
     """Envolvente convexa con bmesh. Devuelve (vértices, caras) con las caras
-    casi coplanares fusionadas: facetas grandes de roca partida."""
+    casi coplanares fusionadas: facetas grandes de roca partida. Con
+    dissolve=False quedan solo triángulos planos (la fusión con tolerancia
+    angular deja n-gonos no planos que, al triangularse, pueden compartir
+    diagonal con la cara opuesta en sólidos muy aplanados)."""
     import bmesh
     bm = bmesh.new()
     for p in points:
@@ -345,8 +365,9 @@ def convex_hull(points):
                  if isinstance(g, bmesh.types.BMVert)})
     junk.sort(key=lambda v: v.index)
     bmesh.ops.delete(bm, geom=junk, context="VERTS")
-    bmesh.ops.dissolve_limit(bm, angle_limit=math.radians(7.0), use_dissolve_boundaries=False,
-                             verts=bm.verts[:], edges=bm.edges[:])
+    if dissolve:
+        bmesh.ops.dissolve_limit(bm, angle_limit=math.radians(7.0), use_dissolve_boundaries=False,
+                                 verts=bm.verts[:], edges=bm.edges[:])
     bm.normal_update()
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
     bm.verts.index_update()
@@ -448,19 +469,33 @@ def clear_objects():
         bpy.data.meshes.remove(me)
 
 
+def _build_lod(species, builder, variant, lod, lod0):
+    """Malla de un nivel ya asentada en z = 0 y con su altura final. El LOD2
+    sale del LOD0 terminado (misma caja, sin reescalar)."""
+    if lod >= BUILDER_LODS:
+        import kit_lod2  # import diferido: kit_lod2 depende de este módulo
+        return kit_lod2.build_lod2(species, lod0)
+    mb = builder(species_rng(species, variant), species, variant, lod)
+    mb.ground_base()
+    mb.fit_height(mb.target_height)
+    return mb
+
+
 def build_species(species, builder, out_dir):
-    """Construye las 3 variantes × 2 LOD de una especie, valida presupuesto y
+    """Construye las 3 variantes × 3 LOD de una especie, valida presupuestos y
     altura y exporta un .glb con un nodo por malla (<especie>_v<k>_lod<l>)."""
+    import lod2_spec  # sin bpy; vive junto a este módulo
     spec = SPECIES[species]
+    lod2_budget = lod2_spec.LOD2_BUDGET[species]
     clear_objects()
     objects = []
     stats = []
     for variant in range(VARIANTS):
         tris = []
+        lod0 = None
         for lod in range(LODS):
-            mb = builder(species_rng(species, variant), species, variant, lod)
-            mb.ground_base()
-            mb.fit_height(mb.target_height)
+            mb = _build_lod(species, builder, variant, lod, lod0)
+            lod0 = lod0 or mb
             lo, hi = mb.bounds()
             name = f"{species}_v{variant}_lod{lod}"
             objects.append(to_object(mb, name))
@@ -476,10 +511,13 @@ def build_species(species, builder, out_dir):
         ratio = tris[1] / tris[0]
         if not 0.25 <= ratio <= 0.45:
             raise RuntimeError(f"{species} v{variant}: LOD1/LOD0 = {ratio:.2f}")
+        if tris[2] > lod2_budget:
+            raise RuntimeError(f"{species} v{variant}: LOD2 {tris[2]} triángulos > {lod2_budget}")
     path = os.path.join(out_dir, f"{species}.glb")
     export_glb(objects, path)
     return {"file": f"{species}.glb", "height_m": list(spec["height"]),
-            "lod0_budget": spec["budget"], "license": LICENSE, "meshes": stats}
+            "lod0_budget": spec["budget"], "lod2_budget": lod2_budget,
+            "license": LICENSE, "meshes": stats}
 
 
 def out_dir_from_argv():

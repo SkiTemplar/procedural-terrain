@@ -67,6 +67,13 @@ def _frond(mb, top, az, elev, length, droop, width, segments, zigzag, color=PALM
     l0, m0, r0 = rows[-1]
     mb.face((m0, l0, tip), color)
     mb.face((m0, tip, r0), kl.scale_color(color, 0.85))
+    # Esqueleto para el LOD2: inserción, bordes plegados a media hoja y punta.
+    w = width * math.sin(math.pi * 0.62) ** 0.6
+    keel = Vector((0, 0, -0.35 * w))
+    mid = center(0.5)
+    mb.parts.append({"kind": "frond", "radii": [],
+                     "path": [top.copy(), mid + side * w + keel, mid - side * w + keel,
+                              center(1.0)]})
 
 
 def palm(rng, species, variant, lod):
