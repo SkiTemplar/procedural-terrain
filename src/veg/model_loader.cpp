@@ -248,6 +248,54 @@ bool split_chunks(const std::vector<std::uint8_t>& bytes, GlbDoc& g, std::string
 
 } // namespace
 
+TopView top_view(const ModelData& m) {
+    TopView tv;
+    glm::vec3 weighted{0.0f};
+    for (std::size_t i = 0; i + 2 < m.indices.size(); i += 3) {
+        const render::Vertex& a = m.vertices[m.indices[i]];
+        const render::Vertex& b = m.vertices[m.indices[i + 1]];
+        const render::Vertex& c = m.vertices[m.indices[i + 2]];
+        // Mitad de la componente y del producto vectorial = área en planta.
+        const float up = 0.5f * glm::cross(b.position - a.position, c.position - a.position).y;
+        if (up > 0.0f) {
+            tv.area += up;
+            weighted += up * c.color; // color del vértice provocador (flat)
+        }
+    }
+    if (tv.area > 0.0f) {
+        tv.color = weighted / tv.area;
+    }
+    return tv;
+}
+
+void match_lod_appearance(std::vector<ModelData>& lods) {
+    if (lods.size() < 2) {
+        return;
+    }
+    const TopView base = top_view(lods.front());
+    if (base.area <= 0.0f) {
+        return;
+    }
+    for (std::size_t l = 1; l < lods.size(); ++l) {
+        const TopView tv = top_view(lods[l]);
+        if (tv.area <= 0.0f) {
+            continue;
+        }
+        const float s = std::clamp(std::sqrt(base.area / tv.area), 1.0f / 1.3f, 1.3f);
+        glm::vec3 tint{1.0f};
+        for (int ch = 0; ch < 3; ++ch) {
+            if (tv.color[ch] > 0.0f) {
+                tint[ch] = std::clamp(base.color[ch] / tv.color[ch], 0.7f, 1.4f);
+            }
+        }
+        for (render::Vertex& v : lods[l].vertices) {
+            v.position.x *= s;
+            v.position.z *= s;
+            v.color = glm::min(v.color * tint, glm::vec3{1.0f});
+        }
+    }
+}
+
 std::string model_name(std::string_view species, int variant, int lod) {
     return std::string(species) + "_v" + std::to_string(variant) + "_lod" + std::to_string(lod);
 }

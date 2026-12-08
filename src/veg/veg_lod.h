@@ -27,18 +27,6 @@ inline int select_lod(float distance_m, const LodBands& bands) {
     return distance_m < bands.lod2_m ? 1 : 2;
 }
 
-// Amplía la caja [lo, hi] con la región donde puede caer su sombra: la caja
-// barrida en sentido contrario al sol (`sun_dir`, unitario y hacia el sol)
-// hasta `drop_m` por debajo de su base (ladera abajo). Con el sol muy bajo se
-// limita la pendiente para que la caja no crezca sin fin.
-inline void sweep_shadow(glm::vec3& lo, glm::vec3& hi, const glm::vec3& sun_dir, float drop_m) {
-    constexpr float kMinSunY = 0.05f;
-    const float len = (hi.y - lo.y + drop_m) / glm::max(sun_dir.y, kMinSunY);
-    const glm::vec3 off = -sun_dir * len;
-    lo = glm::min(lo, lo + off);
-    hi = glm::max(hi, hi + off);
-}
-
 // Teselas de recorte dentro de una celda: kTileSide x kTileSide. Las
 // instancias de cada lote van ordenadas por tesela en orden Morton, así que
 // un bloque 2x2, 4x4... de teselas es un tramo contiguo del buffer y las

@@ -82,14 +82,21 @@ void main() {
 }
 )glsl";
 
-constexpr const char* kTerrainFrag = R"glsl(
-#version 460 core
+// Cuerpo del fragment del terreno, compartido con la vegetación (kVegFrag).
+#define PT_GLSL_TERRAIN_FRAG_BODY R"glsl(
 in vec3 v_world_pos;
 flat in vec3 v_color;
+#ifdef PT_VEG
+#define v_color_smooth v_color
+#define v_normal_ref vec3(0.0)
+#define v_light vec2(1.0)
+#define v_canopy vec4(0.0)
+#else
 in vec3 v_color_smooth;
 flat in vec3 v_normal_ref;   // ladera a escala de faceta; 0 = sin exagerar
 in vec2 v_light;             // x = sombra arrojada (1=al sol), y = AO de cielo
 in vec4 v_canopy;            // dosel lejano (solo terreno; la vegetación da 0)
+#endif
 
 uniform vec3 u_camera_pos;
 uniform float u_smooth_blend; // 1 = sombreado suave; 0 = solo flat (vegetacion o comparacion)
@@ -595,10 +602,17 @@ void main() {
 
     frag_color = vec4(color, 1.0);
 }
-)glsl";
+)glsl"
+
+constexpr const char* kTerrainFrag = "#version 460 core\n" PT_GLSL_TERRAIN_FRAG_BODY;
+// Variante de la vegetación instanciada: mismo sombreado, pero sin las
+// entradas que la vegetación deja constantes (color suave, ladera de
+// referencia, luz precomputada y dosel lejano). El vértice solo exporta
+// posición y color: 6 componentes en vez de 18.
+constexpr const char* kVegFrag = "#version 460 core\n#define PT_VEG 1\n" PT_GLSL_TERRAIN_FRAG_BODY;
 
 // Vegetación instanciada: giro Y + escala + traslación por instancia.
-// Comparte fragment shader con el terreno (kTerrainFrag).
+// Su fragment es kVegFrag (el del terreno con las entradas constantes fuera).
 constexpr const char* kVegVert = R"glsl(
 #version 460 core
 layout (location = 0) in vec3 a_pos;
@@ -614,10 +628,7 @@ uniform float u_veg_fade_end;
 
 out vec3 v_world_pos;
 flat out vec3 v_color;
-out vec3 v_color_smooth;
-flat out vec3 v_normal_ref;
-out vec2 v_light;
-out vec4 v_canopy;
+)glsl" PT_GLSL_UNDERSTORY_FADE R"glsl(
 
 // Sin pliegue junto a la cámara (feedback 2026-10-30): el jugador atraviesa
 // árboles y rocas sin que encojan. Desvanecido lejano por instancia (no por celda de culling): el árbol encoge
@@ -631,14 +642,12 @@ float far_fade(vec4 pos_scale) {
 void main() {
     float c = cos(i_tint_yaw.w);
     float s = sin(i_tint_yaw.w);
-    vec3 p = a_pos * (i_pos_scale.w * far_fade(i_pos_scale));
+    vec3 p = a_pos * (i_pos_scale.w * far_fade(i_pos_scale) * understory_fade(i_pos_scale.xyz));
     p = vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z) + i_pos_scale.xyz;
     v_world_pos = p;
+    // Sin color suave, ladera de referencia, luz precomputada ni dosel
+    // lejano: kVegFrag los toma constantes.
     v_color = a_color * i_tint_yaw.rgb;
-    v_color_smooth = v_color;
-    v_normal_ref = vec3(0.0); // la vegetación no exagera sus caras
-    v_light = vec2(1.0); // la vegetación no recibe sombra/AO precomputados
-    v_canopy = vec4(0.0);
     gl_Position = u_proj * u_view * vec4(p, 1.0);
 }
 )glsl";

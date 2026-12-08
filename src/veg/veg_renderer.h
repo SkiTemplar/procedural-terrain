@@ -34,28 +34,36 @@ public:
     // distancia de dibujo de los árboles.
     void bind_canopy(int unit) const;
 
-    // El shader (kVegVert + kTerrainFrag) debe estar activo con sus uniforms.
+    // El shader (kVegVert + kVegFrag) debe estar activo con sus uniforms.
     // Dibuja las celdas a menos de max_distance cuyo AABB corta el frustum de
     // la cámara, cada una con el LOD de su distancia.
     void draw(const render::Frustum& view, const glm::vec3& camera_pos,
               float max_distance) const;
 
-    // Receptores de una cascada: el tramo del frustum de la cámara que la
-    // muestrea y la dirección hacia el sol. Un lanzador solo hace falta si su
-    // sombra (su caja barrida en sentido contrario al sol) cae en ese tramo.
-    struct ShadowReceivers {
-        render::Frustum slice;
-        glm::vec3 sun_dir{0.0f, 1.0f, 0.0f};
-    };
-
-    // Pase de sombra: las teselas a la distancia de draw() que cortan el
-    // volumen ortográfico de una cascada del sol y cuya sombra cae en su tramo
-    // de receptores (kShadowVegVert activo), con el mismo LOD que en pantalla
-    // más `lod_bias` niveles.
-    void draw_casters(const render::Frustum& light, const ShadowReceivers& receivers,
-                      const glm::vec3& camera_pos, float max_distance, int lod_bias = 0) const;
+    // Pase de sombra: las teselas a la distancia de draw() que corta `light`,
+    // el volumen ortográfico de una cascada del sol (normalmente con
+    // Frustum::with_shadow_receivers, para descartar lo que no sombrea nada
+    // visible), con kShadowVegVert activo y el mismo LOD que en pantalla más
+    // `lod_bias` niveles.
+    void draw_casters(const render::Frustum& light, const glm::vec3& camera_pos,
+                      float max_distance, int lod_bias = 0) const;
 
     size_t total_instances() const { return total_instances_; }
+
+    // Desvanecido del sotobosque (PT_GLSL_UNDERSTORY_FADE, distancia 3D a la
+    // cámara): bajo dosel cerrado (>= kClosedCanopyCover capas de copa) entre
+    // closed_start y closed_end; en cualquier sitio entre far_start y far_end.
+    // Las teselas en que ya se ha desvanecido entero no se dibujan.
+    struct UnderstoryFade {
+        float closed_start = 150.0f;
+        float closed_end = 250.0f;
+        float far_start = 1200.0f;
+        float far_end = 1500.0f;
+    };
+    static constexpr UnderstoryFade kUnderstoryFade{};
+    static constexpr float kClosedCanopyCover = 1.2f;
+    // Primera instancia del sotobosque en el buffer (u_understory_first).
+    GLuint understory_first() const { return understory_first_; }
 
     // Trabajo enviado desde el último reset_stats() (--bench): lotes y
     // triángulos del pase principal y de las sombras. No depende de lo que
@@ -97,6 +105,8 @@ private:
         // Envolvente por tesela (vacía: min > max), común a todos los lotes.
         std::array<glm::vec3, kTilesPerCell> tile_min;
         std::array<glm::vec3, kTilesPerCell> tile_max;
+        // Cobertura mínima de copa de cada tesela (capas de copa por texel).
+        std::array<float, kTilesPerCell> tile_min_cover{};
         std::vector<Batch> batches_far;  // árboles y rocas
         std::vector<Batch> batches_near; // matas y arbustos
         Cell() {
@@ -105,12 +115,12 @@ private:
         }
     };
 
-    void upload_canopy(const CanopyAccumulator& canopy);
-    void draw_cells(const render::Frustum& volume, const ShadowReceivers* receivers,
-                    const glm::vec3& camera_pos, float max_distance, int lod_bias,
+    void upload_canopy(const std::vector<glm::vec4>& texels, int resolution);
+    void draw_cells(const render::Frustum& volume, bool shadow, const glm::vec3& camera_pos, float max_distance, int lod_bias,
                     DrawStats& stats) const;
     void emit_batches(const std::vector<Batch>& batches,
-                      const std::array<int, kTilesPerCell>& lods, size_t& triangles) const;
+                      const std::array<int, kTilesPerCell>& lods, bool shadow,
+                      size_t& triangles) const;
 
     mutable DrawStats main_stats_;
     mutable DrawStats shadow_stats_;
@@ -119,6 +129,7 @@ private:
     render::MultiDrawBuffers buffers_;
     mutable std::vector<render::DrawElementsCommand> commands_; // reutilizado
     GLuint canopy_texture_ = 0;
+    GLuint understory_first_ = 0; // primera instancia de matas y sotobosque
     size_t total_instances_ = 0;
     TypeCounts counts_;
 };

@@ -287,7 +287,9 @@ int run_bench(Session& s, const OffscreenArgs& args) {
     for (const char* name : render::kGpuPassNames) {
         csv << ",ms_" << name;
     }
-    csv << ",veg_lotes,veg_mtris,veg_mtris_soto,veg_sombra_lotes,veg_sombra_mtris\n";
+    // gpu_ms_p05: el fotograma menos interrumpido; más estable que la mediana
+    // cuando otra aplicación comparte la GPU por turnos.
+    csv << ",veg_lotes,veg_mtris,veg_mtris_soto,veg_sombra_lotes,veg_sombra_mtris,gpu_ms_p05\n";
     GLuint query = 0;
     glGenQueries(1, &query);
     s.renderer->set_profiling(true);
@@ -329,7 +331,8 @@ int run_bench(Session& s, const OffscreenArgs& args) {
         const auto& vs = s.world->vegetation.shadow_stats();
         csv << ',' << vm.draws << ',' << static_cast<double>(vm.triangles) * 1e-6 << ','
             << static_cast<double>(vm.near_triangles) * 1e-6 << ','
-            << vs.draws << ',' << static_cast<double>(vs.triangles) * 1e-6 << '\n';
+            << vs.draws << ',' << static_cast<double>(vs.triangles) * 1e-6 << ','
+            << percentile(gpu_ms, 0.05) << '\n';
         std::cout << "bench " << shot.name << ": gpu mediana " << percentile(gpu_ms, 0.5)
                   << " ms, frame mediana " << percentile(wall_ms, 0.5) << " ms" << std::endl;
     }

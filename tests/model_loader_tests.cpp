@@ -1,7 +1,10 @@
 #include "veg/model_loader.h"
 #include "veg/veg_lod.h"
+#include "render/frustum.h"
+#include "render/mesh_weld.h"
 
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -245,13 +248,70 @@ TEST(SeleccionLod, DistanciaALaCajaYBandas) {
     }
 }
 
+TEST(CargadorModelos, LodsIgualanPlantaYColorDelLod0) {
+    for (const char* name : {"tropical_canopy", "tropical_kapok", "tropical_understory"}) {
+        std::vector<veg::ModelData> lods;
+        for (int l = 0; l < veg::kMaxModelLods; ++l) {
+            auto r = veg::load_species_model(models_dir(), name, 0, l);
+            if (!r.ok()) break;
+            lods.push_back(std::move(r.model));
+        }
+        ASSERT_GE(lods.size(), 2u);
+        const float h1 = height_m(lods[1]);
+        veg::match_lod_appearance(lods);
+        SCOPED_TRACE(name);
+        const veg::TopView base = veg::top_view(lods[0]);
+        for (std::size_t l = 1; l < lods.size(); ++l) {
+            const veg::TopView tv = veg::top_view(lods[l]);
+            EXPECT_NEAR(tv.area / base.area, 1.0f, 0.03f) << "LOD" << l;
+            for (int ch = 0; ch < 3; ++ch) {
+                EXPECT_NEAR(tv.color[ch], base.color[ch], 0.02f) << "LOD" << l;
+            }
+        }
+        EXPECT_FLOAT_EQ(height_m(lods[1]), h1); // la altura no cambia
+    }
+}
+
+TEST(SoldaduraMallas, MismaImagenConMenosVerticesEnTodoElKit) {
+    for (const SpeciesSpec& s : kKit) {
+        for (int l = 0; l < veg::kModelLods; ++l) {
+            const auto r = veg::load_species_model(models_dir(), s.name, 0, l);
+            ASSERT_TRUE(r.ok()) << r.error;
+            const auto& src = r.model;
+            const render::WeldedMesh w = render::weld_mesh(src.vertices, src.indices);
+            SCOPED_TRACE(veg::model_name(s.name, 0, l));
+            ASSERT_EQ(w.indices.size(), src.indices.size());
+            ASSERT_EQ(w.shadow_indices.size(), src.indices.size());
+            for (std::size_t t = 0; t < src.indices.size(); t += 3) {
+                // Rotación del triángulo original: mismo sentido de giro.
+                const glm::vec3 a = src.vertices[src.indices[t]].position;
+                const glm::vec3 b = src.vertices[src.indices[t + 1]].position;
+                const glm::vec3 c = src.vertices[src.indices[t + 2]].position;
+                const glm::vec3 p0 = w.vertices[w.indices[t]].position;
+                const glm::vec3 p1 = w.vertices[w.indices[t + 1]].position;
+                const glm::vec3 p2 = w.vertices[w.indices[t + 2]].position;
+                const bool rotated = (p0 == a && p1 == b && p2 == c) || (p0 == b && p1 == c && p2 == a)
+                                  || (p0 == c && p1 == a && p2 == b);
+                ASSERT_TRUE(rotated) << "triángulo " << t / 3;
+                // El vértice provocador (último) lleva el color que pintaba la cara.
+                EXPECT_EQ(w.vertices[w.indices[t + 2]].color, src.vertices[src.indices[t + 2]].color);
+                for (int k = 0; k < 3; ++k) {
+                    EXPECT_EQ(w.vertices[w.shadow_indices[t + k]].position,
+                              w.vertices[w.indices[t + k]].position);
+                }
+            }
+            EXPECT_LE(w.vertices.size() * 10, src.vertices.size() * 6);
+        }
+    }
+}
+
 TEST(SeleccionLod, BarridoDeSombraVaEnSentidoContrarioAlSol) {
-    // Sol a 45° hacia +x: la sombra cae hacia -x y baja hasta el desnivel.
+    // Sol a 45° hacia +x: la sombra cae hacia -x y baja hasta el suelo (y = 40).
     const glm::vec3 sun = glm::normalize(glm::vec3{1.0f, 1.0f, 0.0f});
     glm::vec3 lo{0.0f, 100.0f, 0.0f};
     glm::vec3 hi{10.0f, 140.0f, 10.0f};
-    veg::sweep_shadow(lo, hi, sun, 60.0f);
-    // Recorrido vertical 40 + 60 = 100 m: a 45° también 100 m en horizontal.
+    render::sweep_shadow(lo, hi, sun, 40.0f);
+    // Recorrido vertical 140 - 40 = 100 m: a 45° también 100 m en horizontal.
     EXPECT_NEAR(lo.x, -100.0f, 1e-3f);
     EXPECT_NEAR(lo.y, 0.0f, 1e-3f);
     EXPECT_NEAR(hi.x, 10.0f, 1e-3f);
@@ -261,8 +321,23 @@ TEST(SeleccionLod, BarridoDeSombraVaEnSentidoContrarioAlSol) {
     // Sol rasante: el barrido queda acotado (pendiente mínima 0.05).
     glm::vec3 lo2{0.0f, 0.0f, 0.0f};
     glm::vec3 hi2{1.0f, 10.0f, 1.0f};
-    veg::sweep_shadow(lo2, hi2, glm::vec3{1.0f, 0.0f, 0.0f}, 0.0f);
+    render::sweep_shadow(lo2, hi2, glm::vec3{1.0f, 0.0f, 0.0f}, 0.0f);
     EXPECT_NEAR(lo2.x, -200.0f, 1e-3f);
+}
+
+TEST(SeleccionLod, FrustumConReceptoresDescartaLoQueNoSombreaNadaVisible) {
+    // Volumen del sol enorme (lo corta todo) y receptores: un cubo de 100 m
+    // alrededor del origen. Sol cenital: la sombra cae en vertical.
+    const render::Frustum light(glm::ortho(-1e4f, 1e4f, -1e4f, 1e4f, -1e4f, 1e4f));
+    const render::Frustum slice(glm::ortho(-50.0f, 50.0f, -50.0f, 50.0f, -50.0f, 50.0f));
+    const render::Frustum casters =
+        light.with_shadow_receivers(slice, glm::vec3{0.0f, 1.0f, 0.0f}, -1000.0f);
+    // Encima de los receptores (su sombra baja hasta ellos): hace falta.
+    EXPECT_TRUE(casters.intersects({-5.0f, 200.0f, -5.0f}, {5.0f, 220.0f, 5.0f}));
+    // Al lado, fuera de la columna: no sombrea nada visible.
+    EXPECT_FALSE(casters.intersects({300.0f, 200.0f, 300.0f}, {310.0f, 220.0f, 310.0f}));
+    // Sin receptores, el volumen del sol lo acepta.
+    EXPECT_TRUE(light.intersects({300.0f, 200.0f, 300.0f}, {310.0f, 220.0f, 310.0f}));
 }
 
 TEST(SeleccionLod, TeselasMortonCubrenLaCeldaSinRepetir) {

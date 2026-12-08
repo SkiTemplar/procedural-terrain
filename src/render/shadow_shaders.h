@@ -77,6 +77,27 @@ void main() {
 }
 )glsl";
 
+// Desvanecido del sotobosque (matas, helechos, arbustos), común a kVegVert y
+// kShadowVegVert. Sus instancias van al final del buffer (índice >=
+// u_understory_first). Bajo dosel cerrado (capas de copa del dosel lejano en
+// la instancia >= 1.2) encogen entre u_under_fade.x y .y metros de la cámara:
+// de lejos las tapan las copas. Desde cualquier sitio encogen entre .z y .w
+// (por debajo del píxel). Distancia 3D: desde el aire también cuenta.
+// Requiere u_camera_pos declarado antes.
+#define PT_GLSL_UNDERSTORY_FADE R"glsl(
+layout(binding = )glsl" PT_GLSL_STR(PT_CANOPY_UNIT) R"glsl() uniform sampler2D u_canopy;
+uniform float u_terrain_half;
+uniform int u_understory_first;
+uniform vec4 u_under_fade;
+float understory_fade(vec3 p) {
+    if (gl_BaseInstance + gl_InstanceID < u_understory_first) return 1.0;
+    float d = length(p - u_camera_pos);
+    float cover = textureLod(u_canopy, p.xz / (2.0 * u_terrain_half) + 0.5, 0.0).a;
+    float closed = smoothstep(1.0, 1.2, cover) * smoothstep(u_under_fade.x, u_under_fade.y, d);
+    return (1.0 - closed) * (1.0 - smoothstep(u_under_fade.z, u_under_fade.w, d));
+}
+)glsl"
+
 // Misma transformación por instancia que kVegVert (giro Y + escala + traslación).
 constexpr const char* kShadowVegVert = R"glsl(
 #version 460 core
@@ -87,12 +108,14 @@ uniform mat4 u_light_vp;
 uniform vec3 u_camera_pos;
 uniform float u_veg_fade_start;
 uniform float u_veg_fade_end;
+)glsl" PT_GLSL_UNDERSTORY_FADE R"glsl(
 void main() {
     float c = cos(i_tint_yaw.w);
     float s = sin(i_tint_yaw.w);
     // Mismo desvanecido lejano que kVegVert: la sombra encoge con su árbol.
     float d = length(i_pos_scale.xz - u_camera_pos.xz);
-    float fade = 1.0 - smoothstep(u_veg_fade_start, u_veg_fade_end, d);
+    float fade = (1.0 - smoothstep(u_veg_fade_start, u_veg_fade_end, d))
+               * understory_fade(i_pos_scale.xyz);
     vec3 p = a_pos * (i_pos_scale.w * fade);
     p = vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z) + i_pos_scale.xyz;
     gl_Position = u_light_vp * vec4(p, 1.0);

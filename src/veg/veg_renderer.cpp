@@ -46,17 +46,13 @@ bool near_water(const std::vector<float>& water_level, int res, int x, int z) {
 
 constexpr float kCellSize = 512.0f; // m: unidad de culling
 // Bandas de LOD por distancia 3D de la cámara a la caja de cada tesela,
-// elegidas por diferencia de imagen contra el LOD0 en todas partes (tomas de
-// tools/tomas/selva.txt): con el LOD1 a 300 m las copas se leían más ralas y
-// oscuras; desde 1000 m la diferencia baja a <2 % de píxeles, y el LOD2 (una
-// silueta de ~48 triángulos) desde 2000 m, ya dentro del desvanecido, no se
-// distingue. El sotobosque es más pequeño y cambia antes; su LOD2 (cuña o
-// losa) solo cerca del corte de los lotes cercanos.
-constexpr LodBands kTreeLods{1000.0f, 2000.0f};
-constexpr LodBands kUnderstoryLods{300.0f, 600.0f};
-// Desnivel bajo la base de una tesela hasta donde puede caer la sombra de su
-// vegetación (ladera abajo), para el recorte de lanzadores por cascada.
-constexpr float kShadowDropM = 60.0f;
+// elegidas por diferencia de imagen (media por bloques de 32 px) contra el
+// LOD0 en todas partes. Sin compensar, el LOD1 desde 300 m se leía más ralo
+// y oscuro: cubría el 77 % de la planta del LOD0. match_lod_appearance iguala
+// planta y color, y con eso el LOD1 desde 600 m no se distingue a simple
+// vista; desde 400 m el dosel ya se aplana. El LOD2 desde 1500 m.
+constexpr LodBands kTreeLods{600.0f, 1500.0f};
+constexpr LodBands kUnderstoryLods{250.0f, 500.0f};
 
 // Texel del dosel lejano (m): del orden de un rodal pequeño, por debajo de
 // la faceta del LOD lejano (paso >= 4, ~10 m).
@@ -119,21 +115,67 @@ std::vector<render::Instance> sort_by_tile(const std::vector<render::Instance>& 
     return out;
 }
 
-// Amplía el AABB de la celda y los de sus teselas con las instancias (ya
-// ordenadas por tesela) de un modelo: radio horizontal del modelo (cualquier
-// giro en Y) y su altura, por la escala.
-template <typename CellT>
-void grow_bounds(CellT& cell, const ModelData& model,
-                 const std::vector<render::Instance>& instances,
-                 const std::array<unsigned, kTilesPerCell + 1>& start) {
+// Envolvente de un modelo a escala 1 con todos sus LOD: radio horizontal
+// (cualquier giro en Y) y rango de altura. Los LOD simplificados pueden ser
+// algo más anchos que el LOD0 (match_lod_appearance).
+struct ModelExtent {
     float radius = 0.0f;
     float y_lo = 0.0f;
     float y_hi = 0.0f;
-    for (const render::Vertex& v : model.vertices) {
-        radius = std::max(radius, glm::length(glm::vec2{v.position.x, v.position.z}));
-        y_lo = std::min(y_lo, v.position.y);
-        y_hi = std::max(y_hi, v.position.y);
+};
+
+ModelExtent extent_of(const ModelData* lods, std::size_t count) {
+    ModelExtent e;
+    for (std::size_t l = 0; l < count; ++l) {
+        for (const render::Vertex& v : lods[l].vertices) {
+            e.radius = std::max(e.radius, glm::length(glm::vec2{v.position.x, v.position.z}));
+            e.y_lo = std::min(e.y_lo, v.position.y);
+            e.y_hi = std::max(e.y_hi, v.position.y);
+        }
     }
+    return e;
+}
+
+// Cobertura mínima de copa (capas de copa por texel, canal a del dosel) de
+// cada tesela de la celda con esquina `origin`: el texel menos cubierto, para
+// que un claro dentro de la tesela no quede oculto por la media.
+std::array<float, kTilesPerCell> tile_min_cover(const std::vector<glm::vec4>& texels, int res,
+                                                float size_m, const glm::vec2& origin) {
+    constexpr float kTileSize = kCellSize / static_cast<float>(kTileSide);
+    std::array<float, kTilesPerCell> out{};
+    const float to_texel = static_cast<float>(res) / size_m;
+    for (int tz = 0; tz < kTileSide; ++tz) {
+        for (int tx = 0; tx < kTileSide; ++tx) {
+            const float x0 = origin.x + static_cast<float>(tx) * kTileSize + size_m * 0.5f;
+            const float z0 = origin.y + static_cast<float>(tz) * kTileSize + size_m * 0.5f;
+            const int ix0 = std::clamp(static_cast<int>(std::floor(x0 * to_texel)), 0, res - 1);
+            const int iz0 = std::clamp(static_cast<int>(std::floor(z0 * to_texel)), 0, res - 1);
+            const int ix1 = std::clamp(static_cast<int>(std::ceil((x0 + kTileSize) * to_texel)) - 1,
+                                       ix0, res - 1);
+            const int iz1 = std::clamp(static_cast<int>(std::ceil((z0 + kTileSize) * to_texel)) - 1,
+                                       iz0, res - 1);
+            float cover = 1.0e9f;
+            for (int iz = iz0; iz <= iz1; ++iz) {
+                for (int ix = ix0; ix <= ix1; ++ix) {
+                    cover = std::min(cover,
+                                     texels[static_cast<std::size_t>(iz) * res + ix].a);
+                }
+            }
+            out[static_cast<std::size_t>(tile_morton(tx, tz))] = cover;
+        }
+    }
+    return out;
+}
+
+// Amplía el AABB de la celda y los de sus teselas con las instancias (ya
+// ordenadas por tesela) de un modelo, por su escala.
+template <typename CellT>
+void grow_bounds(CellT& cell, const ModelExtent& ext,
+                 const std::vector<render::Instance>& instances,
+                 const std::array<unsigned, kTilesPerCell + 1>& start) {
+    const float radius = ext.radius;
+    const float y_lo = ext.y_lo;
+    const float y_hi = ext.y_hi;
     for (int t = 0; t < kTilesPerCell; ++t) {
         auto& lo = cell.tile_min[static_cast<std::size_t>(t)];
         auto& hi = cell.tile_max[static_cast<std::size_t>(t)];
@@ -608,7 +650,8 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
         }
     }
 
-    upload_canopy(crowns);
+    const std::vector<glm::vec4> canopy_texels = crowns.resolve();
+    upload_canopy(canopy_texels, crowns.resolution());
 
     // Un lote por (celda, malla): recorte por celda y por tesela, LOD por
     // tesela y un solo glMultiDrawElementsIndirect por pase. Las
@@ -624,7 +667,7 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
     // común; las instancias de todas las celdas, en un buffer único.
     struct MeshRef {
         int id = 0;
-        const ModelData* lod0 = nullptr;
+        ModelExtent extent;
     };
     const auto register_lods = [&](const ModelLods& lods) {
         std::vector<render::MeshLodView> views;
@@ -632,10 +675,11 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
         for (const ModelData& m : lods) {
             views.push_back({&m.vertices, &m.indices});
         }
-        return MeshRef{buffers_.add_mesh(views), &lods.front()};
+        return MeshRef{buffers_.add_mesh(views), extent_of(lods.data(), lods.size())};
     };
     const auto register_model = [&](const ModelData& m) {
-        return MeshRef{buffers_.add_mesh({render::MeshLodView{&m.vertices, &m.indices}}), &m};
+        return MeshRef{buffers_.add_mesh({render::MeshLodView{&m.vertices, &m.indices}}),
+                       extent_of(&m, 1)};
     };
     std::vector<std::vector<MeshRef>> species_meshes(terrain::kSpeciesCount);
     for (std::size_t s = 0; s < terrain::kSpeciesCount; ++s) {
@@ -651,15 +695,24 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
     const MeshRef bush_mesh = register_model(bush);
     const MeshRef log_mesh = register_model(log_model);
     buffers_.upload_geometry();
+    // Árboles, rocas y troncos en la primera región del buffer de instancias;
+    // matas y sotobosque en la segunda (el shader los reconoce por índice).
     std::size_t instance_total = 0;
+    std::size_t far_total = 0;
     for (const Placement& p : placements) {
-        for (const auto& v : p.species) {
-            instance_total += v.size();
+        for (std::size_t s = 0; s < terrain::kSpeciesCount; ++s) {
+            instance_total += p.species[s].size();
+            if (terrain::species_info(static_cast<terrain::Species>(s)).form
+                == terrain::GrowthForm::Tree) {
+                far_total += p.species[s].size();
+            }
         }
         instance_total += p.rocks.size() + p.tufts.size() + p.flowers.size() + p.bushes.size()
                         + p.logs.size();
+        far_total += p.rocks.size() + p.logs.size();
     }
-    buffers_.allocate_instances(instance_total);
+    buffers_.allocate_instances(instance_total, far_total);
+    understory_first_ = static_cast<GLuint>(buffers_.second_region_start());
 
     for (int cz = 0; cz < cells_per_side; ++cz) {
         for (int cx = 0; cx < cells_per_side; ++cx) {
@@ -693,8 +746,8 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
             const glm::vec2 cell_origin{(-cfg.size_m * 0.5f) + static_cast<float>(cx) * kCellSize,
                                         (-cfg.size_m * 0.5f) + static_cast<float>(cz) * kCellSize};
             // Un lote por malla (todos sus LOD comparten instancias), con las
-            // instancias ordenadas por tesela; las cajas de celda y teselas se
-            // miden con el LOD0.
+            // instancias ordenadas por tesela; las cajas de celda y teselas
+            // envuelven todos sus LOD.
             const auto add = [&](std::vector<Batch>& dst, const MeshRef& mesh,
                                  const std::vector<render::Instance>& instances) {
                 if (instances.empty()) {
@@ -704,10 +757,11 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                 batch.mesh = mesh.id;
                 const std::vector<render::Instance> sorted =
                     sort_by_tile(instances, cell_origin, batch.tile_start);
-                batch.first_instance = buffers_.upload_instances(sorted);
+                batch.first_instance =
+                    buffers_.upload_instances(sorted, &dst == &cell.batches_near ? 1 : 0);
                 dst.push_back(batch);
                 total_instances_ += instances.size();
-                grow_bounds(cell, *mesh.lod0, sorted, batch.tile_start);
+                grow_bounds(cell, mesh.extent, sorted, batch.tile_start);
             };
             const auto add_variants = [&](std::vector<Batch>& dst,
                                           const std::vector<MeshRef>& variants,
@@ -739,6 +793,8 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
             add(cell.batches_near, tuft_mesh, p.tufts);
             add(cell.batches_near, flower_mesh, p.flowers);
             add(cell.batches_near, bush_mesh, p.bushes);
+            cell.tile_min_cover = tile_min_cover(canopy_texels, crowns.resolution(), cfg.size_m,
+                                                 cell_origin);
             cells_.push_back(std::move(cell));
         }
     }
@@ -752,9 +808,7 @@ VegRenderer::~VegRenderer() {
 
 // RGBA16F con mipmaps: el terreno lejano lee el dosel por vértice con un LOD
 // que crece con la distancia (sin centelleo de texeles sueltos).
-void VegRenderer::upload_canopy(const CanopyAccumulator& canopy) {
-    const std::vector<glm::vec4> texels = canopy.resolve();
-    const int res = canopy.resolution();
+void VegRenderer::upload_canopy(const std::vector<glm::vec4>& texels, int res) {
     glGenTextures(1, &canopy_texture_);
     glBindTexture(GL_TEXTURE_2D, canopy_texture_);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, res, res, 0, GL_RGBA, GL_FLOAT,
@@ -773,7 +827,7 @@ void VegRenderer::bind_canopy(int unit) const {
     glActiveTexture(GL_TEXTURE0);
 }
 
-void VegRenderer::draw_cells(const render::Frustum& volume, const ShadowReceivers* receivers,
+void VegRenderer::draw_cells(const render::Frustum& volume, bool shadow,
                              const glm::vec3& camera_pos, float max_distance, int lod_bias,
                              DrawStats& stats) const {
     const glm::vec2 cam{camera_pos.x, camera_pos.z};
@@ -783,25 +837,13 @@ void VegRenderer::draw_cells(const render::Frustum& volume, const ShadowReceiver
     // angular cae bajo ~1 px y solo aportan centelleo/aliasing — el "confeti"
     // de vegetación (auditoría 2026-07-09). Antes se dibujaban hasta 900 m.
     const float near_cutoff = std::min(400.0f, max_distance) + kCellSize * 0.71f;
-    // ¿Corta la caja el volumen y, en el pase de sombra, cae su sombra en el
-    // tramo de receptores de la cascada?
-    const auto needed = [&](glm::vec3 lo, glm::vec3 hi) {
-        if (!volume.intersects(lo, hi)) {
-            return false;
-        }
-        if (receivers == nullptr) {
-            return true;
-        }
-        sweep_shadow(lo, hi, receivers->sun_dir, kShadowDropM);
-        return receivers->slice.intersects(lo, hi);
-    };
 
     commands_.clear();
     std::array<int, kTilesPerCell> far_lod{};
     std::array<int, kTilesPerCell> near_lod{};
     for (const Cell& cell : cells_) {
         const float dist = glm::length(cam - cell.center);
-        if (dist > far_cutoff || !needed(cell.aabb_min, cell.aabb_max)) {
+        if (dist > far_cutoff || !volume.intersects(cell.aabb_min, cell.aabb_max)) {
             continue;
         }
         // Por tesela: fuera si está vacía, si queda entera más allá del
@@ -814,19 +856,26 @@ void VegRenderer::draw_cells(const render::Frustum& volume, const ShadowReceiver
             const glm::vec3& hi = cell.tile_max[ti];
             const glm::vec2 nearest_xz = glm::clamp(cam, glm::vec2{lo.x, lo.z},
                                                     glm::vec2{hi.x, hi.z});
-            if (lo.x > hi.x || glm::length(cam - nearest_xz) > max_distance || !needed(lo, hi)) {
+            if (lo.x > hi.x || glm::length(cam - nearest_xz) > max_distance || !volume.intersects(lo, hi)) {
                 far_lod[ti] = kTileCulled;
                 near_lod[ti] = kTileCulled;
                 continue;
             }
             const float d = distance_to_aabb(camera_pos, lo, hi);
             far_lod[ti] = std::max(0, select_lod(d, kTreeLods) + lod_bias);
-            near_lod[ti] = std::max(0, select_lod(d, kUnderstoryLods) + lod_bias);
+            // Sotobosque ya desvanecido en el shader (tapado por un dosel
+            // cerrado o por debajo del píxel): fuera.
+            const bool understory_gone =
+                d > kUnderstoryFade.far_end
+                || (cell.tile_min_cover[ti] >= kClosedCanopyCover && d > kUnderstoryFade.closed_end);
+            near_lod[ti] = understory_gone
+                               ? kTileCulled
+                               : std::max(0, select_lod(d, kUnderstoryLods) + lod_bias);
         }
-        emit_batches(cell.batches_far, far_lod, stats.triangles);
+        emit_batches(cell.batches_far, far_lod, shadow, stats.triangles);
         if (dist <= near_cutoff) {
             const size_t before = stats.near_triangles;
-            emit_batches(cell.batches_near, near_lod, stats.near_triangles);
+            emit_batches(cell.batches_near, near_lod, shadow, stats.near_triangles);
             stats.triangles += stats.near_triangles - before;
         }
     }
@@ -837,34 +886,35 @@ void VegRenderer::draw_cells(const render::Frustum& volume, const ShadowReceiver
 
 // Un comando indirecto por tramo de teselas contiguas con el mismo LOD.
 void VegRenderer::emit_batches(const std::vector<Batch>& batches,
-                               const std::array<int, kTilesPerCell>& lods,
+                               const std::array<int, kTilesPerCell>& lods, bool shadow,
                                size_t& triangles) const {
     for (const Batch& batch : batches) {
         const render::MeshLods& mesh = buffers_.mesh(batch.mesh);
         for_each_tile_run(lods.data(), batch.tile_start.data(),
                           [&](int lod, unsigned first, unsigned count) {
                               const render::LodRange& r = mesh.lod(lod);
-                              commands_.push_back({r.index_count, count, r.first_index,
+                              const GLuint n = shadow ? r.shadow_index_count : r.index_count;
+                              commands_.push_back({n, count,
+                                                   shadow ? r.shadow_first_index : r.first_index,
                                                    r.base_vertex, batch.first_instance + first});
-                              triangles += static_cast<size_t>(r.index_count / 3) * count;
+                              triangles += static_cast<size_t>(n / 3) * count;
                           });
     }
 }
 
 void VegRenderer::draw(const render::Frustum& view, const glm::vec3& camera_pos,
                        float max_distance) const {
-    draw_cells(view, nullptr, camera_pos, max_distance, 0, main_stats_);
+    draw_cells(view, false, camera_pos, max_distance, 0, main_stats_);
 }
 
-void VegRenderer::draw_casters(const render::Frustum& light, const ShadowReceivers& receivers,
-                               const glm::vec3& camera_pos, float max_distance,
-                               int lod_bias) const {
+void VegRenderer::draw_casters(const render::Frustum& light, const glm::vec3& camera_pos,
+                               float max_distance, int lod_bias) const {
     // Mismos cortes por distancia y LOD que draw(): solo proyecta lo que
     // existe en pantalla, con la misma silueta. Se recorta contra el volumen
-    // del sol de la cascada y contra su tramo de receptores, no contra el
+    // del sol de la cascada (con su tramo de receptores), no contra el
     // frustum de la cámara: un árbol fuera de pantalla también sombrea lo
     // visible.
-    draw_cells(light, &receivers, camera_pos, max_distance, lod_bias, shadow_stats_);
+    draw_cells(light, true, camera_pos, max_distance, lod_bias, shadow_stats_);
 }
 
 } // namespace veg

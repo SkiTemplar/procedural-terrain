@@ -58,6 +58,16 @@ void set_veg_fade_uniforms(const render::Shader& shader, const ui::DebugState& s
     shader.set_float("u_veg_fade_end", state.veg_draw_distance);
 }
 
+// Desvanecido del sotobosque (kVegVert y kShadowVegVert): primera instancia
+// del sotobosque, distancias y dosel lejano para leer la cobertura de copa.
+void set_understory_uniforms(const render::Shader& shader, const World& world) {
+    using Veg = veg::VegRenderer;
+    shader.set_int("u_understory_first", static_cast<int>(world.vegetation.understory_first()));
+    shader.set_vec4("u_under_fade", {Veg::kUnderstoryFade.closed_start, Veg::kUnderstoryFade.closed_end,
+                                     Veg::kUnderstoryFade.far_start, Veg::kUnderstoryFade.far_end});
+    shader.set_float("u_terrain_half", world.data.config.size_m * 0.5f);
+}
+
 glm::vec3 to_vec3(const std::array<float, 3>& v) {
     return {v[0], v[1], v[2]};
 }
@@ -117,7 +127,7 @@ void set_land_uniforms(const render::Shader& shader, const terrain::TerrainData&
 
 SceneRenderer::SceneRenderer()
     : terrain_shader_(render::kTerrainVert, render::kTerrainFrag),
-      veg_shader_(render::kVegVert, render::kTerrainFrag),
+      veg_shader_(render::kVegVert, render::kVegFrag),
       grass_shader_(render::kGrassVert, render::kGrassFrag),
       water_shader_(render::kWaterVert, render::kWaterFrag),
       sky_shader_(render::kSkyVert, render::kSkyFrag),
@@ -160,6 +170,9 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
         }
 
         world->vegetation.reset_stats();
+        // El dosel lejano también lo leen la vegetación y sus sombras
+        // (cobertura de copa sobre el sotobosque).
+        world->vegetation.bind_canopy(PT_CANOPY_UNIT);
         if (state.csm_shadows) {
             render_shadows(*world, camera, aspect, state);
         }
@@ -211,6 +224,7 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
         veg_shader_.set_float("u_sharp_relief", 0.0f);
         veg_shader_.set_float("u_sand_ripples", 0.0f);
         set_veg_fade_uniforms(veg_shader_, state);
+        set_understory_uniforms(veg_shader_, *world);
         timer_.begin(render::GpuPass::Veg);
         world->vegetation.draw(render::Frustum(camera.proj(aspect) * camera.view()),
                                camera.position, state.veg_draw_distance);
@@ -283,7 +297,11 @@ void SceneRenderer::render_shadows(World& world, const render::Camera& camera, f
     glPolygonOffset(kSlopeBiasFactor, 0.0f);
     for (int i = 0; i < render::kShadowCascadeCount; ++i) {
         const render::ShadowCascade& c = cascades_[static_cast<size_t>(i)];
-        const render::Frustum light(c.light_vp);
+        // Volumen del sol de la cascada, sin lo que no sombrea ningún píxel
+        // que la lea (tramo de receptores) hasta el suelo más bajo del mundo.
+        const render::Frustum light = render::Frustum(c.light_vp).with_shadow_receivers(
+            render::Frustum(receiver_slice(camera, aspect, i)), state.sun_dir(),
+            world.ground.bounds_min().y);
         shadow_map_.begin_cascade(i);
 
         timer_.begin(render::GpuPass::ShadowTerrain);
@@ -300,10 +318,9 @@ void SceneRenderer::render_shadows(World& world, const render::Camera& camera, f
         shadow_veg_shader_.set_mat4("u_light_vp", c.light_vp);
         shadow_veg_shader_.set_vec3("u_camera_pos", camera.position);
         set_veg_fade_uniforms(shadow_veg_shader_, state);
+        set_understory_uniforms(shadow_veg_shader_, world);
         timer_.begin(render::GpuPass::ShadowVeg);
-        const veg::VegRenderer::ShadowReceivers receivers{
-            render::Frustum(receiver_slice(camera, aspect, i)), state.sun_dir()};
-        world.vegetation.draw_casters(light, receivers, camera.position,
+        world.vegetation.draw_casters(light, camera.position,
                                       state.veg_draw_distance,
                                       i >= kVegShadowCoarseCascade ? 1 : 0);
         timer_.end();

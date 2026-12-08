@@ -162,6 +162,7 @@ std::vector<ModelLods> load_kit_or(Species species, ModelData fallback) {
                 v.position *= k;
             }
         }
+        match_lod_appearance(lods);
         out.push_back(std::move(lods));
     }
     return out;

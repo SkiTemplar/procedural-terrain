@@ -61,6 +61,23 @@ std::optional<std::filesystem::path> find_models_directory(std::filesystem::path
 // Lee y interpreta un `.glb` del disco.
 ModelFileResult load_glb_file(const std::filesystem::path& path);
 
+// Silueta y color de los LOD simplificados igualados al LOD0 (sin tocar los
+// .glb). Al simplificar, el kit encoge la copa: el LOD1 cubre ~77 % del área
+// que el LOD0 proyecta desde arriba y entre copas asoma el sotobosque, que se
+// lee como un dosel más ralo y oscuro. Cada nivel k >= 1 se escala en
+// horizontal por sqrt(A0 / Ak) (A: área proyectada en planta, acotada a
+// [1/1.3, 1.3]) y su color por canal por el cociente de colores medios vistos
+// desde arriba (acotado a [0.7, 1.4]). La altura no cambia.
+void match_lod_appearance(std::vector<ModelData>& lods);
+
+// Área de la malla proyectada en planta (caras que miran arriba) y color
+// medio ponderado por esa área.
+struct TopView {
+    float area = 0.0f;
+    glm::vec3 color{0.0f};
+};
+TopView top_view(const ModelData& m);
+
 // Carga una malla concreta del kit: `<dir>/<species>.glb`, nodo
 // `<species>_v<variant>_lod<lod>`. Error explícito si falta el fichero, la
 // malla o los índices están fuera de rango.
