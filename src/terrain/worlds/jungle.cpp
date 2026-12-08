@@ -23,7 +23,7 @@ namespace {
 // Cuenca exterior del rÃ­o (mÂ² equivalentes de la geometrÃ­a hidrÃ¡ulica): con
 // la lluvia y la crecida de hydraulic_geometry.h da un cauce lleno de ~5000
 // mÂ³/s y unos 300 m de anchura, un Ucayali o un MaraÃ±Ã³n medio.
-constexpr float kExteriorBasinM2 = 1.0e10f;
+constexpr float kExteriorBasinM2 = 1.6e9f;
 // Pendiente del valle (Ucayali: ~10 cm/km).
 constexpr float kValleySlope = 1.0e-4f;
 // Cota de cauce lleno a la salida del dominio simulado sobre el nivel de base
@@ -35,12 +35,12 @@ constexpr float kBackswampDepthM = 3.0f;
 // El eje se simula mÃ¡s allÃ¡ del dominio para que sus extremos fijos (que
 // acumulan meandros contra un punto inmÃ³vil) queden lejos de la ventana.
 constexpr float kAxisExtensionM = 10000.0f;
-constexpr float kAxisSpacingM = 100.0f;
+constexpr float kAxisSpacingM = 50.0f;
 // PerturbaciÃ³n del eje inicial (fracciÃ³n de la anchura).
 constexpr float kInitialWiggle = 0.05f;
 // PosiciÃ³n del cauce inicial y de la terraza a travÃ©s del valle (m desde el
 // centro; la terraza, del lado de la seed) y oscilaciÃ³n por seed.
-constexpr float kChannelOffsetM = -600.0f;
+constexpr float kChannelOffsetM = 900.0f;
 constexpr float kTerraceEdgeM = 2300.0f;
 constexpr float kFarTerraceEdgeM = 6800.0f;
 constexpr float kPortJitterM = 400.0f;
@@ -58,7 +58,7 @@ constexpr float kDisturbanceMYr = 0.75f;
 // el Mamoré (0,02-0,05 anchuras al año; Constantine et al. 2014). Con una
 // tasa mayor el cauce retrabaja la llanura entera varias veces en la historia
 // simulada y no queda más que una maraña de cauces recién abandonados.
-constexpr float kMigrationMYr = 15.0f;
+constexpr float kMigrationMYr = 6.0f;
 constexpr float kMeanderDtYr = 2.0f;
 // Historia del río: formación del tren de meandros (sin registro) y tramo
 // registrado en la rejilla.
@@ -70,16 +70,16 @@ constexpr float kBarBelowBankfullM = 1.0f;
 // Calado de cauce lleno de la sección: el calado medio de régimen de un río
 // de este caudal (~5000 m³/s de cauce lleno). La lámina de aguas medias queda
 // unos metros por debajo de las barras y asoman playas en las curvas.
-constexpr float kTrenchDepthM = 6.5f;
+constexpr float kTrenchDepthM = 3.5f;
 // Calado del eje de un meandro recién abandonado (la poza de la curva, algo
 // más honda que el calado medio): con el freático a la cota del río, es lo
 // que tarda en colmatarse lo que decide cuántos lagos en herradura quedan.
-constexpr float kOxbowDepthM = 8.0f;
+constexpr float kOxbowDepthM = 4.5f;
 // Colmatación por desbordamiento de un río de aguas blancas (mucha carga en
 // suspensión): un meandro abandonado pierde la mitad de su calado en uno o
 // dos siglos y es una cicatriz con bosque en unos quinientos años (Ucayali,
 // Mamoré). En la ventana quedan pocos lagos, los recién cortados.
-constexpr float kOverbankRatePerYr = 1.0f / 80.0f;
+constexpr float kOverbankRatePerYr = 1.0f / 200.0f;
 constexpr float kOverbankFarFraction = 0.3f;
 // Talud de reposo del barranco que el río deja al socavar la terraza: arcilla
 // y arena sin consolidar se desploman hasta unos 27 grados; con esa pendiente
