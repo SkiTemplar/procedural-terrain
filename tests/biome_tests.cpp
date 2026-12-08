@@ -95,6 +95,17 @@ TEST(Bioma, LasEspeciesSeEligenPorNichoYSonDeterministas) {
     }
 }
 
+// Un claro de selva lo cierra el regenerado en pocos años; el de un bosque
+// templado sigue de pradera. El suelo lleva el mismo dato que los árboles.
+TEST(Bioma, ElClaroDeSelvaLoCierraElRegenerado) {
+    EXPECT_FLOAT_EQ(terrain::gap_regrowth(Biome::TemperateForest), 0.0f);
+    EXPECT_FLOAT_EQ(terrain::gap_regrowth(Biome::Boreal), 0.0f);
+    EXPECT_GT(terrain::gap_regrowth(Biome::Rainforest), 0.7f);
+    EXPECT_LE(terrain::gap_regrowth(Biome::Rainforest), 1.0f);
+    EXPECT_FLOAT_EQ(terrain::ground_look(Biome::Rainforest).gap_regrowth,
+                    terrain::gap_regrowth(Biome::Rainforest));
+}
+
 TEST(Bioma, LaSucesionPrimariaCierraElDoselConLaEdad) {
     const float young = terrain::canopy_cap(Biome::TemperateForest, 0.0f, 10.0f);
     const float old = terrain::canopy_cap(Biome::TemperateForest, 0.0f, 1.0e6f);

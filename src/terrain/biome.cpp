@@ -177,7 +177,7 @@ const std::array<BiomeTraits, kBiomeCount> kBiomes{{
      0.5f, 800.0f, {0.55f, 0.58f, 0.30f}, {0.38f, 0.42f, 0.22f}, {0.48f, 0.38f, 0.24f},
      kTropicalDrySpecies},
     {"selva", {0.02f, 0.40f, 0.12f}, 1.0f, 1.0f, 1.3f, 0.45f, 0.4f, 0.0f, 0.1f, 80.0f,
-     {0.22f, 0.40f, 0.15f}, {0.17f, 0.19f, 0.10f}, {0.30f, 0.24f, 0.15f}, kRainforestSpecies},
+     {0.20f, 0.27f, 0.12f}, {0.17f, 0.19f, 0.10f}, {0.30f, 0.24f, 0.15f}, kRainforestSpecies},
     {"humedal", {0.30f, 0.60f, 0.85f}, 1.0f, 0.6f, 0.5f, 0.03f, 1.0f, 0.0f, 0.0f, 300.0f,
      {0.43f, 0.56f, 0.29f}, {0.32f, 0.40f, 0.22f}, {0.36f, 0.32f, 0.22f}, kWetlandSpecies},
 }};
@@ -388,10 +388,18 @@ float canopy_variety(Biome b) noexcept {
     }
 }
 
+float gap_regrowth(Biome b) noexcept {
+    switch (b) {
+        case Biome::Rainforest: return 0.85f;
+        case Biome::TropicalDry: return 0.4f;
+        default: return 0.0f;
+    }
+}
+
 GroundLook ground_look(Biome b) noexcept {
     const BiomeTraits& t = biome_traits(b);
     return {t.grass_color, t.floor_color, t.litter_color, t.bare_soil,
-            t.drought_bare, t.grass_cover, t.succession_yr};
+            t.drought_bare, t.grass_cover, t.succession_yr, gap_regrowth(b)};
 }
 
 } // namespace terrain

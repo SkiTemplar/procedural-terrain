@@ -6,6 +6,9 @@
 
 namespace veg {
 
+// Tope de capas de copa solapadas que guarda el dosel lejano.
+inline constexpr float kMaxCrownLayers = 4.0f;
+
 // Dosel lejano (LOD de bosque): más allá de la distancia de dibujo de los
 // árboles instanciados, el bosque no puede desaparecer y dejar la ladera en
 // pradera. Cada árbol colocado deposita su copa (área de la proyección
@@ -24,7 +27,9 @@ public:
     void add(float wx, float wz, float crown_radius_m, const glm::vec3& color);
 
     // RGBA por texel (fila z, columna x): rgb = color medio ponderado por área
-    // de copa, a = cobertura de copa [0, 1] (área de copas / área del texel).
+    // de copa, a = área de copas / área del texel en [0, kMaxCrownLayers]: hasta
+    // 1 es la cobertura; por encima, las capas de copa solapadas (una selva
+    // apila varias; un bosque templado apenas llega a una).
     std::vector<glm::vec4> resolve() const;
 
     int resolution() const { return resolution_; }

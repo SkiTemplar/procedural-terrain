@@ -24,6 +24,10 @@ constexpr float kOldSurfaceYr = 1.0e9f; // sin campo de edad: superficie antigua
 // más joven se dibuja a esta fracción del porte adulto.
 constexpr float kTreeMaturityYr = 60.0f;
 constexpr float kSaplingScale = 0.3f;
+// Claro ya cerrado por el regenerado: los pies son jóvenes (porte reducido en
+// esta fracción) y el matorral sube esta probabilidad por celda.
+constexpr float kRegrowthStunt = 0.45f;
+constexpr float kRegrowthShrub = 0.08f;
 
 // ¿Hay lámina de agua (ríos, lagos) a kRiparianCells o menos de (x, z)?
 bool near_water(const std::vector<float>& water_level, int res, int x, int z) {
@@ -167,9 +171,13 @@ struct StandSite {
 };
 
 StandSite stand_site(float wx, float wz, float fd, float slope_tan, float height_above_sea,
-                     float tree_line) {
+                     float tree_line, float gap_regrowth) {
     StandSite s;
-    const float gap = terrain::stand_gap(wx, wz, fd);
+    // El claro se reparte entre lo que sigue abierto (pradera) y lo que el
+    // regenerado ya ha cerrado (pies jóvenes apretados y matorral).
+    const float disturbed = terrain::stand_gap(wx, wz, fd);
+    const float gap = disturbed * (1.0f - gap_regrowth);
+    const float regrowth = disturbed * gap_regrowth;
     const float steep = std::clamp((slope_tan - 0.55f) / 0.45f, 0.0f, 1.0f);
     const float ecotone = std::clamp(
         (height_above_sea - 0.65f * tree_line) / (0.35f * tree_line), 0.0f, 1.0f);
@@ -179,9 +187,9 @@ StandSite stand_site(float wx, float wz, float fd, float slope_tan, float height
                                                              wz * 0.085f - 8.0f);
     s.tree_mult = (1.0f - gap) * terrain::stand_thickness(wx, wz) * grove
                 * (1.0f - 0.6f * steep) * (1.0f - 0.45f * ecotone);
-    s.bush_add = 0.06f * gap * (1.0f - gap) + 0.025f * ecotone;
+    s.bush_add = 0.06f * gap * (1.0f - gap) + 0.025f * ecotone + kRegrowthShrub * regrowth;
     s.tuft_add = 0.10f * gap;
-    s.scale_mult = 1.0f - 0.45f * ecotone;
+    s.scale_mult = (1.0f - 0.45f * ecotone) * (1.0f - kRegrowthStunt * regrowth);
     return s;
 }
 
@@ -258,6 +266,8 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
             const float fd = data.forest_density[i];
             const float canopy = std::clamp((fd - 0.12f) / 0.45f, 0.0f, 1.0f);
             StandSite site;
+            const terrain::Biome biome =
+                has_biomes ? data.biome[i] : terrain::Biome::TemperateForest;
             if (m == terrain::Material::Forest || m == terrain::Material::Grass) {
                 const float cwx = hf.world_x(x);
                 const float cwz = hf.world_z(z);
@@ -265,7 +275,7 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                 site = stand_site(
                     cwx, cwz, fd,
                     std::sqrt(std::max(0.0f, 1.0f - cn.y * cn.y)) / std::max(cn.y, 1e-3f),
-                    hf.at(x, z) - cfg.sea_level, tree_line);
+                    hf.at(x, z) - cfg.sea_level, tree_line, terrain::gap_regrowth(biome));
             }
             switch (m) {
                 case terrain::Material::Forest:
@@ -305,8 +315,6 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
             }
             // El bioma escala la densidad de pies, la cubierta herbácea y el
             // matorral leñoso (estepa rala, selva cerrada).
-            const terrain::Biome biome =
-                has_biomes ? data.biome[i] : terrain::Biome::TemperateForest;
             const terrain::BiomeTraits& traits = terrain::biome_traits(biome);
             const bool vegetated =
                 m == terrain::Material::Forest || m == terrain::Material::Grass;

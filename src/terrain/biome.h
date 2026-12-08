@@ -170,6 +170,7 @@ struct GroundLook {
     float drought_bare = 0.0f;
     float grass_cover = 1.0f;
     float succession_yr = 1000.0f;
+    float gap_regrowth = 0.0f; // gap_regrowth() del bioma
 };
 
 [[nodiscard]] GroundLook ground_look(Biome b) noexcept;
@@ -199,5 +200,11 @@ inline constexpr float kAlluvialShrubFrac = 0.40f;
 // Variedad de tono entre copas vecinas (1 = bosque templado): en la selva
 // cada copa es de otra especie y otro estado de la hoja.
 [[nodiscard]] float canopy_variety(Biome b) noexcept;
+
+// Fracción [0, 1] de un claro del mosaico de rodales que ya ha cerrado el
+// regenerado. En el bosque templado un claro de vendaval sigue años como
+// pradera (0); en la selva la caída de un árbol la tapan en pocos años
+// pioneras y brinzales, así que el claro es dosel bajo y denso, no césped.
+[[nodiscard]] float gap_regrowth(Biome b) noexcept;
 
 } // namespace terrain

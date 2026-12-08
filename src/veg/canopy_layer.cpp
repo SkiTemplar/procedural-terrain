@@ -35,7 +35,7 @@ std::vector<glm::vec4> CanopyAccumulator::resolve() const {
         if (s.w <= 0.0f) {
             continue;
         }
-        out[i] = glm::vec4{glm::vec3{s} / s.w, std::min(s.w * inv_texel_area, 1.0f)};
+        out[i] = glm::vec4{glm::vec3{s} / s.w, std::min(s.w * inv_texel_area, kMaxCrownLayers)};
     }
     return out;
 }

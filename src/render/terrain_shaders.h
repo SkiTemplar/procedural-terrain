@@ -40,6 +40,10 @@ const float kCanopySelfShade = 0.76;
 // Dosel cerrado: copas apretadas a distinta altura se sombrean más entre sí
 // que las de un bosque claro.
 const float kCanopyClosedShade = 0.58;
+// Dosel apilado (selva): con varias capas de copa solapadas la luz que
+// vuelve cae otra vez; medido contra los árboles dibujados de cerca.
+const float kCanopyStackedShade = 0.70;
+const vec2 kCanopyStackedLayers = vec2(1.0, 2.5);
 // Sotobosque a media distancia: el suelo entre copas está en su sombra y
 // toma la mitad del tono del dosel; sin esto la pradera clara entre árboles
 // sueltos convertía el bosque en un moteado de alto contraste.
@@ -60,8 +64,11 @@ vec4 far_canopy(vec3 p) {
     vec4 c = textureLod(u_canopy, uv, lod);
     // Interpolado entre vértices (estilo cartoon): sin grano por faceta, el
     // bosque lejano es una masa continua.
-    float self_shade = mix(kCanopySelfShade, kCanopyClosedShade, smoothstep(0.5, 1.0, c.a));
-    return vec4(c.rgb * self_shade, smoothstep(0.04, 0.60, c.a) * far_k);
+    float cover = min(c.a, 1.0);
+    float self_shade = mix(kCanopySelfShade, kCanopyClosedShade, smoothstep(0.5, 1.0, cover))
+                     * mix(1.0, kCanopyStackedShade,
+                           smoothstep(kCanopyStackedLayers.x, kCanopyStackedLayers.y, c.a));
+    return vec4(c.rgb * self_shade, smoothstep(0.04, 0.60, cover) * far_k);
 }
 
 void main() {

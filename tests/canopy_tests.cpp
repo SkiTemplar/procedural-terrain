@@ -16,14 +16,14 @@ TEST(Dosel, ColorMedioPonderadoPorAreaDeCopa) {
     EXPECT_NEAR(t.a, 3.14159265f * 5.0f / 100.0f, 1e-5f);
 }
 
-TEST(Dosel, CoberturaSaturaEnUnoYTexelVacioEsCero) {
+TEST(Dosel, CapasDeCopaSaturanEnElTopeYTexelVacioEsCero) {
     veg::CanopyAccumulator acc(100.0f, 10);
     for (int k = 0; k < 20; ++k) {
         acc.add(5.0f, 5.0f, 3.0f, glm::vec3{0.2f, 0.4f, 0.2f});
     }
     acc.add(500.0f, 0.0f, 3.0f, glm::vec3{1.0f}); // fuera del dominio: se ignora
     const auto texels = acc.resolve();
-    EXPECT_FLOAT_EQ(texels[5 * 10 + 5].a, 1.0f);
+    EXPECT_FLOAT_EQ(texels[5 * 10 + 5].a, veg::kMaxCrownLayers);
     EXPECT_NEAR(texels[5 * 10 + 5].g, 0.4f, 1e-5f);
     EXPECT_FLOAT_EQ(texels[0].a, 0.0f);
     EXPECT_FLOAT_EQ(texels[0].r, 0.0f);

@@ -46,6 +46,7 @@ private:
     bool volcanic_ = false;  // el mundo trae edad de superficie (roca volcánica)
     glm::vec3 world_sand_{0.0f}; // arena seca de la receta ({0} = de playa)
     float herb_succession_frac_ = 1.0f; // etapa herbácea sobre aluvión reciente
+    bool alluvial_ = false;             // llanura aluvial (ríos en equilibrio)
 
     // Bilineal de un campo cuadrado res² que cubre el mapa (fallback si falta).
     float field_at(const std::vector<float>& field, int res, float wx, float wz,

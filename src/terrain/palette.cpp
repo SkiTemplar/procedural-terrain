@@ -28,6 +28,9 @@ constexpr float kScreeFreshMix = 0.35f;
 constexpr float kScreeBrighten = 1.05f;
 constexpr glm::vec3 kBankSilt{0.47f, 0.45f, 0.33f};  // limo de ribera húmedo
 constexpr glm::vec3 kWetGravel{0.34f, 0.33f, 0.29f}; // grava de cauce mojada
+// Lecho de limo y arcilla de una llanura aluvial vieja (orilla de corte,
+// cicatriz de meandro): oscuro, no la grava clara de un río de monte.
+constexpr glm::vec3 kAlluvialMud{0.29f, 0.25f, 0.17f};
 constexpr float kSnowBelowM = 280.0f;   // m bajo la línea de nieve con neveros
 constexpr float kSnowSunShiftM = 110.0f; // m que la solana sube la nieve
 constexpr float kSnowDriftM = 70.0f;     // m de ondulación del límite por ventisqueros
@@ -174,6 +177,7 @@ Palette::Palette(const TerrainData& data)
     world_sand_ = {sand[0], sand[1], sand[2]};
     if (recipe_for(data.config.world).graded_rivers) {
         herb_succession_frac_ = kAlluvialHerbFrac;
+        alluvial_ = true;
     }
 }
 
@@ -405,8 +409,10 @@ glm::vec3 Palette::ground(Material m, float forest_density, float climate,
         GroundLook look = ground_look_at(*data_, cx, cz);
         // Sobre aluvión la hierba cierra el suelo mucho antes que el dosel.
         look.succession_yr *= herb_succession_frac_;
-        const float stand_density =
-            forest_density * (1.0f - stand_gap(cx, cz, forest_density));
+        // El claro que el regenerado ya ha cerrado (selva) vuelve a ser
+        // suelo de bosque.
+        const float stand_density = forest_density
+            * (1.0f - stand_gap(cx, cz, forest_density) * (1.0f - look.gap_regrowth));
         c = glm::mix(look.grass, look.floor, stand_density);
         // Calvas agostadas donde el balance hídrico deja déficit (1 − ET/PET:
         // solanas de cresta, sombra de lluvia); en el clima hiperoceánico la
@@ -481,6 +487,16 @@ glm::vec3 Palette::ground(Material m, float forest_density, float climate,
         // Mismo trato que el mar: el lecho dulce oscurece con el calado bajo
         // su lámina local — un lago profundo ya no lee como agua de rodilla.
         c = material_color(m);
+        if (alluvial_) {
+            // El lecho es del mismo depósito que su orilla: arena de barra
+            // donde el cauce está activo o acaba de migrar y limo oscuro donde
+            // la superficie es vieja. Con la grava clara, el margen somero de
+            // un brazo abandonado se leía como una orla blanca en sierra.
+            GroundLook look = ground_look_at(*data_, cx, cz);
+            look.succession_yr *= herb_succession_frac_;
+            const float young = bare_soil_fraction(look, 0.0f, surface_age_at(cx, cz), 0.0f);
+            c = glm::mix(kAlluvialMud, rock_base(y, climate, cx, cz) * kBareSoilShade, young);
+        }
         const float wl = water_level_near(wx, wz);
         if (!std::isnan(wl)) {
             const float depth_k =
