@@ -10,6 +10,7 @@
 #include <glm/glm.hpp>
 
 #include <array>
+#include <utility>
 #include <vector>
 
 namespace veg {
@@ -65,6 +66,11 @@ public:
     // Primera instancia del sotobosque en el buffer (u_understory_first).
     GLuint understory_first() const { return understory_first_; }
 
+    // Recorte por oclusión del pase principal (nullptr = sin recorte). Las
+    // sombras no se recortan: se dibujan antes que el fotograma y no tienen
+    // segunda pasada que corrija la predicción.
+    void set_occlusion(render::OcclusionCuller* culler) { occlusion_ = culler; }
+
     // Trabajo enviado desde el último reset_stats() (--bench): lotes y
     // triángulos del pase principal y de las sombras. No depende de lo que
     // tarde la GPU, así que sirve aunque otra aplicación la esté usando.
@@ -107,6 +113,10 @@ private:
         std::array<glm::vec3, kTilesPerCell> tile_max;
         // Cobertura mínima de copa de cada tesela (capas de copa por texel).
         std::array<float, kTilesPerCell> tile_min_cover{};
+        // Suelo más bajo que puede recibir la sombra de cada tesela (y el de
+        // la celda): recorte de lanzadores por cascada.
+        std::array<float, kTilesPerCell> tile_floor{};
+        float floor_y = 1.0e9f;
         std::vector<Batch> batches_far;  // árboles y rocas
         std::vector<Batch> batches_near; // matas y arbustos
         Cell() {
@@ -116,11 +126,12 @@ private:
     };
 
     void upload_canopy(const std::vector<glm::vec4>& texels, int resolution);
-    void draw_cells(const render::Frustum& volume, bool shadow, const glm::vec3& camera_pos, float max_distance, int lod_bias,
+    enum class Pass { Color, Shadow };
+    void draw_cells(const render::Frustum& volume, Pass pass, const glm::vec3& camera_pos, float max_distance, int lod_bias,
                     DrawStats& stats) const;
-    void emit_batches(const std::vector<Batch>& batches,
-                      const std::array<int, kTilesPerCell>& lods, bool shadow,
-                      size_t& triangles) const;
+    void emit_batches(const Cell& cell, const std::vector<Batch>& batches,
+                      const std::array<int, kTilesPerCell>& lods, bool occludable,
+                      bool positions_only, size_t& triangles) const;
 
     mutable DrawStats main_stats_;
     mutable DrawStats shadow_stats_;
@@ -128,6 +139,9 @@ private:
     std::vector<Cell> cells_;
     render::MultiDrawBuffers buffers_;
     mutable std::vector<render::DrawElementsCommand> commands_; // reutilizado
+    mutable std::vector<glm::vec4> boxes_;  // caja de cada comando (2 vec4)
+    render::OcclusionCuller* occlusion_ = nullptr;
+    mutable std::vector<std::pair<float, std::size_t>> order_;   // celdas por distancia
     GLuint canopy_texture_ = 0;
     GLuint understory_first_ = 0; // primera instancia de matas y sotobosque
     size_t total_instances_ = 0;

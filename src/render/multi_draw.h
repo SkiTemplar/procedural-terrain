@@ -3,6 +3,7 @@
 #include "render/instanced_mesh.h"
 #include "render/mesh.h"
 #include "render/mesh_weld.h"
+#include "render/occlusion.h"
 
 #include <glad/glad.h>
 
@@ -65,8 +66,8 @@ public:
     ~MultiDrawBuffers() {
         if (vao_ != 0) {
             glDeleteVertexArrays(1, &vao_);
-            const GLuint buffers[] = {vbo_, ebo_, instance_vbo_, indirect_};
-            glDeleteBuffers(4, buffers);
+            const GLuint buffers[] = {vbo_, ebo_, instance_vbo_, indirect_, boxes_, original_};
+            glDeleteBuffers(6, buffers);
         }
     }
     MultiDrawBuffers(const MultiDrawBuffers&) = delete;
@@ -105,6 +106,8 @@ public:
         glGenBuffers(1, &ebo_);
         glGenBuffers(1, &instance_vbo_);
         glGenBuffers(1, &indirect_);
+        glGenBuffers(1, &boxes_);
+        glGenBuffers(1, &original_);
         glBindVertexArray(vao_);
         glBindBuffer(GL_ARRAY_BUFFER, vbo_);
         glBufferData(GL_ARRAY_BUFFER,
@@ -166,18 +169,41 @@ public:
     }
 
     // Un pase: sube los comandos (huérfano el buffer anterior) y los dibuja
-    // con una sola llamada.
-    void draw(const std::vector<DrawElementsCommand>& commands) const {
+    // con una sola llamada. Con `culler` válido y una caja por comando
+    // (`boxes`: mínimo y máximo, 2 vec4 por comando) el pase va en dos
+    // pasadas (OcclusionCuller): primero lo que el fotograma anterior no da
+    // por tapado y después lo que esa predicción quitó y sí se ve en este.
+    // El framebuffer ligado tiene que ser el del fotograma.
+    void draw(const std::vector<DrawElementsCommand>& commands,
+              const std::vector<glm::vec4>* boxes = nullptr,
+              OcclusionCuller* culler = nullptr) const {
         if (commands.empty() || vao_ == 0) {
             return;
         }
-        glBindVertexArray(vao_);
-        glBindBuffer(GL_DRAW_INDIRECT_BUFFER, indirect_);
+        const auto count = static_cast<GLsizei>(commands.size());
         const auto bytes =
             static_cast<GLsizeiptr>(commands.size() * sizeof(DrawElementsCommand));
+        glBindBuffer(GL_DRAW_INDIRECT_BUFFER, indirect_);
         glBufferData(GL_DRAW_INDIRECT_BUFFER, bytes, commands.data(), GL_STREAM_DRAW);
-        glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_SHORT, nullptr,
-                                    static_cast<GLsizei>(commands.size()), 0);
+        const bool two_pass = culler != nullptr && culler->valid() && boxes != nullptr
+                           && boxes->size() == 2 * commands.size();
+        if (two_pass) {
+            glBindBuffer(GL_SHADER_STORAGE_BUFFER, boxes_);
+            glBufferData(GL_SHADER_STORAGE_BUFFER,
+                         static_cast<GLsizeiptr>(boxes->size() * sizeof(glm::vec4)),
+                         boxes->data(), GL_STREAM_DRAW);
+            glBindBuffer(GL_SHADER_STORAGE_BUFFER, original_);
+            glBufferData(GL_SHADER_STORAGE_BUFFER, bytes, commands.data(), GL_STREAM_DRAW);
+            glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
+            culler->cull(indirect_, boxes_, static_cast<GLuint>(count));
+        }
+        glBindVertexArray(vao_);
+        glBindBuffer(GL_DRAW_INDIRECT_BUFFER, indirect_);
+        glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_SHORT, nullptr, count, 0);
+        if (two_pass) {
+            culler->refine(indirect_, original_, boxes_, static_cast<GLuint>(count));
+            glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_SHORT, nullptr, count, 0);
+        }
         glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
         glBindVertexArray(0);
     }
@@ -191,6 +217,8 @@ private:
     GLuint ebo_ = 0;
     GLuint instance_vbo_ = 0;
     GLuint indirect_ = 0;
+    GLuint boxes_ = 0;
+    GLuint original_ = 0; // copia intacta de los comandos (segunda pasada)
     std::array<std::size_t, 2> cursor_{0, 0};
     std::array<std::size_t, 2> end_{0, 0};
 };

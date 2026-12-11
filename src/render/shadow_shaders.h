@@ -10,6 +10,7 @@
 // detalle (1-4) y del fondo marino (0).
 #define PT_SHADOW_MAP_UNIT 7
 #define PT_SHADOW_CASCADES 4
+#define PT_CSM_SMALL_KERNEL_FROM 2
 
 namespace render {
 
@@ -23,6 +24,11 @@ namespace render {
 //   (peter-panning) más de ~1 texel.
 // - PCF 3x3 de lecturas con comparación hardware: cada lectura ya es un PCF
 //   bilineal 2x2, el conjunto es un filtro de 4x4 texeles con caída suave.
+//   Desde la cascada PT_CSM_SMALL_KERNEL_FROM (a más de ~400 m, texel de
+//   medio metro o más), 2x2 lecturas (filtro de 3x3 texeles): de lejos el
+//   píxel ya abarca varios texeles y la diferencia no se ve (<= 2 niveles de
+//   luminancia media por bloques de 32 px), pero las 9 lecturas dispersas
+//   costaban ~10 ms en una vista aérea con el dosel llenando la pantalla.
 //   textureGrad con gradiente nulo: válido dentro de ramas no uniformes.
 #define PT_GLSL_SHADOW_COMMON R"glsl(
 uniform int u_csm_enabled;
@@ -38,6 +44,16 @@ float csm_pcf(int c, vec3 p, vec3 n) {
     vec3 uvz = ls.xyz * 0.5 + 0.5; // ortográfica: w = 1
     float texel = 1.0 / float(textureSize(u_csm_map, 0).x);
     float ref = uvz.z - u_csm_bias[c];
+    if (c >= )glsl" PT_GLSL_STR(PT_CSM_SMALL_KERNEL_FROM) R"glsl() {
+        float sum = 0.0;
+        for (int y = 0; y < 2; ++y) {
+            for (int x = 0; x < 2; ++x) {
+                vec2 uv = uvz.xy + (vec2(float(x), float(y)) - 0.5) * texel;
+                sum += textureGrad(u_csm_map, vec4(uv, float(c), ref), vec2(0.0), vec2(0.0));
+            }
+        }
+        return sum * 0.25;
+    }
     float sum = 0.0;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {

@@ -48,12 +48,18 @@ inline int tile_morton(int tx, int tz) {
 // Recorre los tramos a dibujar de un lote: `tile_lod[t]` es el LOD de la
 // tesela Morton t o kTileCulled, y `start` (kTilesPerCell + 1 entradas) los
 // offsets de sus instancias. Une teselas consecutivas del mismo LOD; las
-// vacías no cortan el tramo. emit(lod, first, count) por tramo.
+// vacías no cortan el tramo. emit(lod, first, count, tile_begin, tile_end)
+// por tramo: instancias [first, first + count) de las teselas Morton
+// [tile_begin, tile_end). Con `block` > 0 los tramos tampoco cruzan bloques
+// Morton alineados de `block` teselas (4 = 2x2): cajas más pequeñas para el
+// recorte por oclusión, a cambio de más comandos.
 template <typename Emit>
-void for_each_tile_run(const int* tile_lod, const unsigned* start, Emit&& emit) {
+void for_each_tile_run(const int* tile_lod, const unsigned* start, Emit&& emit, int block = 0) {
     int run_lod = kTileCulled;
     unsigned run_first = 0;
     unsigned run_end = 0;
+    int run_tile = 0;
+    int last_tile = 0;
     for (int t = 0; t < kTilesPerCell; ++t) {
         const unsigned b = start[t];
         const unsigned e = start[t + 1];
@@ -61,19 +67,25 @@ void for_each_tile_run(const int* tile_lod, const unsigned* start, Emit&& emit) 
             continue; // tesela sin instancias de este lote
         }
         const int lod = tile_lod[t];
-        if (lod == run_lod && b == run_end) {
+        // Otro bloque que la última tesela del tramo (no basta t % block == 0:
+        // la primera tesela de un bloque puede no tener instancias).
+        const bool new_block = block > 0 && t / block != last_tile / block;
+        if (lod == run_lod && b == run_end && !new_block) {
             run_end = e;
+            last_tile = t;
             continue;
         }
         if (run_lod != kTileCulled) {
-            emit(run_lod, run_first, run_end - run_first);
+            emit(run_lod, run_first, run_end - run_first, run_tile, last_tile + 1);
         }
         run_lod = lod;
         run_first = b;
         run_end = e;
+        run_tile = t;
+        last_tile = t;
     }
     if (run_lod != kTileCulled) {
-        emit(run_lod, run_first, run_end - run_first);
+        emit(run_lod, run_first, run_end - run_first, run_tile, last_tile + 1);
     }
 }
 

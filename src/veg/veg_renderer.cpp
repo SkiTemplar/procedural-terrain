@@ -53,6 +53,10 @@ constexpr float kCellSize = 512.0f; // m: unidad de culling
 // vista; desde 400 m el dosel ya se aplana. El LOD2 desde 1500 m.
 constexpr LodBands kTreeLods{600.0f, 1500.0f};
 constexpr LodBands kUnderstoryLods{250.0f, 500.0f};
+// Con recorte por oclusión, los tramos de teselas no cruzan bloques de 2x2
+// teselas (128 m): una celda entera en un comando tenía siempre una esquina
+// cerca y nunca quedaba tapada.
+constexpr int kOcclusionRunBlock = 4;
 
 // Texel del dosel lejano (m): del orden de un rodal pequeño, por debajo de
 // la faceta del LOD lejano (paso >= 4, ~10 m).
@@ -135,6 +139,64 @@ ModelExtent extent_of(const ModelData* lods, std::size_t count) {
     }
     return e;
 }
+
+// Suelo más bajo que puede recibir la sombra de la vegetación de cada tesela
+// de 64 m: el mínimo del heightfield en la tesela y en las de alrededor hasta
+// kShadowFloorReachM (lo que recorre la sombra de un árbol alto con el sol
+// bajo), menos un margen por el relieve fino y el faldón de las mallas. Con
+// el suelo del mundo entero (el fondo marino) la sombra de cada tesela se
+// barría cientos de metros y la cascada cercana arrastraba bosque que no
+// sombrea nada de lo que ella cubre.
+constexpr float kShadowFloorReachM = 512.0f;
+constexpr float kShadowFloorMarginM = 8.0f;
+
+class ShadowFloor {
+public:
+    ShadowFloor(const terrain::Heightfield& hf, float size_m, int tiles)
+        : tiles_(std::max(tiles, 1)), floor_(static_cast<std::size_t>(tiles_) * tiles_, 1.0e9f) {
+        const float tile_m = kCellSize / static_cast<float>(kTileSide);
+        const int res = hf.resolution();
+        for (int z = 0; z < res; ++z) {
+            const int tz = std::clamp(static_cast<int>((hf.world_z(z) + size_m * 0.5f) / tile_m), 0,
+                                      tiles_ - 1);
+            for (int x = 0; x < res; ++x) {
+                const int tx = std::clamp(
+                    static_cast<int>((hf.world_x(x) + size_m * 0.5f) / tile_m), 0, tiles_ - 1);
+                float& f = floor_[static_cast<std::size_t>(tz) * tiles_ + tx];
+                f = std::min(f, hf.at(x, z));
+            }
+        }
+        // Mínimo en una ventana de ±reach teselas (separable).
+        const int reach = static_cast<int>(std::ceil(kShadowFloorReachM / tile_m));
+        std::vector<float> tmp(floor_.size());
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int z = 0; z < tiles_; ++z) {
+                for (int x = 0; x < tiles_; ++x) {
+                    float m = 1.0e9f;
+                    for (int k = -reach; k <= reach; ++k) {
+                        const int sx = pass == 0 ? std::clamp(x + k, 0, tiles_ - 1) : x;
+                        const int sz = pass == 1 ? std::clamp(z + k, 0, tiles_ - 1) : z;
+                        m = std::min(m, floor_[static_cast<std::size_t>(sz) * tiles_ + sx]);
+                    }
+                    tmp[static_cast<std::size_t>(z) * tiles_ + x] = m;
+                }
+            }
+            floor_.swap(tmp);
+        }
+        for (float& f : floor_) {
+            f -= kShadowFloorMarginM;
+        }
+    }
+
+    float at(int tx, int tz) const {
+        return floor_[static_cast<std::size_t>(std::clamp(tz, 0, tiles_ - 1)) * tiles_
+                      + static_cast<std::size_t>(std::clamp(tx, 0, tiles_ - 1))];
+    }
+
+private:
+    int tiles_;
+    std::vector<float> floor_;
+};
 
 // Cobertura mínima de copa (capas de copa por texel, canal a del dosel) de
 // cada tesela de la celda con esquina `origin`: el texel menos cubierto, para
@@ -651,6 +713,7 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
     }
 
     const std::vector<glm::vec4> canopy_texels = crowns.resolve();
+    const ShadowFloor floors(hf, cfg.size_m, cells_per_side * kTileSide);
     upload_canopy(canopy_texels, crowns.resolution());
 
     // Un lote por (celda, malla): recorte por celda y por tesela, LOD por
@@ -795,6 +858,13 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
             add(cell.batches_near, bush_mesh, p.bushes);
             cell.tile_min_cover = tile_min_cover(canopy_texels, crowns.resolution(), cfg.size_m,
                                                  cell_origin);
+            for (int tz = 0; tz < kTileSide; ++tz) {
+                for (int tx = 0; tx < kTileSide; ++tx) {
+                    const float f = floors.at(cx * kTileSide + tx, cz * kTileSide + tz);
+                    cell.tile_floor[static_cast<std::size_t>(tile_morton(tx, tz))] = f;
+                    cell.floor_y = std::min(cell.floor_y, f);
+                }
+            }
             cells_.push_back(std::move(cell));
         }
     }
@@ -827,7 +897,7 @@ void VegRenderer::bind_canopy(int unit) const {
     glActiveTexture(GL_TEXTURE0);
 }
 
-void VegRenderer::draw_cells(const render::Frustum& volume, bool shadow,
+void VegRenderer::draw_cells(const render::Frustum& volume, Pass pass,
                              const glm::vec3& camera_pos, float max_distance, int lod_bias,
                              DrawStats& stats) const {
     const glm::vec2 cam{camera_pos.x, camera_pos.z};
@@ -839,13 +909,30 @@ void VegRenderer::draw_cells(const render::Frustum& volume, bool shadow,
     const float near_cutoff = std::min(400.0f, max_distance) + kCellSize * 0.71f;
 
     commands_.clear();
+    boxes_.clear();
     std::array<int, kTilesPerCell> far_lod{};
     std::array<int, kTilesPerCell> near_lod{};
-    for (const Cell& cell : cells_) {
+    // Celdas de delante hacia atrás: a ras de suelo el dosel cercano tapa casi
+    // todo y el descarte temprano por profundidad se ahorra el fragment de lo
+    // que queda detrás.
+    const bool shadow = pass == Pass::Shadow;
+    const bool positions_only = pass != Pass::Color;
+    const bool occludable = !shadow && occlusion_ != nullptr && occlusion_->valid();
+    order_.clear();
+    for (std::size_t c = 0; c < cells_.size(); ++c) {
+        const Cell& cell = cells_[c];
         const float dist = glm::length(cam - cell.center);
-        if (dist > far_cutoff || !volume.intersects(cell.aabb_min, cell.aabb_max)) {
-            continue;
+        const bool needed = shadow
+                                ? volume.intersects_caster(cell.aabb_min, cell.aabb_max, cell.floor_y)
+                                : volume.intersects(cell.aabb_min, cell.aabb_max);
+        if (dist <= far_cutoff && needed) {
+            order_.emplace_back(distance_to_aabb(camera_pos, cell.aabb_min, cell.aabb_max), c);
         }
+    }
+    std::sort(order_.begin(), order_.end());
+    for (const auto& [cell_distance, c] : order_) {
+        const Cell& cell = cells_[c];
+        const float dist = glm::length(cam - cell.center);
         // Por tesela: fuera si está vacía, si queda entera más allá del
         // desvanecido (sus instancias ya tienen escala 0 en el shader) o si no
         // hace falta en este pase. LOD por la distancia 3D a su caja: desde el
@@ -856,7 +943,10 @@ void VegRenderer::draw_cells(const render::Frustum& volume, bool shadow,
             const glm::vec3& hi = cell.tile_max[ti];
             const glm::vec2 nearest_xz = glm::clamp(cam, glm::vec2{lo.x, lo.z},
                                                     glm::vec2{hi.x, hi.z});
-            if (lo.x > hi.x || glm::length(cam - nearest_xz) > max_distance || !volume.intersects(lo, hi)) {
+            const bool tile_needed = shadow
+                                         ? volume.intersects_caster(lo, hi, cell.tile_floor[ti])
+                                         : volume.intersects(lo, hi);
+            if (lo.x > hi.x || glm::length(cam - nearest_xz) > max_distance || !tile_needed) {
                 far_lod[ti] = kTileCulled;
                 near_lod[ti] = kTileCulled;
                 continue;
@@ -872,39 +962,65 @@ void VegRenderer::draw_cells(const render::Frustum& volume, bool shadow,
                                ? kTileCulled
                                : std::max(0, select_lod(d, kUnderstoryLods) + lod_bias);
         }
-        emit_batches(cell.batches_far, far_lod, shadow, stats.triangles);
+        emit_batches(cell, cell.batches_far, far_lod, occludable, positions_only,
+                     stats.triangles);
         if (dist <= near_cutoff) {
             const size_t before = stats.near_triangles;
-            emit_batches(cell.batches_near, near_lod, shadow, stats.near_triangles);
+            emit_batches(cell, cell.batches_near, near_lod, occludable, positions_only,
+                         stats.near_triangles);
             stats.triangles += stats.near_triangles - before;
         }
     }
-    // Un solo glMultiDrawElementsIndirect por pase: un comando por tramo.
+    // Un comando por tramo y una llamada glMultiDrawElementsIndirect por
+    // pase; con recorte por oclusión, dos: la predicción y su corrección.
     stats.draws += commands_.size();
-    buffers_.draw(commands_);
+    if (occludable) {
+        buffers_.draw(commands_, &boxes_, occlusion_);
+    } else {
+        buffers_.draw(commands_);
+    }
 }
 
-// Un comando indirecto por tramo de teselas contiguas con el mismo LOD.
-void VegRenderer::emit_batches(const std::vector<Batch>& batches,
-                               const std::array<int, kTilesPerCell>& lods, bool shadow,
-                               size_t& triangles) const {
+// Un comando indirecto por tramo de teselas contiguas con el mismo LOD. Con
+// `occludable`, además su caja para el recorte por oclusión (la unión de las
+// teselas del tramo) y tramos que no cruzan bloques de teselas.
+void VegRenderer::emit_batches(const Cell& cell, const std::vector<Batch>& batches,
+                               const std::array<int, kTilesPerCell>& lods, bool occludable,
+                               bool positions_only, size_t& triangles) const {
     for (const Batch& batch : batches) {
         const render::MeshLods& mesh = buffers_.mesh(batch.mesh);
-        for_each_tile_run(lods.data(), batch.tile_start.data(),
-                          [&](int lod, unsigned first, unsigned count) {
-                              const render::LodRange& r = mesh.lod(lod);
-                              const GLuint n = shadow ? r.shadow_index_count : r.index_count;
-                              commands_.push_back({n, count,
-                                                   shadow ? r.shadow_first_index : r.first_index,
-                                                   r.base_vertex, batch.first_instance + first});
-                              triangles += static_cast<size_t>(n / 3) * count;
-                          });
+        for_each_tile_run(
+            lods.data(), batch.tile_start.data(),
+            [&](int lod, unsigned first, unsigned count, int tile_begin, int tile_end) {
+                const render::LodRange& r = mesh.lod(lod);
+                // Profundidad (sombra o prepase): la lista soldada por posición.
+                const GLuint n = positions_only ? r.shadow_index_count : r.index_count;
+                commands_.push_back({n, count,
+                                     positions_only ? r.shadow_first_index : r.first_index,
+                                     r.base_vertex, batch.first_instance + first});
+                triangles += static_cast<size_t>(n / 3) * count;
+                if (!occludable) {
+                    return;
+                }
+                glm::vec3 lo{1.0e9f};
+                glm::vec3 hi{-1.0e9f};
+                for (int t = tile_begin; t < tile_end; ++t) {
+                    const auto ti = static_cast<std::size_t>(t);
+                    if (cell.tile_min[ti].x <= cell.tile_max[ti].x) {
+                        lo = glm::min(lo, cell.tile_min[ti]);
+                        hi = glm::max(hi, cell.tile_max[ti]);
+                    }
+                }
+                boxes_.emplace_back(lo, 0.0f);
+                boxes_.emplace_back(hi, 0.0f);
+            },
+            occludable ? kOcclusionRunBlock : 0);
     }
 }
 
 void VegRenderer::draw(const render::Frustum& view, const glm::vec3& camera_pos,
                        float max_distance) const {
-    draw_cells(view, false, camera_pos, max_distance, 0, main_stats_);
+    draw_cells(view, Pass::Color, camera_pos, max_distance, 0, main_stats_);
 }
 
 void VegRenderer::draw_casters(const render::Frustum& light, const glm::vec3& camera_pos,
@@ -914,7 +1030,7 @@ void VegRenderer::draw_casters(const render::Frustum& light, const glm::vec3& ca
     // del sol de la cascada (con su tramo de receptores), no contra el
     // frustum de la cámara: un árbol fuera de pantalla también sombrea lo
     // visible.
-    draw_cells(light, true, camera_pos, max_distance, lod_bias, shadow_stats_);
+    draw_cells(light, Pass::Shadow, camera_pos, max_distance, lod_bias, shadow_stats_);
 }
 
 } // namespace veg

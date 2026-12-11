@@ -16,12 +16,13 @@ enum class GpuPass : std::size_t {
     Veg,
     Grass,
     Water,
+    HiZ,
     Count
 };
 
 inline constexpr std::size_t kGpuPassCount = static_cast<std::size_t>(GpuPass::Count);
 inline constexpr std::array<const char*, kGpuPassCount> kGpuPassNames = {
-    "sombra_terreno", "sombra_veg", "terreno", "veg", "cesped", "agua"};
+    "sombra_terreno", "sombra_veg", "terreno", "veg", "cesped", "agua", "hiz"};
 
 // Desglose del tiempo de GPU por pase con marcas GL_TIMESTAMP (glQueryCounter):
 // a diferencia de GL_TIME_ELAPSED, se pueden emitir dentro de la consulta

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render/gpu_pass_timer.h"
+#include "render/occlusion.h"
 #include "render/shader.h"
 #include "render/shadow_map.h"
 
@@ -50,9 +51,18 @@ public:
     // marca sus pases; pass_times() espera a las marcas del último draw().
     void set_profiling(bool enabled) { timer_.set_enabled(enabled); }
     std::array<double, render::kGpuPassCount> pass_times() const { return timer_.resolve(); }
+    // Triángulos de terreno enviados en el último draw(): pase principal y
+    // sombras (todas las cascadas).
+    struct TerrainStats {
+        std::size_t triangles = 0;
+        std::size_t shadow_triangles = 0;
+    };
+    const TerrainStats& terrain_stats() const { return terrain_stats_; }
 
 private:
     render::GpuPassTimer timer_;
+    render::OcclusionCuller occlusion_;
+    TerrainStats terrain_stats_;
     render::Shader terrain_shader_;
     render::Shader veg_shader_;
     render::Shader grass_shader_;
@@ -68,7 +78,6 @@ private:
     render::Shader shadow_veg_shader_;
     render::ShadowMap shadow_map_;
     render::ShadowCascades cascades_{};
-    std::vector<const render::Mesh*> casters_; // reutilizado entre cascadas
 
     void render_shadows(World& world, const render::Camera& camera, float aspect,
                         const ui::DebugState& state);

@@ -89,6 +89,9 @@ ChunkedTerrain::ChunkedTerrain(const TerrainData& data, const DetailSampler& sam
         }
     }
     // Arranque: todo en el nivel más basto (rápido); update() irá refinando.
+    // El buffer común crece solo si hace falta (~88 MB de partida).
+    constexpr std::size_t kInitialPoolVertices = 2u << 20;
+    pool_ = std::make_unique<render::VertexPool>(kInitialPoolVertices);
     for (auto& chunk : chunks_) {
         rebuild(chunk, kLevels - 1, {kLevels - 1, kLevels - 1, kLevels - 1, kLevels - 1});
     }
@@ -152,17 +155,37 @@ void ChunkedTerrain::update(const glm::vec3& camera_pos, const glm::mat4& view_p
     // Frustum culling (Gribb-Hartmann, render::Frustum): sin esto se
     // dibujaban los 4096 chunks por frame, mirases donde mirases.
     visible_.clear();
-    collect_meshes(render::Frustum(view_proj), visible_);
+    collect(render::Frustum(view_proj), visible_);
 }
 
-void ChunkedTerrain::collect_meshes(const render::Frustum& frustum,
-                                    std::vector<const render::Mesh*>& out) const {
+void ChunkedTerrain::collect(const render::Frustum& frustum,
+                             std::vector<render::DrawArraysCommand>& out) const {
     out.reserve(out.size() + chunks_.size());
     for (const auto& chunk : chunks_) {
-        if (chunk.mesh && frustum.intersects(chunk.aabb_min, chunk.aabb_max)) {
-            out.push_back(chunk.mesh.get());
+        if (chunk.range.count > 0 && frustum.intersects(chunk.aabb_min, chunk.aabb_max)) {
+            out.push_back({chunk.range.count, 1, chunk.range.first, 0});
         }
     }
+}
+
+std::size_t ChunkedTerrain::draw_commands(
+    const std::vector<render::DrawArraysCommand>& commands) const {
+    pool_->draw(commands);
+    std::size_t vertices = 0;
+    for (const auto& c : commands) {
+        vertices += c.count;
+    }
+    return vertices / 3;
+}
+
+std::size_t ChunkedTerrain::draw_visible() const {
+    return draw_commands(visible_);
+}
+
+std::size_t ChunkedTerrain::draw(const render::Frustum& frustum) const {
+    scratch_.clear();
+    collect(frustum, scratch_);
+    return draw_commands(scratch_);
 }
 
 void ChunkedTerrain::rebuild(Chunk& chunk, int level, const std::array<int, 4>& edges) {
@@ -181,9 +204,12 @@ void ChunkedTerrain::rebuild(Chunk& chunk, int level, const std::array<int, 4>& 
             region.edge_cells[e] = static_cast<float>(nb.stride) / static_cast<float>(nb.sub);
         }
     }
-    render::Mesh mesh = build_faceted_mesh(*data_, *sampler_, palette_, region);
-
-    chunk.mesh = std::make_unique<render::Mesh>(std::move(mesh));
+    const std::vector<render::Vertex> vertices =
+        build_faceted_vertices(*data_, *sampler_, palette_, region);
+    if (chunk.range.count > 0) {
+        pool_->remove(chunk.range);
+    }
+    chunk.range = pool_->add(vertices);
     chunk.level = level;
     chunk.edge_levels = edges;
 }

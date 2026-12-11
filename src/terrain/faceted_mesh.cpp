@@ -280,8 +280,10 @@ void emit_skirt(const glm::vec3& a, const glm::vec3& b, const FaceShade& sa,
 
 } // namespace
 
-render::Mesh build_faceted_mesh(const TerrainData& data, const DetailSampler& sampler,
-                                const Palette& palette, const FacetRegion& region) {
+std::vector<render::Vertex> build_faceted_vertices(const TerrainData& data,
+                                                   const DetailSampler& sampler,
+                                                   const Palette& palette,
+                                                   const FacetRegion& region) {
     NodeGrid g = build_nodes(data, sampler, region);
     stitch_edges(g, region);
     const int cells = region.stride / region.sub; // celdas por faceta (0 = subcelda)
@@ -327,6 +329,13 @@ render::Mesh build_faceted_mesh(const TerrainData& data, const DetailSampler& sa
         emit_skirt(g.at(g.w, j), g.at(g.w, j + 1), shade_at(g.w, j), shade_at(g.w, j + 1),
                    vertices);
     }
+    return vertices;
+}
+
+render::Mesh build_faceted_mesh(const TerrainData& data, const DetailSampler& sampler,
+                                const Palette& palette, const FacetRegion& region) {
+    const std::vector<render::Vertex> vertices =
+        build_faceted_vertices(data, sampler, palette, region);
     std::vector<std::uint32_t> indices(vertices.size());
     std::iota(indices.begin(), indices.end(), 0u);
     return render::Mesh{vertices, indices};

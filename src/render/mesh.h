@@ -30,6 +30,7 @@ public:
     Mesh& operator=(Mesh&& other) noexcept;
 
     void draw() const;
+    GLsizei index_count() const { return index_count_; }
 
 private:
     GLuint vao_ = 0;

@@ -144,6 +144,7 @@ SceneRenderer::~SceneRenderer() {
 void SceneRenderer::draw(World* world, const render::Camera& camera, float aspect,
                          ui::DebugState& state, float time_s, int max_rebuilds) {
     timer_.begin_frame();
+    terrain_stats_ = {};
     const float airless = airless_of(world);
     const terrain::SkyParams sky = sky_of(world);
     const glm::vec3 clear = kSkyColor * (1.0f - airless);
@@ -156,8 +157,7 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
     if (world) {
         world->ground.update(camera.position, camera.proj(aspect) * camera.view(),
                              max_rebuilds);
-        state.visible_chunks =
-            static_cast<int>(world->ground.visible_meshes().size());
+        state.visible_chunks = world->ground.visible_count();
         state.total_chunks = world->ground.total_chunks();
         {
             const auto& vc = world->vegetation.counts();
@@ -170,6 +170,13 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
         }
 
         world->vegetation.reset_stats();
+        // Recorte por oclusión de la vegetación en dos pasadas: la
+        // profundidad del fotograma anterior predice y la de este corrige.
+        GLint viewport[4] = {0, 0, 0, 0};
+        glGetIntegerv(GL_VIEWPORT, viewport);
+        occlusion_.begin_frame(camera.proj(aspect) * camera.view(), camera.position,
+                               camera.forward(), viewport[2], viewport[3]);
+        world->vegetation.set_occlusion(&occlusion_);
         // El dosel lejano también lo leen la vegetación y sus sombras
         // (cobertura de copa sobre el sotobosque).
         world->vegetation.bind_canopy(PT_CANOPY_UNIT);
@@ -194,9 +201,7 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
         world->ground.bind_detail_textures(terrain_shader_, state.detail_textures,
                                            state.detail_texture_intensity);
         timer_.begin(render::GpuPass::Terrain);
-        for (const render::Mesh* chunk : world->ground.visible_meshes()) {
-            chunk->draw();
-        }
+        terrain_stats_.triangles += world->ground.draw_visible();
         if (world->plinth) {
             // Zócalo vertical de diorama: normal geométrica de la pared, sin
             // dosel, ni texturas de suelo, ni sombras CSM proyectadas encima.
@@ -242,6 +247,12 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
         world->grass.update(camera.position);
         timer_.begin(render::GpuPass::Grass);
         world->grass.draw();
+        timer_.end();
+
+        // Profundidad de lo opaco para el fotograma siguiente, si la segunda
+        // pasada de la vegetación no la ha capturado ya.
+        timer_.begin(render::GpuPass::HiZ);
+        occlusion_.end_frame();
         timer_.end();
 
         timer_.begin(render::GpuPass::Water);
@@ -307,11 +318,7 @@ void SceneRenderer::render_shadows(World& world, const render::Camera& camera, f
         timer_.begin(render::GpuPass::ShadowTerrain);
         shadow_terrain_shader_.use();
         shadow_terrain_shader_.set_mat4("u_light_vp", c.light_vp);
-        casters_.clear();
-        world.ground.collect_meshes(light, casters_);
-        for (const render::Mesh* mesh : casters_) {
-            mesh->draw();
-        }
+        terrain_stats_.shadow_triangles += world.ground.draw(light);
         timer_.end();
 
         shadow_veg_shader_.use();

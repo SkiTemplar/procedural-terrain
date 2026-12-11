@@ -39,6 +39,24 @@ public:
         return f;
     }
 
+    // Como intersects(), pero con el suelo de la sombra de esta caja en
+    // `floor_y` en vez del común: el suelo más bajo que de verdad puede
+    // alcanzar su sombra, que en terreno llano está metros por debajo y no
+    // en el fondo marino.
+    bool intersects_caster(const glm::vec3& aabb_min, const glm::vec3& aabb_max,
+                           float floor_y) const {
+        if (!inside(planes_, aabb_min, aabb_max)) {
+            return false;
+        }
+        if (!has_receivers_) {
+            return true;
+        }
+        glm::vec3 lo = aabb_min;
+        glm::vec3 hi = aabb_max;
+        sweep_shadow(lo, hi, sun_dir_, glm::max(floor_y, floor_y_));
+        return inside(receivers_, lo, hi);
+    }
+
     // Test del vértice positivo: el AABB queda fuera si su esquina más
     // adentrada respecto a algún plano sigue en el semiespacio exterior.
     // Conservador (puede aceptar cajas fuera junto a una arista), nunca

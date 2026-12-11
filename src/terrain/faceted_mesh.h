@@ -6,6 +6,7 @@
 #include "terrain/palette.h"
 
 #include <array>
+#include <vector>
 
 namespace terrain {
 
@@ -37,5 +38,12 @@ struct FacetRegion {
 // Lleva faldón perimetral para tapar las grietas entre niveles de LOD.
 render::Mesh build_faceted_mesh(const TerrainData& data, const DetailSampler& sampler,
                                 const Palette& palette, const FacetRegion& region);
+
+// Los mismos triángulos sin subir a la GPU: tres vértices por triángulo, en el
+// orden de dibujo (la malla de build_faceted_mesh es esta con índices 0..n-1).
+std::vector<render::Vertex> build_faceted_vertices(const TerrainData& data,
+                                                   const DetailSampler& sampler,
+                                                   const Palette& palette,
+                                                   const FacetRegion& region);
 
 } // namespace terrain

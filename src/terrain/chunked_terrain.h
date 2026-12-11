@@ -2,6 +2,7 @@
 
 #include "render/frustum.h"
 #include "render/mesh.h"
+#include "render/vertex_pool.h"
 #include "render/terrain_textures.h"
 #include "terrain/detail.h"
 #include "terrain/generator.h"
@@ -31,12 +32,18 @@ public:
     void update(const glm::vec3& camera_pos, const glm::mat4& view_proj,
                 int max_rebuilds = 2);
 
-    const std::vector<const render::Mesh*>& visible_meshes() const { return visible_; }
-    // Añade a `out` las mallas cuyo AABB corta `frustum` (con el LOD que fijó
-    // el último update). La usan las cascadas de sombra: un oclusor fuera de
-    // la vista pero dentro del volumen del sol también proyecta.
-    void collect_meshes(const render::Frustum& frustum,
-                        std::vector<const render::Mesh*>& out) const;
+    // Todas las mallas de chunk viven en un único buffer (render::VertexPool):
+    // cada pase es una sola llamada glMultiDrawArraysIndirect. Con un VAO por
+    // chunk, los ~3600 draws de una vista alta costaban 15-20 ms de CPU y la
+    // GPU esperaba ociosa.
+    // Dibuja los chunks visibles (frustum del último update); devuelve los
+    // triángulos enviados. El shader del terreno debe estar activo.
+    std::size_t draw_visible() const;
+    // Dibuja los chunks cuyo AABB corta `frustum` (con el LOD que fijó el
+    // último update): las cascadas de sombra, donde un oclusor fuera de la
+    // vista pero dentro del volumen del sol también proyecta.
+    std::size_t draw(const render::Frustum& frustum) const;
+    int visible_count() const { return static_cast<int>(visible_.size()); }
     // AABB de todo el terreno (unión de los AABB de chunk).
     const glm::vec3& bounds_min() const { return bounds_min_; }
     const glm::vec3& bounds_max() const { return bounds_max_; }
@@ -57,7 +64,7 @@ private:
         int level = -1; // -1 = sin malla
         // Niveles de los vecinos z0, z1, x0, x1 con que se cosió la malla.
         std::array<int, 4> edge_levels{-1, -1, -1, -1};
-        std::unique_ptr<render::Mesh> mesh;
+        render::VertexRange range; // tramo en pool_ (count 0 = sin malla)
     };
 
     const TerrainData* data_;
@@ -67,7 +74,9 @@ private:
     int chunk_cells_ = 64;
     int chunks_per_side_ = 0;
     std::vector<Chunk> chunks_;
-    std::vector<const render::Mesh*> visible_;
+    std::unique_ptr<render::VertexPool> pool_;
+    std::vector<render::DrawArraysCommand> visible_;
+    mutable std::vector<render::DrawArraysCommand> scratch_; // pases de sombra
     glm::vec3 bounds_min_{1e9f};
     glm::vec3 bounds_max_{-1e9f};
 
@@ -75,6 +84,9 @@ private:
     std::array<int, 4> neighbour_levels(const Chunk& chunk,
                                         const glm::vec3& camera_pos) const;
     void rebuild(Chunk& chunk, int level, const std::array<int, 4>& edges);
+    void collect(const render::Frustum& frustum,
+                 std::vector<render::DrawArraysCommand>& out) const;
+    std::size_t draw_commands(const std::vector<render::DrawArraysCommand>& commands) const;
 };
 
 } // namespace terrain

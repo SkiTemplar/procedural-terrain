@@ -356,6 +356,33 @@ TEST(SeleccionLod, TeselasMortonCubrenLaCeldaSinRepetir) {
     EXPECT_EQ(veg::tile_morton(3, 5), 32 + 4 + 3);
 }
 
+TEST(SeleccionLod, TramosNoCruzanBloquesAunqueSuPrimeraTeselaEsteVacia) {
+    // 2 instancias por tesela; vacías la 4 y la 8, primeras de su bloque de 4.
+    std::vector<unsigned> start(veg::kTilesPerCell + 1, 0);
+    for (int t = 0; t < veg::kTilesPerCell; ++t) {
+        const bool empty = t == 4 || t == 8;
+        start[static_cast<std::size_t>(t) + 1] = start[static_cast<std::size_t>(t)] + (empty ? 0u : 2u);
+    }
+    const std::vector<int> lod(veg::kTilesPerCell, 0);
+    std::vector<std::pair<int, int>> tiles;
+    unsigned instances = 0;
+    veg::for_each_tile_run(
+        lod.data(), start.data(),
+        [&](int, unsigned, unsigned c, int t0, int t1) {
+            tiles.emplace_back(t0, t1);
+            instances += c;
+        },
+        4);
+    ASSERT_EQ(tiles.size(), 16u);
+    EXPECT_EQ(tiles[0], std::make_pair(0, 4));
+    EXPECT_EQ(tiles[1], std::make_pair(5, 8));
+    EXPECT_EQ(tiles[2], std::make_pair(9, 12));
+    for (const auto& [t0, t1] : tiles) {
+        EXPECT_EQ(t0 / 4, (t1 - 1) / 4);
+    }
+    EXPECT_EQ(instances, start[veg::kTilesPerCell]);
+}
+
 TEST(SeleccionLod, TramosUnenTeselasDelMismoLodYSaltanLasRecortadas) {
     // 64 teselas con 2 instancias cada una, salvo la 5 (vacía).
     std::vector<unsigned> start(veg::kTilesPerCell + 1, 0);
@@ -371,8 +398,11 @@ TEST(SeleccionLod, TramosUnenTeselasDelMismoLodYSaltanLasRecortadas) {
 
     struct Run { int lod; unsigned first; unsigned count; };
     std::vector<Run> runs;
-    veg::for_each_tile_run(lod.data(), start.data(),
-                           [&](int l, unsigned f, unsigned c) { runs.push_back({l, f, c}); });
+    std::vector<std::pair<int, int>> tiles;
+    veg::for_each_tile_run(lod.data(), start.data(), [&](int l, unsigned f, unsigned c, int t0, int t1) {
+        runs.push_back({l, f, c});
+        tiles.emplace_back(t0, t1);
+    });
     ASSERT_EQ(runs.size(), 4u);
     EXPECT_EQ(runs[0].lod, 0); EXPECT_EQ(runs[0].first, 0u); EXPECT_EQ(runs[0].count, 4u);
     EXPECT_EQ(runs[1].lod, 1); EXPECT_EQ(runs[1].first, 4u); EXPECT_EQ(runs[1].count, 2u);
@@ -380,9 +410,14 @@ TEST(SeleccionLod, TramosUnenTeselasDelMismoLodYSaltanLasRecortadas) {
     EXPECT_EQ(runs[2].count, start[40] - 8u);
     EXPECT_EQ(runs[3].lod, 2); EXPECT_EQ(runs[3].first, start[40]);
     EXPECT_EQ(runs[3].first + runs[3].count, start[veg::kTilesPerCell]);
+    // Teselas de cada tramo (la vacía 5 queda dentro del tramo de la 4 a la 39).
+    EXPECT_EQ(tiles[0], std::make_pair(0, 2));
+    EXPECT_EQ(tiles[1], std::make_pair(2, 3));
+    EXPECT_EQ(tiles[2], std::make_pair(4, 40));
+    EXPECT_EQ(tiles[3], std::make_pair(40, 64));
     // Todo recortado: ningún tramo.
     std::vector<int> none(veg::kTilesPerCell, veg::kTileCulled);
     int n = 0;
-    veg::for_each_tile_run(none.data(), start.data(), [&](int, unsigned, unsigned) { ++n; });
+    veg::for_each_tile_run(none.data(), start.data(), [&](int, unsigned, unsigned, int, int) { ++n; });
     EXPECT_EQ(n, 0);
 }
