@@ -7,5 +7,9 @@
   "snow_line_m": 920.0,
   "treeline_m": 580.0,
   "mean_precip_mm": 2100.0,
-  "annual_range_c": 14.0
+  "annual_range_c": 14.0,
+  "beach_band_m": 3.0,
+  "coast_flatten_band_m": 6.0,
+  "coast_flatten_strength": 0.3,
+  "shore_width_scale": 0.4
 }

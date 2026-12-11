@@ -32,6 +32,8 @@ terrain::TerrainConfig fjord_config(int resolution) {
 TEST(MundoFjord, RecetaDeCostaGlaciarConOceano) {
     const auto r = terrain::recipe_for(terrain::WorldKind::Fjord);
     EXPECT_TRUE(r.has_ocean);
+    // Recorte de costa: la tierra sigue más allá de la ventana.
+    EXPECT_GT(r.sim_margin, 0.0f);
     EXPECT_FALSE(r.crag_terraces);
     EXPECT_EQ(terrain::parse_world_kind("fiordos"), terrain::WorldKind::Fjord);
 }
@@ -74,6 +76,70 @@ TEST(MotorGlaciar, TalladoEnUSobreValleEnVConSobreexcavacionAcotada) {
     };
     EXPECT_LT(at(a.bed, xc), at(bed, xc) - 5.0f);
     EXPECT_LT(at(a.bed, xc - 2) + at(a.bed, xc + 2), at(bed, xc - 2) + at(bed, xc + 2) - 10.0f);
+}
+
+TEST(MotorGlaciar, InlandsisTallaArtesaBajoElMarConUmbralYConservaLaMeseta) {
+    // Meseta a 900 m con un valle en V que baja hacia el mar (z creciente):
+    // fondo a 40 m en la costa y +3 % tierra adentro. Más allá, mar de 200 m.
+    constexpr int kRes = 97;
+    constexpr float kCell = 80.0f;
+    constexpr int kCoastZ = 80;
+    std::vector<float> bed(static_cast<std::size_t>(kRes) * kRes);
+    for (int z = 0; z < kRes; ++z) {
+        for (int x = 0; x < kRes; ++x) {
+            float h = -200.0f;
+            if (z < kCoastZ) {
+                const float floor_m = 40.0f + 0.03f * static_cast<float>(kCoastZ - z) * kCell;
+                const float dx = std::abs(static_cast<float>(x - kRes / 2)) * kCell;
+                h = std::min(900.0f, floor_m + 0.7f * dx);
+            }
+            bed[static_cast<std::size_t>(z) * kRes + x] = h;
+        }
+    }
+    terrain::GlacialParams p;
+    p.sea_bed_m = 0.0f;
+    p.ela_m = {700.0f, 500.0f};
+    p.years_per_cycle = 20000.0f;
+    p.erosion_k = 1.6e-4f;
+    p.calving_depth_m = 60.0f;
+    p.cold_base_thickness_m = 120.0f;
+    p.warm_base_thickness_m = 420.0f;
+    p.inflow_m2_yr = 2.0e3f;
+    p.inflow_dir_x = 0.0f;
+    p.inflow_dir_z = 1.0f;
+
+    const auto a = terrain::glaciate(bed, kRes, kCell, p);
+    const auto b = terrain::glaciate(bed, kRes, kCell, p);
+    EXPECT_EQ(a.bed, b.bed);
+    const auto at = [&](const std::vector<float>& v, int x, int z) {
+        return v[static_cast<std::size_t>(z) * kRes + x];
+    };
+    const int xc = kRes / 2;
+    // El eje del valle queda bajo el nivel del mar tierra adentro: fiordo.
+    float deepest = 0.0f;
+    int deepest_z = 0;
+    for (int z = 1; z < kCoastZ; ++z) {
+        if (at(a.bed, xc, z) < deepest) {
+            deepest = at(a.bed, xc, z);
+            deepest_z = z;
+        }
+    }
+    EXPECT_LT(deepest, -60.0f);
+    // Umbral: la boca queda más somera que el interior de la artesa.
+    EXPECT_LT(deepest_z, kCoastZ - 4);
+    EXPECT_GT(at(a.bed, xc, kCoastZ - 1), deepest + 30.0f);
+    // Artesa: el rebaje alcanza los flancos (a 240 m del eje baja al menos
+    // un tercio que el eje) y ninguna pared queda más empinada que la rotura
+    // de la roca.
+    const float axis_cut = at(bed, xc, deepest_z) - at(a.bed, xc, deepest_z);
+    const float flank_cut = at(bed, xc + 3, deepest_z) - at(a.bed, xc + 3, deepest_z);
+    EXPECT_GT(flank_cut, 0.33f * axis_cut);
+    for (int x = 1; x < kRes; ++x) {
+        EXPECT_LT(std::abs(at(a.bed, x, deepest_z) - at(a.bed, x - 1, deepest_z)) / kCell, 1.5f);
+    }
+    // Base fría: la meseta lejos del valle apenas se toca.
+    EXPECT_LT(at(bed, 6, 40) - at(a.bed, 6, 40), 25.0f);
+    EXPECT_LT(at(bed, kRes - 7, 40) - at(a.bed, kRes - 7, 40), 25.0f);
 }
 
 TEST(MundoFjord, GeneraCostaGlaciarDeterministaConFiordosProfundosYCumbres) {

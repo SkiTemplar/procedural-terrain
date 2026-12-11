@@ -234,7 +234,9 @@ vec2 domain_uv() {
 // remanso enrasa con el mar y es la única superficie). El recorte se encoge
 // kSeaClipMargin para que las dos mallas solapen en vez de dejar grietas de
 // un píxel. Fuera del heightfield el CLAMP devuelve el fondo del perímetro,
-// que es abisal.
+// que en una isla es abisal. En un recorte de costa el perímetro puede ser
+// tierra o un fondo somero: más allá del borde el mar es siempre mar abierto,
+// sin orilla que rompa.
 vec3 sea_bottom() {
     vec2 uv = (v_world_pos.xz + vec2(u_domain_half)) / (2.0 * u_domain_half);
     const float kSeaClipMargin = 0.05; // m
@@ -246,7 +248,13 @@ vec3 sea_bottom() {
     if (clip > 0.5) {
         discard;
     }
-    return texture(u_seabed, clamp(uv, 0.0, 1.0)).rgb;
+    vec3 bottom = texture(u_seabed, clamp(uv, 0.0, 1.0)).rgb;
+    vec2 beyond = max(-uv, uv - 1.0);
+    const float kOpenSeaDepthM = 200.0;
+    if (max(beyond.x, beyond.y) > 0.0 && bottom.r < kOpenSeaDepthM) {
+        bottom = vec3(kOpenSeaDepthM, 0.0, u_travel_cap);
+    }
+    return bottom;
 }
 
 // Coeficientes ópticos (1/m) a ~650/550/450 nm. Absorción del agua pura

@@ -264,7 +264,7 @@ struct WorldRecipe {
             // Costa glaciar: valles en U tallados por el hielo y ahogados por
             // la transgresión postglaciar; roca cristalina sin terrazas.
             return {.has_ocean = true,
-                    .sim_margin = 0.0f,
+                    .sim_margin = 0.3f,
                     .crag_terraces = false};
         case WorldKind::Island:
             break;

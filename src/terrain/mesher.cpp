@@ -375,7 +375,10 @@ std::optional<render::Mesh> build_shore_sheet(const TerrainData& data) {
 }
 
 std::optional<render::Mesh> build_domain_plinth(const TerrainData& data) {
-    if (recipe_for(data.config.world).has_ocean) {
+    // Una isla no tiene zócalo: el mar la rodea. Un recorte de costa (océano
+    // con margen simulado) sí: la tierra llega al borde del dominio.
+    const WorldRecipe recipe = recipe_for(data.config.world);
+    if (recipe.has_ocean && recipe.sim_margin <= 0.0f) {
         return std::nullopt;
     }
     // Profundidad del zócalo bajo el punto más bajo, en fracción del lado.

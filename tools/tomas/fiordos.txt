@@ -1,7 +1,10 @@
 # Tomas de fiordos (presets/fiordos.json): nombre x z yaw pitch alt.
 # yaw 0 = +x (este), 90 = +z (sur), -90 = -z (norte).
-aerea_sur       0   5400  -90 -24 1400
-aerea_norte     0  -5400   90 -24 1400
-fiordo_central  -200  3400  -92  -8  140
-fiordo_este     2700  3300 -132 -12  220
-ras_agua        -200  2700  -92  -2   15
+# El mar abierto queda al sur; el fiordo troncal cruza la ventana de sur a norte.
+cenital            0     0   90 -85 9000
+aerea_mar        500  5400  -90 -22 1300
+aerea_interior     0 -5400   90 -24 1400
+boca             500  2700  -95  -4   60
+fiordo_medio    -100  -800  -75  -6  120
+fiordo_interior  600 -3300  100  -5   40
+meseta         -1300  -500   10 -25  150
