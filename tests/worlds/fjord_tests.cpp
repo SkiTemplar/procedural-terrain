@@ -2,9 +2,11 @@
 
 #include "terrain/generator.h"
 #include "terrain/glacial.h"
+#include "terrain/coast.h"
 #include "terrain/preset.h"
 #include "terrain/world_recipe.h"
 
+#include <glm/glm.hpp>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -159,4 +161,66 @@ TEST(MundoFjord, GeneraCostaGlaciarDeterministaConFiordosProfundosYCumbres) {
     EXPECT_GT(count(terrain::Material::Seabed), 0);
     EXPECT_GT(count(terrain::Material::Rock), 0);
     EXPECT_GT(count(terrain::Material::Snow), 0);
+}
+
+TEST(MundoFjord, ElMarAbiertoQuedaAUnLadoYElFiordoAcabaEnCabecera) {
+    const auto cfg = fjord_config(256);
+    const auto data = terrain::generate(cfg);
+    const glm::vec3 plane = terrain::open_sea_halfplane(data.height, cfg.sea_level);
+    const glm::vec2 n{plane.x, plane.y};
+    ASSERT_NEAR(glm::length(n), 1.0f, 1.0e-3f);
+
+    // El semiplano separa el contorno: tierra por debajo del corte, mar por
+    // encima. El borde de tierra adentro (el opuesto al mar) no lo cruza el
+    // fiordo: acaba antes, en su cabecera.
+    const terrain::Heightfield& hf = data.height;
+    const int res = hf.resolution();
+    int border = 0;
+    int agree = 0;
+    int inland = 0;
+    int inland_sea = 0;
+    const float inland_cut = -0.45f * hf.size();
+    const auto visit = [&](int x, int z) {
+        const float s = hf.world_x(x) * n.x + hf.world_z(z) * n.y;
+        const bool is_sea = hf.at(x, z) <= cfg.sea_level;
+        ++border;
+        agree += is_sea == (s > plane.z) ? 1 : 0;
+        if (s < inland_cut) {
+            ++inland;
+            inland_sea += is_sea ? 1 : 0;
+        }
+    };
+    for (int k = 0; k < res; ++k) {
+        visit(k, 0);
+        visit(k, res - 1);
+        visit(0, k);
+        visit(res - 1, k);
+    }
+    EXPECT_GT(agree, border * 9 / 10);
+    ASSERT_GT(inland, 0);
+    EXPECT_EQ(inland_sea, 0);
+
+    // Suelo postglaciar: la superficie que cubrió el hielo tiene edad.
+    ASSERT_FALSE(data.surface_age_yr.empty());
+    EXPECT_LT(*std::min_element(data.surface_age_yr.begin(), data.surface_age_yr.end()), 2.0e4f);
+    EXPECT_GT(std::count(data.material.begin(), data.material.end(), terrain::Material::Forest), 0);
+}
+
+TEST(SemiplanoDeMarAbierto, ApuntaAlMarYNoExisteSinCosta) {
+    // Tierra en las filas z < 20 y mar en el resto: el mar queda hacia +z.
+    terrain::Heightfield hf(64, 6400.0f);
+    for (int z = 0; z < 64; ++z) {
+        for (int x = 0; x < 64; ++x) {
+            hf.at(x, z) = z < 20 ? 100.0f : -50.0f;
+        }
+    }
+    const glm::vec3 plane = terrain::open_sea_halfplane(hf, 0.0f);
+    EXPECT_NEAR(plane.x, 0.0f, 1.0e-3f);
+    EXPECT_NEAR(plane.y, 1.0f, 1.0e-3f);
+    EXPECT_GT(plane.z, hf.world_z(19));
+    EXPECT_LT(plane.z, hf.world_z(20));
+
+    terrain::Heightfield land(16, 1600.0f);
+    std::fill(land.data().begin(), land.data().end(), 10.0f);
+    EXPECT_EQ(terrain::open_sea_halfplane(land, 0.0f), glm::vec3{0.0f});
 }

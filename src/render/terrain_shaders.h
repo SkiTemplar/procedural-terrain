@@ -821,7 +821,12 @@ void main() {
         // (difusa = altura del sol) y reflejo rasante del cielo, con la misma
         // perspectiva aérea hasta el punto de corte con el mar.
         float dist = max(u_camera_pos.y, 1.0) / max(-dir.y, 1e-4);
-        if (dot(u_horizon_ground, vec3(1.0)) > 0.0) {
+        bool plain_here = dot(u_horizon_ground, vec3(1.0)) > 0.0;
+        if (plain_here && dot(u_open_sea.xy, u_open_sea.xy) > 0.0) {
+            // Recorte de costa: llanura hacia tierra adentro, mar hacia fuera.
+            plain_here = beyond_is_land(u_camera_pos.xz + dir.xz * dist);
+        }
+        if (plain_here) {
             // Recorte de tierra firme sin mar: la llanura continúa bajo el
             // horizonte. Albedo difuso con el mismo sol y ambiente que el
             // terreno, con la perspectiva aérea hasta el punto de corte.

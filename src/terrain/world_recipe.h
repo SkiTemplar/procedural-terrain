@@ -44,6 +44,10 @@ struct SkyParams {
     // Albedo de la llanura que continúa el recorte bajo el horizonte;
     // {0, 0, 0} = océano abierto.
     std::array<float, 3> horizon_ground_rgb{0.0f, 0.0f, 0.0f};
+    // Semiplano de mar abierto de un recorte de costa (nx, nz, c): la llanura
+    // solo continúa por el lado de tierra. No es de la receta: lo mide el
+    // mundo generado (terrain::open_sea_halfplane) y lo rellena el render.
+    std::array<float, 3> open_sea{0.0f, 0.0f, 0.0f};
 };
 
 // Color del regolito de un mundo sin vida (regolith_palette.h): matiz del
@@ -105,6 +109,10 @@ inline constexpr SkyParams kDesertSky{
 };
 inline constexpr SkyParams kVolcanoSky{
     .horizon_ground_rgb = {0.26f, 0.32f, 0.22f},
+};
+// Costa glaciar: tierra adentro continúa la meseta de roca y tundra.
+inline constexpr SkyParams kFjordSky{
+    .horizon_ground_rgb = {0.33f, 0.36f, 0.33f},
 };
 inline constexpr SkyParams kJungleSky{
     .horizon_ground_rgb = {0.14f, 0.27f, 0.12f},
@@ -177,6 +185,10 @@ struct WorldRecipe {
     bool rock_slope_processes = true;
     // Ríos y lagos: sin agua superficial la hidrología queda seca.
     bool surface_water = true;
+    // Zócalo cristalino (gneis, granito): la roca desnuda no lleva estratos
+    // sedimentarios ni matiz de cota, sino el gris de la roca sana y la
+    // foliación casi vertical del basamento.
+    bool crystalline_basement = false;
     // Color de la arena seca (RGB); {0, 0, 0} = arena de playa según clima.
     std::array<float, 3> sand_rgb{0.0f, 0.0f, 0.0f};
     // Historia posterior al relieve del LEM (worlds/mars.h): impactos que
@@ -265,7 +277,9 @@ struct WorldRecipe {
             // la transgresión postglaciar; roca cristalina sin terrazas.
             return {.has_ocean = true,
                     .sim_margin = 0.3f,
-                    .crag_terraces = false};
+                    .crag_terraces = false,
+                    .crystalline_basement = true,
+                    .sky = kFjordSky};
         case WorldKind::Island:
             break;
     }

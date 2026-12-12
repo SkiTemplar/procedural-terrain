@@ -5,6 +5,8 @@
 #include "terrain/noise.h"
 #include "terrain/terrain_config.h"
 
+#include <glm/glm.hpp>
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -109,5 +111,13 @@ CliffRetreatStats erode_rocky_coast(Heightfield& hf, const Hydrology& hydro,
                                     const std::vector<float>& lithology,
                                     int litho_res, const Noise& noise,
                                     const TerrainConfig& cfg);
+
+// Recorte de costa: semiplano del mar abierto más allá del dominio, como
+// (nx, nz, c). Fuera del dominio hay mar donde nx·x + nz·z > c y la tierra
+// continúa en el resto. La normal va del centroide de la tierra al del mar y
+// el corte es el que mejor separa las celdas de tierra y de mar del contorno.
+// {0, 0, 0} si el dominio es todo tierra o todo mar. Solo tiene sentido en un
+// mundo con océano y margen simulado (una isla tiene mar en todo el contorno).
+[[nodiscard]] glm::vec3 open_sea_halfplane(const Heightfield& hf, float sea_level);
 
 } // namespace terrain

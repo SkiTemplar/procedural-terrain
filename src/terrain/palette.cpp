@@ -64,6 +64,16 @@ constexpr glm::vec3 kWeatheredScoria{0.38f, 0.34f, 0.30f};
 constexpr float kFreshLavaYr = 30.0f;
 constexpr float kWeatheredLavaYr = 20000.0f;
 constexpr float kAncientSurfaceYr = 1.0e9f;
+// Gneis del zócalo: gris de la roca sana y gris pardo de la zona de fractura.
+constexpr glm::vec3 kGneissSound{0.29f, 0.295f, 0.31f};
+constexpr glm::vec3 kGneissFractured{0.38f, 0.375f, 0.365f};
+constexpr glm::vec3 kGneissScree{0.58f, 0.585f, 0.59f}; // fractura fresca, sin pátina
+// Liquen sobre roca silícea en clima húmedo: costra gris verdosa, sin el ocre
+// de las calizas secas.
+constexpr glm::vec3 kSiliceousLichen{0.40f, 0.43f, 0.34f};
+// Regueros de escorrentía (cianobacterias) en las paredes que chorrean:
+// franjas negras verticales de ~10 m.
+constexpr float kSeepStain = 0.32f;
 // Una superficie más joven que esto no sostiene césped alpino: no hay suelo.
 constexpr float kTurfSoilLoYr = 1800.0f;
 constexpr float kTurfSoilHiYr = 7500.0f;
@@ -96,6 +106,20 @@ float strata(float y, float wx, float wz, float shore_k) {
     const float layer = 0.5f + 0.5f * std::sin(yt * 0.14f + 1.3f * std::sin(yt * 0.037f));
     const float bed = glm::smoothstep(0.35f, 0.62f, layer);
     return glm::mix(1.0f, glm::mix(0.88f, 1.08f, bed), 1.0f - shore_k);
+}
+
+// Foliación del gneis: bandas claras (cuarzo y feldespato) y oscuras (biotita
+// y anfíbol) de decenas de metros, casi verticales y con un rumbo que gira
+// por macizos (~1.5 km). En una pared se leen como franjas que bajan, no como
+// curvas de nivel.
+float gneiss_foliation(float y, float wx, float wz) {
+    const float strike =
+        6.2831853f * value_noise(wx * 0.0007f - 11.0f, wz * 0.0007f + 6.0f);
+    const float across = wx * std::cos(strike) + wz * std::sin(strike) + 0.25f * y;
+    const float fold =
+        40.0f * (value_noise(wx * 0.006f + 9.0f, wz * 0.006f - 2.0f) - 0.5f);
+    const float s = (across + fold) * 0.21f;
+    return 0.97f + 0.07f * std::sin(s) + 0.04f * std::sin(s * 2.7f + 0.9f);
 }
 
 // Tinte de suelo COHERENTE (~3.3 m): el hash por nodo con color flat pintaba
@@ -173,6 +197,8 @@ Palette::Palette(const TerrainData& data)
     // La edad de superficie también la traen mundos sin lava (la llanura
     // aluvial de la selva): la roca volcánica es solo del volcán.
     volcanic_ = data.config.world == WorldKind::Volcano && !data.surface_age_yr.empty();
+    crystalline_ = recipe_for(data.config.world).crystalline_basement;
+    scree_fresh_ = crystalline_ ? kGneissScree : kScreeFresh;
     const auto sand = recipe_for(data.config.world).sand_rgb;
     world_sand_ = {sand[0], sand[1], sand[2]};
     if (recipe_for(data.config.world).graded_rivers) {
@@ -245,6 +271,12 @@ glm::vec3 Palette::rock_base(float y, float climate, float cx, float cz) const {
     if (volcanic_) {
         return volcanic_rock(cx, cz);
     }
+    if (crystalline_) {
+        // La roca sana es gris a cualquier cota; las zonas de fractura
+        // (litología alta) meteorizan a un gris pardo más claro.
+        return glm::mix(kGneissSound, kGneissFractured,
+                        glm::smoothstep(0.15f, 0.65f, lithology_at(cx, cz)));
+    }
     const float alt_k =
         glm::clamp((y - sea_level_ - rock_low_) / rock_span_, 0.0f, 1.0f);
     // La alta no llega al gris neutro: bajo el ambiente azul del cielo un gris
@@ -268,7 +300,7 @@ glm::vec3 Palette::rock_base(float y, float climate, float cx, float cz) const {
 // formación pero más claro (fractura fresca, sin pátina ni líquenes) y sin el
 // bandeado de estratos, que en un montón de bloques no existe.
 glm::vec3 Palette::scree(float y, float climate, float cx, float cz) const {
-    return glm::mix(rock_base(y, climate, cx, cz), kScreeFresh, kScreeFreshMix)
+    return glm::mix(rock_base(y, climate, cx, cz), scree_fresh_, kScreeFreshMix)
          * kScreeBrighten;
 }
 
@@ -357,6 +389,9 @@ glm::vec3 Palette::rock(float y, float climate, float wx, float wz,
     const float shore_k =
         1.0f - glm::clamp((y - sea_level_) / kShoreRockBand, 0.0f, 1.0f);
     c = glm::mix(c, glm::vec3{0.50f, 0.475f, 0.45f}, shore_k);
+    if (crystalline_) {
+        return c * gneiss_foliation(y, wx, wz);
+    }
     // Estratos con matiz además de valor: capas ferruginosas (pardo rojizo)
     // alternan con las grises cada ~70 m de cota, con fase propia por zona
     // (~330 m) para que dos laderas lejanas no rimen.
@@ -636,7 +671,7 @@ glm::vec3 Palette::mountain_rock(glm::vec3 c, const FaceCtx& f) const {
                      * (1.0f - glm::smoothstep(tan_lim - 0.12f, tan_lim + 0.12f, r.tan_slope));
     const float talus = glm::smoothstep(0.32f, 0.55f, r.tan_slope)
                       * (1.0f - glm::smoothstep(0.80f, 1.05f, r.tan_slope)) * hollow;
-    const glm::vec3 scree_c = glm::mix(c, kScreeFresh, 0.55f) * kScreeBrighten;
+    const glm::vec3 scree_c = glm::mix(c, scree_fresh_, 0.55f) * kScreeBrighten;
     c = glm::mix(c, scree_c, pick(talus, f, 0x3Bu));
     return glm::mix(c, alpine_turf(f.y, f.sunny), pick(turf, f, 0x5Du));
 }
@@ -693,8 +728,11 @@ glm::vec3 Palette::rock_weathering(glm::vec3 c, const FaceCtx& f) const {
     const float massif = value_noise(f.cx * 0.014f + 23.0f, f.cz * 0.014f - 61.0f)
                        + 0.35f * (face_hash01(f.id * 3u + 0x51u) - 0.5f) - 0.5f;
     const float warm = glm::clamp(massif * 1.8f + 0.15f - 0.25f * alt_k, -1.0f, 1.0f);
-    c *= glm::mix(glm::vec3{0.93f, 0.98f, 1.07f}, glm::vec3{1.10f, 1.00f, 0.86f},
-                  0.5f + 0.5f * warm);
+    c *= crystalline_
+             ? glm::mix(glm::vec3{0.96f, 0.99f, 1.04f}, glm::vec3{1.05f, 1.00f, 0.94f},
+                        0.5f + 0.5f * warm)
+             : glm::mix(glm::vec3{0.93f, 0.98f, 1.07f}, glm::vec3{1.10f, 1.00f, 0.86f},
+                        0.5f + 0.5f * warm);
     const float rain = field_at(data_->precipitation, data_->precip_res, f.cx, f.cz, 1.0f);
     const float stable = glm::smoothstep(0.30f, 0.55f, f.relief.tan_slope)
                        * (1.0f - glm::smoothstep(0.95f, 1.35f, f.relief.tan_slope));
@@ -703,6 +741,12 @@ glm::vec3 Palette::rock_weathering(glm::vec3 c, const FaceCtx& f) const {
     const glm::vec3 lichen_c = glm::mix(glm::vec3{0.55f, 0.54f, 0.36f},
                                         glm::vec3{0.66f, 0.50f, 0.30f},
                                         glm::smoothstep(0.0f, 0.6f, f.sunny));
+    if (crystalline_) {
+        c = glm::mix(c, kSiliceousLichen, 0.35f * lichen);
+        const float seep = glm::smoothstep(
+            0.45f, 0.70f, value_noise(f.cx * 0.09f + 5.0f, f.cz * 0.09f - 27.0f));
+        return c * (1.0f - kSeepStain * seep * glm::smoothstep(0.8f, 1.3f, f.relief.tan_slope));
+    }
     c = glm::mix(c, lichen_c, 0.55f * lichen);
     const float stain = glm::smoothstep(0.9f, 1.4f, f.relief.tan_slope)
                       * glm::smoothstep(0.1f, -0.5f, f.sunny);
@@ -717,7 +761,10 @@ glm::vec3 Palette::rock_face(glm::vec3 c, Material m, const FaceCtx& f) const {
     const float steep = glm::smoothstep(0.25f, 0.65f, f.slope);
     c *= glm::mix(glm::vec3{0.90f, 0.89f, 0.86f}, glm::vec3{1.06f, 1.05f, 1.04f}, steep);
     // Solana cálida (pátina de óxido seca), umbría fría.
-    c *= glm::vec3{1.0f + 0.12f * f.sunny, 1.0f + 0.05f * f.sunny, 1.0f - 0.08f * f.sunny};
+    // El gneis no cría esa pátina: solo se aclara al secarse.
+    c *= crystalline_
+             ? glm::vec3{1.0f + 0.05f * f.sunny, 1.0f + 0.04f * f.sunny, 1.0f + 0.02f * f.sunny}
+             : glm::vec3{1.0f + 0.12f * f.sunny, 1.0f + 0.05f * f.sunny, 1.0f - 0.08f * f.sunny};
     if (f.mountain) {
         c = rock_weathering(c, f);
     }

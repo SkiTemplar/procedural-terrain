@@ -43,6 +43,8 @@ private:
     float snow_span_ = 1.0f; // recorrido nieve sucia → blanca pura
     float rock_low_ = 0.0f;  // arranque del gradiente de roca (sobre el mar)
     float rock_span_ = 1.0f;
+    bool crystalline_ = false; // zócalo de gneis: sin estratos sedimentarios
+    glm::vec3 scree_fresh_{0.66f, 0.64f, 0.60f}; // fractura fresca del canchal
     bool volcanic_ = false;  // el mundo trae edad de superficie (roca volcánica)
     glm::vec3 world_sand_{0.0f}; // arena seca de la receta ({0} = de playa)
     float herb_succession_frac_ = 1.0f; // etapa herbácea sobre aluvión reciente

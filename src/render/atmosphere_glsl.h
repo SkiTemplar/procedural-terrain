@@ -44,6 +44,13 @@ uniform vec3 u_ambient_sky_rgb = vec3(0.56, 0.68, 0.90);
 uniform vec3 u_ambient_ground_rgb = vec3(0.30, 0.31, 0.26);
 uniform vec3 u_sun_rgb = vec3(1.0, 0.94, 0.82);
 uniform vec3 u_horizon_ground = vec3(0.0);
+// Recorte de costa: fuera del dominio hay mar donde dot(xz, u_open_sea.xy) >
+// u_open_sea.z y tierra en el resto. xy = 0: sin distinción.
+uniform vec3 u_open_sea = vec3(0.0);
+
+bool beyond_is_land(vec2 xz) {
+    return dot(u_open_sea.xy, u_open_sea.xy) > 0.0 && dot(xz, u_open_sea.xy) < u_open_sea.z;
+}
 
 const vec3 kBetaRayleigh = vec3(5.8e-6, 13.5e-6, 33.1e-6); // 680/550/440 nm
 

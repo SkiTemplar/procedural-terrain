@@ -1,10 +1,11 @@
 # Tomas de fiordos (presets/fiordos.json): nombre x z yaw pitch alt.
 # yaw 0 = +x (este), 90 = +z (sur), -90 = -z (norte).
-# El mar abierto queda al sur; el fiordo troncal cruza la ventana de sur a norte.
+# El mar abierto queda al sur; el fiordo troncal entra hacia el norte y acaba en su cabecera.
 cenital            0     0   90 -85 9000
 aerea_mar        500  5400  -90 -22 1300
 aerea_interior     0 -5400   90 -24 1400
 boca             500  2700  -95  -4   60
 fiordo_medio    -100  -800  -75  -6  120
 fiordo_interior  600 -3300  100  -5   40
+cabecera        1000 -3600 -105  -4   30
 meseta         -1300  -500   10 -25  150

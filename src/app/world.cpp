@@ -1,6 +1,8 @@
 #include "app/world.h"
 
+#include "terrain/coast.h"
 #include "terrain/shore_waves.h"
+#include "terrain/world_recipe.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -75,6 +77,10 @@ World::World(terrain::TerrainData&& ready)
       vegetation(data, sampler),
       grass(data, sampler) {
     seabed.rebuild(data);
+    const terrain::WorldRecipe recipe = terrain::recipe_for(data.config.world);
+    if (recipe.has_ocean && recipe.sim_margin > 0.0f) {
+        open_sea = terrain::open_sea_halfplane(data.height, data.config.sea_level);
+    }
 }
 
 float World::pose_height(const CameraPose& pose) const {

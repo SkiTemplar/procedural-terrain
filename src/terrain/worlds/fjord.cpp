@@ -32,7 +32,10 @@ constexpr float kShelfDepthM = 170.0f;
 constexpr float kShelfWidthKm = 3.0f;
 constexpr int kPreGlacialLemIters = 60;
 // Cuenca de tierra adentro (m²) que drenaba hacia esta costa antes del hielo.
-constexpr double kHinterlandAreaM2 = 2.0e8;
+// Pequeña: los valles preglaciares nacen cerca del borde interior y suben
+// deprisa tierra adentro, así que el hielo solo alcanza espesor para tallar
+// bajo el mar en su tramo bajo y el fiordo acaba en una cabecera.
+constexpr double kHinterlandAreaM2 = 4.0e6;
 // Superficie paleica: meseta de poco relieve que sube suavemente tierra
 // adentro; los ríos se encajan en ella desde la costa sin llegar a consumirla.
 constexpr float kPlateauHeightM = 880.0f;
@@ -49,6 +52,19 @@ constexpr float kTrunkBand = 0.17f;
 constexpr float kBranchFreqKm = 0.190f;
 constexpr float kBranchBand = 0.12f;
 constexpr float kBranchWeight = 0.60f;
+// Surco (m) que la roca triturada de una fractura deja ya en la meseta de
+// partida; el resto del valle preglaciar lo encajan los ríos desde la costa.
+constexpr float kFractureGrooveM = 120.0f;
+// El paisaje actual es postglaciar. Donde hubo hielo, este arrasó el regolito
+// y el suelo solo ha tenido desde la deglaciación para formarse; el
+// encajamiento fluvial preglaciar que midió el LEM (transitorio y concentrado
+// en las fracturas) ya no actúa sobre unas paredes que hoy pierden material
+// por gravedad, cosa que la ecología resuelve con la pendiente. La denudación
+// va en unidades de levantamiento del LEM (1 = equilibrio).
+constexpr float kDeglaciationYr = 11000.0f;
+constexpr float kPostglacialDenudation = 0.25f;
+constexpr float kGlaciatedIceM = 5.0f;
+constexpr float kUnglaciatedAgeYr = 1.0e9f;
 
 float smooth01(float e0, float e1, float x) {
     const float t = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
@@ -136,7 +152,7 @@ MacroPriors fjord_priors(const PriorsContext& ctx) {
                 ctx.noise.fbm(glm::vec3{pw.x * 0.42f - 3.7f, 0.0f, pw.z * 0.42f + 11.9f}, 4);
             lem.initial_m[i] =
                 plateau * (kPlateauHeightM + kPlateauRiseMPerKm * std::clamp(inland_km, 0.0f, 12.0f)
-                           + kPlateauReliefM * (swell + 0.6f * (tec - 0.5f)) - 300.0f * fracture);
+                           + kPlateauReliefM * (swell + 0.6f * (tec - 0.5f)) - kFractureGrooveM * fracture);
 
             lem.fracture_k[i] = 1.0f + 4.0f * fracture;
 
@@ -209,7 +225,7 @@ MacroPriors fjord_priors(const PriorsContext& ctx) {
     gp.sea_bed_m = ctx.cfg.coast_flood_m;
     gp.ela_m = {820.0f, 580.0f, 380.0f};
     gp.years_per_cycle = 18000.0f;
-    gp.erosion_k = 1.6e-4f;
+    gp.erosion_k = 0.35e-4f;
     gp.overdeepening_ratio = 0.55f;
     gp.max_step_erosion_m = 14.0f;
     // Inlandsis que cruza la costa perpendicular al rumbo del macizo.
@@ -221,6 +237,16 @@ MacroPriors fjord_priors(const PriorsContext& ctx) {
     gp.warm_base_thickness_m = 420.0f;
 
     GlacialResult gl = glaciate(bed, res, cell, gp);
+    out.surface_age_yr.assign(n, kUnglaciatedAgeYr);
+    if (lem_stats.denudation.size() == n) {
+        for (std::size_t i = 0; i < n; ++i) {
+            if (gl.ice_max[i] >= kGlaciatedIceM) {
+                out.surface_age_yr[i] = kDeglaciationYr;
+                lem_stats.denudation[i] =
+                    std::min(lem_stats.denudation[i], kPostglacialDenudation);
+            }
+        }
+    }
     out.relief = std::move(gl.bed);
     out.relief_stats = std::move(lem_stats);
     return out;

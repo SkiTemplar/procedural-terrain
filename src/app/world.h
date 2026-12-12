@@ -62,6 +62,7 @@ struct World {
     veg::VegRenderer vegetation;
     veg::GrassField grass;
     SeabedTexture seabed;
+    glm::vec3 open_sea{0.0f}; // terrain::open_sea_halfplane
 
     explicit World(terrain::TerrainData&& ready);
 

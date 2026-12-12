@@ -11,6 +11,8 @@
 #include <iostream>
 #include <limits>
 #include <numeric>
+#include <utility>
+#include <vector>
 
 namespace terrain {
 
@@ -952,6 +954,67 @@ CliffRetreatStats erode_rocky_coast(Heightfield& hf, const Hydrology& hydro,
     report("pies de acantilado", stats.toe);
     report("pies con plataforma socavada", stats.abraded_toe);
     return stats;
+}
+
+glm::vec3 open_sea_halfplane(const Heightfield& hf, float sea) {
+    const int res = hf.resolution();
+    constexpr int kStride = 4;
+    glm::dvec2 land_sum{0.0};
+    glm::dvec2 sea_sum{0.0};
+    std::size_t land_n = 0;
+    std::size_t sea_n = 0;
+    for (int z = 0; z < res; z += kStride) {
+        for (int x = 0; x < res; x += kStride) {
+            const glm::dvec2 p{hf.world_x(x), hf.world_z(z)};
+            if (hf.at(x, z) > sea) {
+                land_sum += p;
+                ++land_n;
+            } else {
+                sea_sum += p;
+                ++sea_n;
+            }
+        }
+    }
+    if (land_n == 0 || sea_n == 0) {
+        return glm::vec3{0.0f};
+    }
+    const glm::dvec2 toward_sea = sea_sum / static_cast<double>(sea_n)
+                                - land_sum / static_cast<double>(land_n);
+    if (glm::length(toward_sea) < 1.0e-3) {
+        return glm::vec3{0.0f};
+    }
+    const glm::vec2 n{glm::normalize(toward_sea)};
+
+    // Corte: el umbral que deja más tierra del contorno por debajo y más mar
+    // por encima.
+    std::vector<std::pair<float, bool>> border; // (posición a lo largo de n, es mar)
+    border.reserve(static_cast<std::size_t>(res) * 4);
+    const auto add = [&](int x, int z) {
+        border.emplace_back(hf.world_x(x) * n.x + hf.world_z(z) * n.y, hf.at(x, z) <= sea);
+    };
+    for (int k = 0; k < res; ++k) {
+        add(k, 0);
+        add(k, res - 1);
+        add(0, k);
+        add(res - 1, k);
+    }
+    std::sort(border.begin(), border.end());
+    const auto border_sea = static_cast<long long>(
+        std::count_if(border.begin(), border.end(), [](const auto& b) { return b.second; }));
+    // Con el corte antes de la celda k aciertan la tierra de [0, k) y el mar
+    // de [k, n).
+    long long score = border_sea;
+    long long best = score;
+    float cut = border.front().first;
+    for (std::size_t k = 0; k < border.size(); ++k) {
+        score += border[k].second ? -1 : 1;
+        if (score > best) {
+            best = score;
+            cut = k + 1 < border.size() ? 0.5f * (border[k].first + border[k + 1].first)
+                                        : border[k].first;
+        }
+    }
+    return glm::vec3{n.x, n.y, cut};
 }
 
 } // namespace terrain

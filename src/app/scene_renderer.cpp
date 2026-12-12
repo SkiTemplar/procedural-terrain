@@ -75,7 +75,12 @@ glm::vec3 to_vec3(const std::array<float, 3>& v) {
 // Cielo de la receta del mundo (dispersión, disco solar, nubes de agua y luz
 // de exterior). Sin mundo cargado, el de la Tierra.
 terrain::SkyParams sky_of(const World* world) {
-    return world ? terrain::recipe_for(world->data.config.world).sky : terrain::SkyParams{};
+    if (world == nullptr) {
+        return terrain::SkyParams{};
+    }
+    terrain::SkyParams sky = terrain::recipe_for(world->data.config.world).sky;
+    sky.open_sea = {world->open_sea.x, world->open_sea.y, world->open_sea.z};
+    return sky;
 }
 
 void set_sky_uniforms(const render::Shader& shader, const terrain::SkyParams& sky,
@@ -92,6 +97,7 @@ void set_sky_uniforms(const render::Shader& shader, const terrain::SkyParams& sk
     shader.set_vec3("u_ambient_ground_rgb", to_vec3(sky.ambient_ground_rgb));
     shader.set_vec3("u_sun_rgb", to_vec3(sky.sun_rgb));
     shader.set_vec3("u_horizon_ground", to_vec3(sky.horizon_ground_rgb));
+    shader.set_vec3("u_open_sea", to_vec3(sky.open_sea));
 }
 
 void set_common_uniforms(const render::Shader& shader, const render::Camera& camera,

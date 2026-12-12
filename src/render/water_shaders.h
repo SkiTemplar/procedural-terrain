@@ -251,8 +251,13 @@ vec3 sea_bottom() {
     vec3 bottom = texture(u_seabed, clamp(uv, 0.0, 1.0)).rgb;
     vec2 beyond = max(-uv, uv - 1.0);
     const float kOpenSeaDepthM = 200.0;
-    if (max(beyond.x, beyond.y) > 0.0 && bottom.r < kOpenSeaDepthM) {
-        bottom = vec3(kOpenSeaDepthM, 0.0, u_travel_cap);
+    if (max(beyond.x, beyond.y) > 0.0) {
+        if (beyond_is_land(v_world_pos.xz)) {
+            discard; // la tierra continúa por ese borde del recorte
+        }
+        if (bottom.r < kOpenSeaDepthM) {
+            bottom = vec3(kOpenSeaDepthM, 0.0, u_travel_cap);
+        }
     }
     return bottom;
 }
