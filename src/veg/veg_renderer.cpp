@@ -960,7 +960,7 @@ void VegRenderer::bind_canopy(int unit) const {
 
 void VegRenderer::draw_cells(const render::Frustum& volume, Pass pass,
                              const glm::vec3& camera_pos, float max_distance, int lod_bias,
-                             DrawStats& stats) const {
+                             bool understory, DrawStats& stats) const {
     const glm::vec2 cam{camera_pos.x, camera_pos.z};
     // Margen de media diagonal de celda para no cortar lotes por el centro.
     const float far_cutoff = max_distance + kCellSize * 0.71f;
@@ -1025,7 +1025,7 @@ void VegRenderer::draw_cells(const render::Frustum& volume, Pass pass,
         }
         emit_batches(cell, cell.batches_far, far_lod, occludable, positions_only,
                      stats.triangles);
-        if (dist <= near_cutoff) {
+        if (understory && dist <= near_cutoff) {
             const size_t before = stats.near_triangles;
             emit_batches(cell, cell.batches_near, near_lod, occludable, positions_only,
                          stats.near_triangles);
@@ -1081,17 +1081,17 @@ void VegRenderer::emit_batches(const Cell& cell, const std::vector<Batch>& batch
 
 void VegRenderer::draw(const render::Frustum& view, const glm::vec3& camera_pos,
                        float max_distance) const {
-    draw_cells(view, Pass::Color, camera_pos, max_distance, 0, main_stats_);
+    draw_cells(view, Pass::Color, camera_pos, max_distance, 0, true, main_stats_);
 }
 
 void VegRenderer::draw_casters(const render::Frustum& light, const glm::vec3& camera_pos,
-                               float max_distance, int lod_bias) const {
+                               float max_distance, int lod_bias, bool understory) const {
     // Mismos cortes por distancia y LOD que draw(): solo proyecta lo que
     // existe en pantalla, con la misma silueta. Se recorta contra el volumen
     // del sol de la cascada (con su tramo de receptores), no contra el
     // frustum de la cámara: un árbol fuera de pantalla también sombrea lo
     // visible.
-    draw_cells(light, Pass::Shadow, camera_pos, max_distance, lod_bias, shadow_stats_);
+    draw_cells(light, Pass::Shadow, camera_pos, max_distance, lod_bias, understory, shadow_stats_);
 }
 
 } // namespace veg

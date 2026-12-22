@@ -44,6 +44,8 @@ constexpr float kVegFadeStartFrac = 0.70f;
 // Desde esta cascada la vegetación proyecta sombra con un LOD más simple que
 // el de pantalla: su texel ya mide más que el detalle que se quita.
 constexpr int kVegShadowCoarseCascade = 2;
+// Cascadas (desde la cercana) en que matas y lianas proyectan sombra.
+constexpr int kUnderstoryShadowCascades = 1;
 
 // Fracción final de cada cascada en que el shader ya mezcla con la siguiente
 // (smoothstep 0.85-1 de csm_visibility), con margen.
@@ -355,7 +357,8 @@ void SceneRenderer::render_shadows(World& world, const render::Camera& camera, f
         timer_.begin(render::GpuPass::ShadowVeg);
         world.vegetation.draw_casters(light, camera.position,
                                       state.veg_draw_distance,
-                                      i >= kVegShadowCoarseCascade ? 1 : 0);
+                                      i >= kVegShadowCoarseCascade ? 1 : 0,
+                                      i < kUnderstoryShadowCascades);
         timer_.end();
     }
     glDisable(GL_POLYGON_OFFSET_FILL);

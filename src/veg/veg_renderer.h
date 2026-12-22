@@ -45,9 +45,10 @@ public:
     // el volumen ortográfico de una cascada del sol (normalmente con
     // Frustum::with_shadow_receivers, para descartar lo que no sombrea nada
     // visible), con kShadowVegVert activo y el mismo LOD que en pantalla más
-    // `lod_bias` niveles.
+    // `lod_bias` niveles. Sin `understory`, solo árboles y rocas: la sombra de
+    // una mata o una liana mide menos que un texel de las cascadas lejanas.
     void draw_casters(const render::Frustum& light, const glm::vec3& camera_pos,
-                      float max_distance, int lod_bias = 0) const;
+                      float max_distance, int lod_bias = 0, bool understory = true) const;
 
     size_t total_instances() const { return total_instances_; }
 
@@ -128,7 +129,7 @@ private:
     void upload_canopy(const std::vector<glm::vec4>& texels, int resolution);
     enum class Pass { Color, Shadow };
     void draw_cells(const render::Frustum& volume, Pass pass, const glm::vec3& camera_pos, float max_distance, int lod_bias,
-                    DrawStats& stats) const;
+                    bool understory, DrawStats& stats) const;
     void emit_batches(const Cell& cell, const std::vector<Batch>& batches,
                       const std::array<int, kTilesPerCell>& lods, bool occludable,
                       bool positions_only, size_t& triangles) const;
