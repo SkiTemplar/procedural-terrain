@@ -200,6 +200,7 @@ const float kFacetReliefNear = 1.0;
 const float kFacetReliefFar = 0.4;
 const vec2 kFacetReliefRampM = vec2(300.0, 2500.0);
 // Asimetría del cielo hacia el lado del sol (en caras verticales).
+const float kLeafTransmission = 0.50;
 const float kSkySunSide = 0.25;
 // Luz de relleno sin atmósfera: el rebote del suelo soleado (albedo ~0.12),
 // en fracción del sol directo. En un llano abierto el suelo solo ocupa el
@@ -584,6 +585,16 @@ void main() {
     vec3 ambient = mix(0.60 * hemi * sky_ao, vec3(bounce), u_airless);
     vec3 sun_c = mix(sun_color, vec3(1.0), u_airless);
     vec3 lit = albedo * (ambient + 1.15 * diffuse * sun_c * sun_vis);
+#ifdef PT_VEG
+    // Hoja translúcida: la cara de espaldas al sol recibe lo que atraviesa la
+    // copa (una hoja transmite cerca del 20 %, sobre todo verde y amarillo).
+    // No consulta la sombra: quien la proyecta es la propia copa iluminada.
+    // Solo el follaje (verde dominante): corteza, flor y madera no.
+    float leaf = smoothstep(0.02, 0.10, (v_color.g - max(v_color.r, v_color.b))
+                                        / max(v_color.g, 1e-3));
+    lit += albedo * vec3(1.05, 1.15, 0.45) * sun_c
+         * (kLeafTransmission * leaf * max(-n_dot_l, 0.0));
+#endif
 
     // Textura procedural sutil en dos escalas (~1.5 m y ~9 m), solo en el
     // sombreado suave: con facetas el color por cara ya da la variación y el
@@ -628,7 +639,7 @@ uniform float u_veg_fade_end;
 
 out vec3 v_world_pos;
 flat out vec3 v_color;
-)glsl" PT_GLSL_UNDERSTORY_FADE R"glsl(
+)glsl" PT_GLSL_UNDERSTORY_FADE PT_GLSL_VEG_WIND R"glsl(
 
 // Sin pliegue junto a la cámara (feedback 2026-10-30): el jugador atraviesa
 // árboles y rocas sin que encojan. Desvanecido lejano por instancia (no por celda de culling): el árbol encoge
@@ -643,7 +654,8 @@ void main() {
     float c = cos(i_tint_yaw.w);
     float s = sin(i_tint_yaw.w);
     vec3 p = a_pos * (i_pos_scale.w * far_fade(i_pos_scale) * understory_fade(i_pos_scale.xyz));
-    p = vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z) + i_pos_scale.xyz;
+    p = vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
+    p += wind_sway(p, i_pos_scale.xyz) + i_pos_scale.xyz;
     v_world_pos = p;
     // Sin color suave, ladera de referencia, luz precomputada ni dosel
     // lejano: kVegFrag los toma constantes.

@@ -77,6 +77,10 @@ void Shader::set_mat4(const char* name, const glm::mat4& value) const {
                        glm::value_ptr(value));
 }
 
+void Shader::set_vec2(const char* name, const glm::vec2& value) const {
+    glUniform2fv(glGetUniformLocation(program_, name), 1, glm::value_ptr(value));
+}
+
 void Shader::set_vec3(const char* name, const glm::vec3& value) const {
     glUniform3fv(glGetUniformLocation(program_, name), 1, glm::value_ptr(value));
 }

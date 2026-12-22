@@ -80,7 +80,7 @@ private:
     render::ShadowCascades cascades_{};
 
     void render_shadows(World& world, const render::Camera& camera, float aspect,
-                        const ui::DebugState& state);
+                        const ui::DebugState& state, float time_s);
     glm::mat4 receiver_slice(const render::Camera& camera, float aspect, int cascade) const;
     void set_shadow_uniforms(const render::Shader& shader, const render::Camera& camera,
                              bool enabled) const;

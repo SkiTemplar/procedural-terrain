@@ -59,11 +59,43 @@ enum class Species : std::uint8_t {
     TropicalIpe,    // árbol en flor (guayacán, lapacho, jacarandá)
     DeadSnag,
     Boulder,
+    // Selva: estratos bajo, entre y sobre el dosel.
+    TropicalLiana,       // lianas y epífitas sobre un árbol de dosel
+    TropicalStrangler,   // higuera estranguladora
+    TropicalAcai,        // palmera multicaule de suelo encharcable
+    TropicalWalkingPalm, // palmera de raíces zancudas
+    TropicalTreefern,
+    TropicalHeliconia,
+    TropicalAroid,       // filodendros de hoja grande
+    TropicalBamboo,      // guadua de claros y orillas
+    TropicalDeadfall,    // tronco caído con musgo
+    TropicalWaterlily,   // victoria amazónica
+    // Islas atlánticas: costa, landa, sotobosque y ribera.
+    AtlanticWindpine,    // pino abanderado por el viento
+    AtlanticBeech,
+    AtlanticWillow,
+    AtlanticHazel,
+    AtlanticGorse,
+    AtlanticHeather,
+    AtlanticBracken,
+    AtlanticMarram,      // barrón de duna
+    AtlanticReed,        // carrizo y espadaña
+    AtlanticDriftwood,
+    AtlanticDeadfall,    // conífera caída
 };
-inline constexpr std::size_t kSpeciesCount = static_cast<std::size_t>(Species::Boulder) + 1;
+inline constexpr std::size_t kSpeciesCount =
+    static_cast<std::size_t>(Species::AtlanticDeadfall) + 1;
 
 // Porte: decide en qué tirada de la vegetación entra la especie.
-enum class GrowthForm : std::uint8_t { Tree, Shrub };
+enum class GrowthForm : std::uint8_t {
+    Tree,
+    Shrub,
+    Climber,  // vive sobre un árbol: comparte su posición y su escala
+    Floating, // hoja flotante sobre agua quieta
+    Emergent, // helófito: raíz en la orilla o en agua somera
+    Strand,   // playa: vegetación de duna y madera de deriva
+    Deadwood, // tronco caído
+};
 
 struct SpeciesInfo {
     std::string_view name; // nombre estable (assets/models/<name>.*)
@@ -80,11 +112,14 @@ struct Niche {
     float cold = 0.0f;        // [0,1] 0: ≥ 8 meses sobre 10 °C, 1: ninguno
     float rocky = 0.0f;       // [0,1] suelo somero y pedregoso (pendiente)
     float continental = 0.5f; // [0,1] amplitud térmica anual (5 K → 0, 30 K → 1)
+    float coast = 0.0f;       // [0,1] viento salino: cerca del mar y sin abrigo
+    float bank = 0.0f;        // [0,1] borde mismo de un río o un lago
+    float gap = 0.0f;         // [0,1] claro del dosel (luz en el suelo)
 };
 
 // Peso lineal en el nicho: base + Σ afinidad·desviación, recortado a ≥ 0. Las
 // desviaciones están centradas (cold − 0.5, continental − 0.5) salvo ribera,
-// umbría y roca, que valen 0 en el sitio medio.
+// umbría, roca, costa, orilla y claro, que valen 0 en el sitio medio.
 struct SpeciesWeight {
     Species species = Species::ConiferPine;
     float base = 0.0f;
@@ -93,6 +128,9 @@ struct SpeciesWeight {
     float cold = 0.0f;
     float rocky = 0.0f;
     float continental = 0.0f;
+    float coast = 0.0f;
+    float bank = 0.0f;
+    float gap = 0.0f;
 };
 
 struct BiomeTraits {

@@ -27,7 +27,33 @@ LOD2_BUDGET = {
     "boulder": 16,
     # El LOD1 de la losa ya tiene 16: el LOD2 baja a 12 para que salga a cuenta.
     "rock_slab": 12,
+    "tropical_liana": 48,
+    "tropical_strangler": 64,
+    "tropical_acai": 48,
+    "tropical_walking_palm": 48,
+    "tropical_treefern": 48,
+    "tropical_heliconia": 16,
+    "tropical_aroid": 16,
+    "tropical_bamboo": 48,
+    "tropical_deadfall": 24,
+    "tropical_waterlily": 16,
+    "atlantic_windpine": 48,
+    "atlantic_beech": 48,
+    "atlantic_willow": 48,
+    "atlantic_hazel": 32,
+    "atlantic_gorse": 16,
+    "atlantic_heather": 16,
+    "atlantic_bracken": 16,
+    "atlantic_marram": 16,
+    "atlantic_reed": 16,
+    "atlantic_driftwood": 16,
+    "atlantic_deadfall": 24,
 }
+
+# Especies cuyo color no separa copa y corteza (flor, hierba seca, madera
+# muerta): toda la malla cuenta como copa y el LOD2 hereda su color medio.
+WHOLE_CROWN = {"tropical_deadfall", "tropical_waterlily", "atlantic_gorse", "atlantic_heather",
+               "atlantic_marram", "atlantic_reed", "atlantic_driftwood", "atlantic_deadfall"}
 
 # Tolerancias de la verificación (relativas al LOD0 de la misma variante).
 BOUNDS_TOLERANCE = 0.05
@@ -50,6 +76,8 @@ def is_crown(species, rgb):
     árbol en flor, cuya copa es amarilla, rosa o lila (el motor la ve como
     no-follaje): ahí la copa es lo que tiene más tono que la corteza gris
     parda (rojo bastante por encima del verde, o azul por encima del verde)."""
+    if species in WHOLE_CROWN:
+        return True
     if species == "tropical_ipe":
         r, g, b = rgb[0], rgb[1], rgb[2]
         return b > g or (r > 1e-6 and (r - g) / r > 0.15)

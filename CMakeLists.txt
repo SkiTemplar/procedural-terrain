@@ -96,6 +96,7 @@ add_executable(ProceduralTerrain
         src/veg/species_registry.cpp
         src/veg/veg_renderer.cpp
         src/veg/canopy_layer.cpp
+        src/veg/shore_plants.cpp
         src/veg/grass_field.cpp
         src/player/controller.cpp
         src/ui/debug_ui.cpp
@@ -147,6 +148,7 @@ add_executable(terrain_tests
         tests/world_cache_tests.cpp
         tests/shadow_cascade_tests.cpp
         tests/canopy_tests.cpp
+        tests/shore_plants_tests.cpp
         tests/model_loader_tests.cpp
         tests/world_recipe_tests.cpp
         tests/worlds/canyon_tests.cpp
@@ -157,6 +159,7 @@ add_executable(terrain_tests
         tests/worlds/jungle_tests.cpp
         tests/worlds/fjord_tests.cpp
         src/veg/canopy_layer.cpp
+        src/veg/shore_plants.cpp
         src/veg/model_loader.cpp
         src/app/camera_path.cpp
         src/render/shadow_cascades.cpp

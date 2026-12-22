@@ -339,7 +339,8 @@ BUILDERS = {"crown": _crown, "hull": _rock_hull, "snag": _snag, "cactus": _cactu
 def build_lod2(species, mb0):
     """LOD2 de la especie a partir de su LOD0 terminado."""
     budget = spec.LOD2_BUDGET[species]
-    mb = BUILDERS[STRATEGY.get(species, "crown")](species, mb0, budget)
+    builder = kl.LOD2_BUILDERS.get(species) or BUILDERS[STRATEGY.get(species, "crown")]
+    mb = builder(species, mb0, budget)
     if mb.tri_count() > budget:
         raise RuntimeError(f"{species}: LOD2 de {mb.tri_count()} triángulos > {budget}")
     return mb

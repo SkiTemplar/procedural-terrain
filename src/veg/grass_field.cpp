@@ -126,7 +126,12 @@ void GrassField::rebuild(const glm::vec3& camera_pos) {
                 base_h += 0.10f; // pasto húmedo de ribera, algo más alto
             }
             // Bajo bosque denso hay menos hierba y más corta (sombra).
-            const float density = (m == terrain::Material::Forest) ? 0.45f : 1.0f;
+            // El bioma manda en la cubierta: un suelo de selva casi no tiene.
+            const float cover = data_->biome.size() == data_->material.size()
+                                    ? terrain::biome_traits(data_->biome[i]).grass_cover
+                                    : 1.0f;
+            const float density =
+                ((m == terrain::Material::Forest) ? 0.45f : 1.0f) * cover;
             if (m == terrain::Material::Forest) {
                 base_h *= 0.7f;
             }
@@ -150,7 +155,11 @@ void GrassField::rebuild(const glm::vec3& camera_pos) {
             const float grass_light =
                 (0.5f + 0.5f * sampler_->shadow_at(hf.world_x(x), hf.world_z(z)))
                 * (0.7f + 0.3f * sampler_->sky_ao_at(hf.world_x(x), hf.world_z(z)));
-            const int n = std::max(1, static_cast<int>(kPerCell * density));
+            const float wanted = kPerCell * density;
+            // La parte fraccionaria se sortea por celda.
+            const int n = static_cast<int>(wanted + hash01(static_cast<std::uint32_t>(x),
+                                                           static_cast<std::uint32_t>(z),
+                                                           salt + 77u));
             for (int k = 0; k < n; ++k) {
                 const auto ku = static_cast<std::uint32_t>(k);
                 const float jx = hash01(static_cast<std::uint32_t>(x),

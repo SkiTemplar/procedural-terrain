@@ -6,6 +6,7 @@
 #include "terrain/world_recipe.h"
 #include "veg/canopy_layer.h"
 #include "veg/models.h"
+#include "veg/shore_plants.h"
 #include "veg/species_registry.h"
 #include "veg/veg_lod.h"
 
@@ -30,19 +31,15 @@ constexpr float kSaplingScale = 0.3f;
 constexpr float kRegrowthStunt = 0.45f;
 constexpr float kRegrowthShrub = 0.08f;
 
-// ¿Hay lámina de agua (ríos, lagos) a kRiparianCells o menos de (x, z)?
-bool near_water(const std::vector<float>& water_level, int res, int x, int z) {
-    for (int dz = -kRiparianCells; dz <= kRiparianCells; ++dz) {
-        for (int dx = -kRiparianCells; dx <= kRiparianCells; ++dx) {
-            const int nx = std::clamp(x + dx, 0, res - 1);
-            const int nz = std::clamp(z + dz, 0, res - 1);
-            if (!std::isnan(water_level[static_cast<size_t>(nz) * res + nx])) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
+// La orilla misma: hasta donde llega la luz del cauce abierto (~14 m).
+constexpr int kBankCells = 6;
+// Lianas y epífitas: fracción de árboles de dosel que las lleva, según porte
+// (un pie joven aún no tiene de dónde colgarlas).
+constexpr float kClimberShare = 0.55f;
+constexpr float kClimberMinScale = 0.65f;
+constexpr float kClimberFullScale = 1.25f;
+// Orientación de la copa en bandera respecto al viento (± rad).
+constexpr float kFlagJitterRad = 0.25f;
 
 constexpr float kCellSize = 512.0f; // m: unidad de culling
 // Bandas de LOD por distancia 3D de la cámara a la caja de cada tesela,
@@ -328,6 +325,7 @@ struct StandSite {
     float bush_add = 0.0f;   // matorral extra (orla de claro, ecotono)
     float tuft_add = 0.0f;   // herbáceas extra en el claro
     float scale_mult = 1.0f; // achaparramiento cerca del límite del bosque
+    float gap = 0.0f;        // claro del dosel, abierto o en regeneración
 };
 
 StandSite stand_site(float wx, float wz, float fd, float slope_tan, float height_above_sea,
@@ -336,6 +334,7 @@ StandSite stand_site(float wx, float wz, float fd, float slope_tan, float height
     // El claro se reparte entre lo que sigue abierto (pradera) y lo que el
     // regenerado ya ha cerrado (pies jóvenes apretados y matorral).
     const float disturbed = terrain::stand_gap(wx, wz, fd);
+    s.gap = disturbed;
     const float gap = disturbed * (1.0f - gap_regrowth);
     const float regrowth = disturbed * gap_regrowth;
     const float steep = std::clamp((slope_tan - 0.55f) / 0.45f, 0.0f, 1.0f);
@@ -351,6 +350,33 @@ StandSite stand_site(float wx, float wz, float fd, float slope_tan, float height
     s.tuft_add = 0.10f * gap;
     s.scale_mult = (1.0f - 0.45f * ecotone) * (1.0f - kRegrowthStunt * regrowth);
     return s;
+}
+
+// La landa y el sotobosque crecen a corros de ~25 m, no salpicados: densidad
+// relativa [0.15, 1.85], media 1.
+float shrub_patch(float wx, float wz) {
+    const float n = terrain::value_noise(wx * 0.04f - 61.0f, wz * 0.04f + 19.0f);
+    return 0.15f + 1.70f * glm::smoothstep(0.30f, 0.70f, n);
+}
+
+// Lianas y epífitas del bioma sobre un árbol de fuste limpio: misma posición y
+// giro que su huésped y escala según la altura de este. No son árboles nuevos:
+// llenan el espacio entre el suelo y la copa.
+void add_climber(Placement& cell, terrain::Biome biome, terrain::Species host,
+                 const SpeciesVisual& host_look, const render::Instance& tree,
+                 float canopy_height_m, float roll) {
+    if (host != terrain::Species::TropicalCanopy && host != terrain::Species::TropicalKapok) {
+        return;
+    }
+    const auto climber = terrain::pick_species(biome, terrain::GrowthForm::Climber, {}, 0.0f);
+    const float share = kClimberShare
+                      * glm::smoothstep(kClimberMinScale, kClimberFullScale, tree.pos_scale.w);
+    if (!climber || roll >= share) {
+        return;
+    }
+    render::Instance inst = tree;
+    inst.pos_scale.w = tree.pos_scale.w * host_look.height_m / canopy_height_m;
+    cell.species[static_cast<std::size_t>(*climber)].push_back(inst);
 }
 
 } // namespace
@@ -395,6 +421,10 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
     const std::vector<float> riparian =
         has_biomes ? terrain::riparian_niche(data) : std::vector<float>{};
     const terrain::EcoClimate eco_climate = terrain::make_eco_climate(cfg);
+    const CoastNiche coast(data);
+    const float leeward_yaw = std::atan2(data.wind.y, data.wind.x);
+    const float canopy_height_m =
+        visuals[static_cast<std::size_t>(terrain::Species::TropicalCanopy)].height_m;
     for (int z = 2; z < life_rows; ++z) {
         for (int x = 2; x < res - 2; ++x) {
             const size_t i = static_cast<size_t>(z) * static_cast<size_t>(res)
@@ -481,7 +511,7 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
             if (vegetated) {
                 tree_p *= traits.tree_density;
                 tuft_p *= traits.grass_cover;
-                bush_p += traits.shrub_density;
+                bush_p += traits.shrub_density * shrub_patch(hf.world_x(x), hf.world_z(z));
             }
             // Sucesión primaria sobre aluvión reciente: la barra recién
             // depositada está desnuda, luego llega la hierba y después el
@@ -500,7 +530,7 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
             // Ribera despejada: un árbol a menos de kRiparianCells de la lámina
             // de agua tapaba con su copa (radio 3-5 m) un cauce de pocos metros
             // y el río se veía a trozos, como si fallara (Rodrigo 2026-10-30).
-            if (tree_p > 0.0f && near_water(data.hydrology.water_level, res, x, z)) {
+            if (tree_p > 0.0f && water_within(data, x, z, kRiparianCells)) {
                 tree_p = 0.0f;
             }
             const float total_p = tree_p + rock_p + tuft_p + bush_p + boulder_p + log_p;
@@ -558,8 +588,11 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
             const float clump = terrain::value_noise(wx * 0.033f + 5.0f, wz * 0.033f - 71.0f);
 
             Placement& cell = cell_of(wx, wz);
-            const terrain::Niche niche = terrain::site_niche(
+            terrain::Niche niche = terrain::site_niche(
                 data, eco_climate, x, z, riparian.empty() ? 0.0f : riparian[i]);
+            niche.coast = coast.at(wx, wz);
+            niche.gap = site.gap;
+            niche.bank = niche.riparian > 0.0f && water_within(data, x, z, kBankCells) ? 1.0f : 0.0f;
             if (roll < tree_p) {
                 // Especie por bioma y nicho (ribera, umbría, frío del piso,
                 // suelo pedregoso). La tirada va por rodales (manchas de
@@ -604,14 +637,21 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                                               terrain::canopy_variety(biome))
                                 : glm::vec3{0.85f + 0.30f * value_r};
                 const glm::vec3 t = crown * veg_light;
+                // La copa en bandera apunta a sotavento; el resto gira al azar.
+                const float heading = *species == terrain::Species::AtlanticWindpine
+                                          ? leeward_yaw + kFlagJitterRad * (yaw / 3.14159265f - 1.0f)
+                                          : yaw;
                 render::Instance inst{{wx, wy - 0.35f * scale, wz, scale},
-                                      {t.r, t.g, t.b, yaw}};
+                                      {t.r, t.g, t.b, heading}};
                 // El dosel lejano recibe el color sin la luz horneada: el
                 // terreno ya aplica la suya (sombra y AO) a la faceta.
                 if (look.crown_radius_m > 0.0f) {
                     crowns.add(wx, wz, look.crown_radius_m * scale, crown * look.foliage);
                 }
                 cell.species[static_cast<std::size_t>(*species)].push_back(inst);
+                add_climber(cell, biome, *species, look, inst, canopy_height_m,
+                            hash01(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z),
+                                   salt + 17));
             } else if (roll < tree_p + rock_p) {
                 const float scale = 0.4f + 1.8f * scale_r;
                 cell.rocks.push_back(render::Instance{{wx, wy - 0.3f * scale, wz, scale},
@@ -643,12 +683,10 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                 // Mata leñosa del bioma (salvia, sabina rastrera, sotobosque
                 // tropical) por nicho; sin especies propias, el arbusto de
                 // sotobosque genérico.
-                const auto shrub =
-                    vegetated ? terrain::pick_species(biome, terrain::GrowthForm::Shrub, niche,
-                                                      hash01(static_cast<std::uint32_t>(x),
-                                                             static_cast<std::uint32_t>(z),
-                                                             salt + 14))
-                              : std::nullopt;
+                const auto shrub = terrain::pick_species(
+                    biome, terrain::GrowthForm::Shrub, niche,
+                    hash01(static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(z),
+                           salt + 14));
                 const SpeciesVisual* look =
                     shrub ? &visuals[static_cast<std::size_t>(*shrub)] : nullptr;
                 const float scale = (0.6f + 0.9f * scale_r) * (look ? look->scale : 1.0f);
@@ -704,11 +742,32 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                     // Troncos finos (0.5-0.8×, ~0.4-0.6 m de diámetro): a 1.4×
                     // el prisma medía un metro de diámetro, desproporcionado
                     // junto a las facetas de 1.2 m del suelo cercano.
-                    const float scale = 0.5f + 0.3f * scale_r;
-                    cell.logs.push_back(render::Instance{{wx, wy - 0.12f, wz, scale},
-                                                         {tint, tint, tint, yaw}});
+                    const auto fallen =
+                        terrain::pick_species(biome, terrain::GrowthForm::Deadwood, niche, 0.0f);
+                    if (fallen) {
+                        const float size = 0.6f + 0.6f * scale_r;
+                        cell.species[static_cast<std::size_t>(*fallen)].push_back(
+                            render::Instance{{wx, wy - 0.12f, wz, size}, {tint, tint, tint, yaw}});
+                    } else {
+                        const float scale = 0.5f + 0.3f * scale_r;
+                        cell.logs.push_back(render::Instance{{wx, wy - 0.12f, wz, scale},
+                                                             {tint, tint, tint, yaw}});
+                    }
                 }
             }
+        }
+    }
+
+    // Borde del agua: agua quieta, orilla y playa.
+    for (const auto& sites : {floating_plants(data), reed_beds(data, sampler),
+                              strand_plants(data, sampler)}) {
+        for (const PlantSite& p : sites) {
+            const float light = (0.70f + 0.30f * sampler.shadow_at(p.position.x, p.position.z))
+                              * (0.75f + 0.25f * sampler.sky_ao_at(p.position.x, p.position.z));
+            const glm::vec3 t{p.value * light};
+            cell_of(p.position.x, p.position.z)
+                .species[static_cast<std::size_t>(p.species)]
+                .push_back(render::Instance{{p.position, p.scale}, {t, p.yaw}});
         }
     }
 
@@ -791,7 +850,9 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                 const std::size_t n = p.species[s].size();
                 if (sp == terrain::Species::Boulder) {
                     counts_.rocks += n;
-                } else if (terrain::species_info(sp).form == terrain::GrowthForm::Shrub) {
+                } else if (terrain::species_info(sp).form == terrain::GrowthForm::Deadwood) {
+                    counts_.logs += n;
+                } else if (terrain::species_info(sp).form != terrain::GrowthForm::Tree) {
                     counts_.bushes += n;
                 } else if (visuals[s].conifer) {
                     counts_.pines += n;

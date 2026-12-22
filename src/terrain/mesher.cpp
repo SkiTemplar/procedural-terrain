@@ -30,29 +30,6 @@ glm::vec3 material_color(Material m) {
     return {1.0f, 0.0f, 1.0f};
 }
 
-float hash01(int x, int z) {
-    std::uint32_t h = static_cast<std::uint32_t>(x) * 374761393u
-                    + static_cast<std::uint32_t>(z) * 668265263u;
-    h = (h ^ (h >> 13)) * 1274126177u;
-    return static_cast<float>(h & 0xFFFFFFu) / static_cast<float>(0x1000000u);
-}
-
-float value_noise(float x, float z) {
-    const float fx = std::floor(x);
-    const float fz = std::floor(z);
-    const int xi = static_cast<int>(fx);
-    const int zi = static_cast<int>(fz);
-    float tx = x - fx;
-    float tz = z - fz;
-    tx = tx * tx * (3.0f - 2.0f * tx);
-    tz = tz * tz * (3.0f - 2.0f * tz);
-    const float a = hash01(xi, zi);
-    const float b = hash01(xi + 1, zi);
-    const float c = hash01(xi, zi + 1);
-    const float d = hash01(xi + 1, zi + 1);
-    return glm::mix(glm::mix(a, b, tx), glm::mix(c, d, tx), tz);
-}
-
 namespace {
 
 // Pendiente máxima de la normal de lámina: por encima solo hay cascadas, que

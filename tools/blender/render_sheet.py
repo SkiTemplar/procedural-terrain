@@ -25,6 +25,9 @@ import kit_lib as kl  # noqa: E402
 ORDER = ["conifer_spruce", "conifer_pine", "broadleaf_oak", "broadleaf_birch",
          "dead_snag", "juniper", "shrub_sage", "cactus_saguaro", "palm",
          "tropical_kapok", "tropical_understory", "boulder", "rock_slab"]
+# KIT_ESPECIES="a,b" limita las láminas a esas especies (revisión de una familia).
+if os.environ.get("KIT_ESPECIES"):
+    ORDER = os.environ["KIT_ESPECIES"].split(",")
 BACKGROUND = (0.62, 0.63, 0.65)
 WIDTH_PX = 2400
 
@@ -256,7 +259,7 @@ def lods_sheet(models_dir, out_png, variant=1):
     cells = []
     tmp_dir = os.path.splitext(out_png)[0] + "_celdas"
     os.makedirs(tmp_dir, exist_ok=True)
-    for species in kl.SPECIES:
+    for species in ORDER if os.environ.get("KIT_ESPECIES") else kl.SPECIES:
         kl.reset_scene()
         objs = import_species(models_dir, species)
         names = [f"{species}_v{variant}_lod{lod}" for lod in range(kl.LODS)]

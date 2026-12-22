@@ -114,7 +114,29 @@ float understory_fade(vec3 p) {
 }
 )glsl"
 
-// Misma transformación por instancia que kVegVert (giro Y + escala + traslación).
+// Mecido por el viento, común a kVegVert y kShadowVegVert (la sombra se mueve
+// con su árbol). El fuste flecta como una ménsula (desplazamiento ∝ h² en la
+// parte baja, casi lineal arriba) con rachas que recorren el bosque; la punta
+// de ramas y hojas, lejos del eje, añade un temblor corto. `local` es el
+// vértice ya escalado y girado, relativo a la base de la planta.
+#define PT_GLSL_VEG_WIND R"glsl(
+uniform float u_time;
+uniform vec2 u_veg_wind; // dirección hacia la que sopla (unitaria; 0 = calma)
+vec3 wind_sway(vec3 local, vec3 root) {
+    float h = max(local.y, 0.0);
+    float travel = dot(root.xz, u_veg_wind);
+    float gust = 0.5 + 0.5 * sin(u_time * 0.55 - travel * 0.021 + root.z * 0.004);
+    float sway = sin(u_time * (1.9 - 0.05 * min(h, 18.0)) - travel * 0.11 + root.x * 0.37);
+    float bend = 0.0032 * h * h / (1.0 + 0.10 * h) * (0.35 + 0.65 * gust) * (0.6 + 0.6 * sway);
+    float reach = min(length(local.xz), 1.5);
+    float flutter = 0.016 * reach * min(h, 2.0) * (0.3 + 0.7 * gust)
+                  * sin(u_time * 4.3 + local.x * 1.7 + local.z * 2.3 + root.x);
+    return vec3(u_veg_wind.x * bend, flutter, u_veg_wind.y * bend);
+}
+)glsl"
+
+// Misma transformación por instancia que kVegVert (giro Y + escala + viento +
+// traslación).
 constexpr const char* kShadowVegVert = R"glsl(
 #version 460 core
 layout (location = 0) in vec3 a_pos;
@@ -124,7 +146,7 @@ uniform mat4 u_light_vp;
 uniform vec3 u_camera_pos;
 uniform float u_veg_fade_start;
 uniform float u_veg_fade_end;
-)glsl" PT_GLSL_UNDERSTORY_FADE R"glsl(
+)glsl" PT_GLSL_UNDERSTORY_FADE PT_GLSL_VEG_WIND R"glsl(
 void main() {
     float c = cos(i_tint_yaw.w);
     float s = sin(i_tint_yaw.w);
@@ -133,7 +155,8 @@ void main() {
     float fade = (1.0 - smoothstep(u_veg_fade_start, u_veg_fade_end, d))
                * understory_fade(i_pos_scale.xyz);
     vec3 p = a_pos * (i_pos_scale.w * fade);
-    p = vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z) + i_pos_scale.xyz;
+    p = vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
+    p += wind_sway(p, i_pos_scale.xyz) + i_pos_scale.xyz;
     gl_Position = u_light_vp * vec4(p, 1.0);
 }
 )glsl";
