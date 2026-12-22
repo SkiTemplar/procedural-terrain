@@ -64,6 +64,7 @@ add_library(terrain_gen STATIC
         src/terrain/floodplain.cpp
         src/terrain/worlds/fjord.cpp
         src/terrain/glacial.cpp
+        src/terrain/foredune.cpp
 )
 target_include_directories(terrain_gen PUBLIC src)
 target_link_libraries(terrain_gen PUBLIC glm::glm nlohmann_json::nlohmann_json)
@@ -153,6 +154,7 @@ add_executable(terrain_tests
         tests/shadow_cascade_tests.cpp
         tests/canopy_tests.cpp
         tests/shore_plants_tests.cpp
+        tests/foredune_tests.cpp
         tests/model_loader_tests.cpp
         tests/world_recipe_tests.cpp
         tests/fauna_tests.cpp

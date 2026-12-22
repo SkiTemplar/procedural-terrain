@@ -49,4 +49,21 @@ inline float stand_vigor(float wx, float wz) noexcept {
     return value_noise(wx * 0.009f + 71.0f, wz * 0.009f - 37.0f) - 0.5f;
 }
 
+// La landa y el sotobosque crecen a corros: densidad relativa [0.15, 1.85],
+// media 1, con manchas de ladera (~130 m) y matas dentro de ellas (~25 m). La
+// comparten la siembra y el color del suelo, así que el mosaico se sigue
+// leyendo más allá de donde se dibujan las matas.
+inline float shrub_patch(float wx, float wz) noexcept {
+    const float n = 0.58f * value_noise(wx * 0.0077f + 13.0f, wz * 0.0077f - 47.0f)
+                  + 0.42f * value_noise(wx * 0.04f - 61.0f, wz * 0.04f + 19.0f);
+    return 0.15f + 1.70f * glm::smoothstep(0.36f, 0.64f, n);
+}
+
+// Vigor del barrón [0, 1] a escala de ~20 m: dónde prende la planta que
+// levanta la duna costera (terrain/foredune.h) y dónde se siembra
+// (veg/shore_plants): los pasillos sin planta son los mismos en las dos.
+inline float marram_vigor(float wx, float wz) noexcept {
+    return glm::smoothstep(0.30f, 0.60f, value_noise(wx * 0.05f + 2.0f, wz * 0.05f - 31.0f));
+}
+
 } // namespace terrain

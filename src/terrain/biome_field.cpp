@@ -99,7 +99,8 @@ GroundLook look_sum(const GroundLook& a, const GroundLook& b) {
             a.litter + b.litter,       a.bare_soil + b.bare_soil,
             a.drought_bare + b.drought_bare, a.grass_cover + b.grass_cover,
             a.succession_yr + std::log10(std::max(b.succession_yr, 1.0f)),
-            a.gap_regrowth + b.gap_regrowth};
+            a.gap_regrowth + b.gap_regrowth,
+            a.heath_cover + b.heath_cover};
 }
 
 } // namespace
@@ -253,7 +254,8 @@ GroundLook ground_look_at(const TerrainData& data, float wx, float wz) {
     constexpr float kInv = 1.0f / 5.0f;
     return {acc.grass * kInv,     acc.floor * kInv,        acc.litter * kInv,
             acc.bare_soil * kInv, acc.drought_bare * kInv, acc.grass_cover * kInv,
-            std::pow(10.0f, acc.succession_yr * kInv), acc.gap_regrowth * kInv};
+            std::pow(10.0f, acc.succession_yr * kInv), acc.gap_regrowth * kInv,
+            acc.heath_cover * kInv};
 }
 
 BiomeReport biome_report(const TerrainData& data) {

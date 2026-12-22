@@ -1,5 +1,6 @@
 #include "veg/shore_plants.h"
 
+#include "terrain/stand.h"
 #include "terrain/value_noise.h"
 #include "terrain/world_recipe.h"
 
@@ -49,7 +50,7 @@ constexpr float kReedDensity = 0.55f;
 constexpr float kMarramLoM = 0.6f;
 constexpr float kMarramFullM = 1.4f;
 constexpr int kBackshoreCells = 12;
-constexpr float kMarramDensity = 0.30f;
+constexpr float kMarramDensity = 0.65f;
 constexpr float kDriftLoM = 0.7f;
 constexpr float kDriftHiM = 2.2f;
 constexpr float kStrandMaxTan = 0.45f;
@@ -346,10 +347,9 @@ std::vector<PlantSite> strand_plants(const terrain::TerrainData& data,
             const float h = hf.at(x, z) - data.config.sea_level;
             const float wx = hf.world_x(x) + (hash01(x, z, salt + 1) - 0.5f) * hf.cell_size();
             const float wz = hf.world_z(z) + (hash01(x, z, salt + 2) - 0.5f) * hf.cell_size();
-            const float dune = terrain::value_noise(wx * 0.05f + 2.0f, wz * 0.05f - 31.0f);
             const float marram_p = w[marram] * kMarramDensity * backshore(data, x, z)
                                  * glm::smoothstep(kMarramLoM, kMarramFullM, h)
-                                 * glm::smoothstep(0.30f, 0.60f, dune);
+                                 * terrain::marram_vigor(wx, wz);
             const float drift_p =
                 h > kDriftLoM && h < kDriftHiM ? w[drift] * std::sqrt(energy) : 0.0f;
             const float roll = hash01(x, z, salt);

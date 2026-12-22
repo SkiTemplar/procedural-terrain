@@ -52,7 +52,9 @@ terrain::TerrainConfig golden_config() {
 // Recalibrado (altura y material, iter. 10): estribaciones transversales en
 // el uplift de los flancos y orilla de limo de una sola corona junto al agua.
 // Cumbre de la seed 20260711: 1306 m.
-constexpr std::uint64_t kGoldenHeight = 0x6dcb5cb93ebbbd71ull;
+// Recalibrado (solo altura, 2026-12-22): dunas costeras sobre la trasplaya
+// (terrain/foredune.h). El material no cambia: la duna va después de clasificar.
+constexpr std::uint64_t kGoldenHeight = 0x86b77eab8a661fc3ull;
 constexpr std::uint64_t kGoldenMaterial = 0x0dee0c58d69ef6c2ull;
 
 } // namespace

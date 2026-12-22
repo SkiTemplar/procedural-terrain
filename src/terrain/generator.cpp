@@ -6,9 +6,11 @@
 #include "terrain/crop_window.h"
 #include "terrain/ecology.h"
 #include "terrain/erosion.h"
+#include "terrain/foredune.h"
 #include "terrain/lem.h"
 #include "terrain/macro_priors.h"
 #include "terrain/noise.h"
+#include "terrain/stand.h"
 #include "terrain/world_recipe.h"
 #include "terrain/worlds/mars.h"
 #include "terrain/worlds/moon.h"
@@ -1364,6 +1366,43 @@ void compute_lighting(TerrainData& data, const TerrainConfig& cfg) {
     }
 }
 
+// Relieve de la trasplaya: la arena que los materiales han puesto en la banda
+// batida, levantada por el viento (foredune.h). Va al final porque necesita
+// saber dónde hay arena y dónde vegetación; los materiales no cambian.
+void raise_foredunes(TerrainData& data) {
+    constexpr int kChannelClearCells = 5; // el cauce y su orilla quedan libres
+    const int res = data.height.resolution();
+    const std::size_t n = data.height.data().size();
+    ForeduneInput in;
+    in.sea_level = data.config.sea_level;
+    in.wind = data.wind;
+    in.sea.resize(n);
+    in.sand.resize(n);
+    in.anchor.resize(n);
+    in.keep.assign(n, 0);
+    for (std::size_t i = 0; i < n; ++i) {
+        const Material m = data.material[i];
+        in.sea[i] = data.height.data()[i] <= data.config.sea_level ? 1 : 0;
+        in.sand[i] = m == Material::Sand && data.wave_energy[i] > 0.0f ? 1 : 0;
+        in.anchor[i] = m == Material::Grass || m == Material::Forest ? 1 : 0;
+        if (std::isnan(data.hydrology.water_level[i])) {
+            continue;
+        }
+        const int cx = static_cast<int>(i % static_cast<std::size_t>(res));
+        const int cz = static_cast<int>(i / static_cast<std::size_t>(res));
+        for (int z = std::max(cz - kChannelClearCells, 0);
+             z <= std::min(cz + kChannelClearCells, res - 1); ++z) {
+            for (int x = std::max(cx - kChannelClearCells, 0);
+                 x <= std::min(cx + kChannelClearCells, res - 1); ++x) {
+                in.keep[static_cast<std::size_t>(z) * static_cast<std::size_t>(res)
+                        + static_cast<std::size_t>(x)] = 1;
+            }
+        }
+    }
+    in.vigor = marram_vigor;
+    build_foredunes(data.height, in);
+}
+
 } // namespace
 
 namespace priors {
@@ -1541,6 +1580,10 @@ TerrainData generate(const TerrainConfig& cfg,
         data.dryness.assign(precip_cells, 1.0f);
     }
     data.wave_energy = std::move(coast.wave_energy);
+    if (recipe.has_ocean && recipe.has_life) {
+        report("dunas costeras");
+        raise_foredunes(data);
+    }
 
     return data;
 }
