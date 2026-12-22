@@ -135,6 +135,7 @@ SceneRenderer::SceneRenderer()
     : terrain_shader_(render::kTerrainVert, render::kTerrainFrag),
       veg_shader_(render::kVegVert, render::kVegFrag),
       grass_shader_(render::kGrassVert, render::kGrassFrag),
+      fauna_shader_(fauna::make_shader()),
       water_shader_(render::kWaterVert, render::kWaterFrag),
       sky_shader_(render::kSkyVert, render::kSkyFrag),
       shadow_terrain_shader_(render::kShadowTerrainVert, render::kShadowFrag),
@@ -259,6 +260,15 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
         // pasada de la vegetación no la ha capturado ya.
         timer_.begin(render::GpuPass::HiZ);
         occlusion_.end_frame();
+        timer_.end();
+
+        // Fauna después de capturar la profundidad: un ave no oculta copas.
+        fauna_shader_.use();
+        set_common_uniforms(fauna_shader_, camera, aspect, state, airless, sky);
+        set_shadow_uniforms(fauna_shader_, camera, state.csm_shadows);
+        timer_.begin(render::GpuPass::Fauna);
+        world->fauna.draw(fauna_shader_, render::Frustum(camera.proj(aspect) * camera.view()),
+                          camera.position, time_s);
         timer_.end();
 
         timer_.begin(render::GpuPass::Water);

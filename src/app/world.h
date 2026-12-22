@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fauna/fauna_renderer.h"
 #include "render/mesh.h"
 #include "terrain/chunked_terrain.h"
 #include "terrain/detail.h"
@@ -61,6 +62,7 @@ struct World {
     std::optional<render::Mesh> plinth; // zócalo de los recortes sin océano
     veg::VegRenderer vegetation;
     veg::GrassField grass;
+    fauna::FaunaRenderer fauna;
     SeabedTexture seabed;
     glm::vec3 open_sea{0.0f}; // terrain::open_sea_halfplane
 
