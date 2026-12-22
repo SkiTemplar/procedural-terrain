@@ -62,6 +62,7 @@ add_library(terrain_gen STATIC
         src/terrain/worlds/jungle.cpp
         src/terrain/meander.cpp
         src/terrain/floodplain.cpp
+        src/terrain/floodplain_streams.cpp
         src/terrain/worlds/fjord.cpp
         src/terrain/glacial.cpp
 )

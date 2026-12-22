@@ -8,6 +8,7 @@
 
 #include "terrain/worlds/jungle.h"
 
+#include "terrain/floodplain_streams.h"
 #include "terrain/hydraulic_geometry.h"
 #include "terrain/lem.h"
 
@@ -88,6 +89,13 @@ constexpr float kBluffReposeTan = 0.5f;
 constexpr int kBluffIterations = 60;
 constexpr float kDisturbanceKm = 1.0f;
 constexpr float kDisturbanceYr = 60.0f;
+// Arroyos: cuenca de cabecera (fracción de la que la hidrología fina pide
+// para pintar un río: el cauce llega hecho a su nacimiento), y escalas de la
+// perturbación y de la heterogeneidad de su orilla (m).
+constexpr float kStreamHeadFraction = 0.5f;
+constexpr float kStreamDisturbance = 0.4f;
+constexpr float kStreamDisturbanceM = 150.0f;
+constexpr float kStreamHeterogeneityM = 400.0f;
 // Edad de la llanura anterior a la historia simulada y de la terraza.
 constexpr float kPreHistoryYr = 3000.0f;
 constexpr float kTerraceAgeYr = 1.0e9f;
@@ -251,6 +259,30 @@ floodplain::Result run_history(const PriorsContext& ctx, const Frame& f, const m
                                 initial_channel(ctx, f, mp.width_m), mp, hetero, disturb);
 }
 
+// Arroyos de la llanura y de la terraza: cada tramo de la red de drenaje migra
+// como el río, a su escala, y talla su lecho (terrain/floodplain_streams.h).
+std::vector<float> carve_streams(const PriorsContext& ctx, const Frame& f, float river_width_m,
+                                 const std::vector<float>& z, const JungleDrainage& drainage,
+                                 const std::vector<glm::vec2>& river_axis) {
+    const Noise& noise = ctx.noise;
+    const floodplain::Heterogeneity hetero = [&noise](glm::vec2 p) {
+        const glm::vec3 q{p.x / kStreamHeterogeneityM, 23.1f, p.y / kStreamHeterogeneityM};
+        return 1.0f + kBankHeterogeneity * noise.fbm(q, 2);
+    };
+    const meander::BankDisturbance disturb = [&noise](glm::vec2 p, float t) {
+        const glm::vec3 q{p.x / kStreamDisturbanceM, t / kDisturbanceYr,
+                          p.y / kStreamDisturbanceM};
+        return kStreamDisturbance * noise.fbm(q, 1);
+    };
+    floodplain::StreamParams sp;
+    sp.min_area_m2 = kStreamHeadFraction * ctx.cfg.river_flow_threshold
+                   * ctx.cfg.size_m * ctx.cfg.size_m / (1024.0f * 1024.0f);
+    sp.river_half_width_m = 0.5f * river_width_m;
+    return floodplain::carve_streams(f.grid, z,
+                                     {drainage.receiver, drainage.area_m2, drainage.filled_m},
+                                     river_axis, sp, hetero, disturb);
+}
+
 // Desplome del barranco: donde una celda supera el talud de reposo sobre una
 // vecina, la mitad del exceso baja a ella (conserva volumen). El cauce, las
 // barras y los diques quedan muy por debajo de ese talud y no se tocan.
@@ -318,6 +350,8 @@ JungleBuild build_jungle(const PriorsContext& ctx) {
     b.width_m = mp.width_m;
     b.history = run_history(ctx, f, mp, valley, std::move(z0));
     relax_bluffs(b.history.z, f.sres, f.grid.cell_m);
+    b.drainage = river_drainage(b.history.z, f.sres, f.grid, b.history.axis, kExteriorBasinM2);
+    b.history.z = carve_streams(ctx, f, mp.width_m, b.history.z, b.drainage, b.history.axis);
     const floodplain::Result& h = b.history;
     const std::size_t n = h.z.size();
     b.surface_age_yr.resize(n);
@@ -380,6 +414,7 @@ JungleDrainage river_drainage(const std::vector<float>& z, int sres, const flood
     out.receiver.resize(n);
     std::iota(out.receiver.begin(), out.receiver.end(), 0u);
     out.area_m2.assign(n, grid.cell_m * grid.cell_m);
+    out.filled_m = z;
     if (chain.empty()) {
         return out;
     }
@@ -412,7 +447,8 @@ JungleDrainage river_drainage(const std::vector<float>& z, int sres, const flood
                 }
                 done[j] = 1;
                 out.receiver[j] = c.i;
-                open.push({std::max(z[j], c.h), j});
+                out.filled_m[j] = std::max(z[j], c.h);
+                open.push({out.filled_m[j], j});
             }
         }
     }
