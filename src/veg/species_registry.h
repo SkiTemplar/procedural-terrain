@@ -21,6 +21,7 @@ struct SpeciesVisual {
     float crown_radius_m = 2.5f;     // radio de copa a escala 1 (dosel lejano)
     glm::vec3 foliage{0.3f, 0.5f, 0.2f}; // color medio de follaje (dosel lejano)
     float scale = 1.0f;              // escala media del individuo
+    float height_m = 1.0f;           // altura del modelo a escala 1
     bool conifer = false;            // matiz de conífera (azulado, oscuro)
     bool deciduous = false;          // vira en otoño en los rodales de poco vigor
     bool living = true;              // follaje vivo: lo tiñen el clima y el rodal

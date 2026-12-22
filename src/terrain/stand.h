@@ -12,7 +12,7 @@
 // así que los claros se concentran en bordes y zonas de estrés y casi no
 // aparecen en el bosque cerrado de fondo de valle.
 
-#include "terrain/mesher.h"
+#include "terrain/value_noise.h"
 
 #include <glm/common.hpp>
 

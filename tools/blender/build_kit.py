@@ -12,12 +12,15 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import kit_arid  # noqa: E402
+import kit_atlantic  # noqa: E402
+import kit_jungle  # noqa: E402
 import kit_lib as kl  # noqa: E402
 import kit_rocks  # noqa: E402
 import kit_trees  # noqa: E402
 import kit_tropical  # noqa: E402
 
-FAMILIES = [kit_trees.BUILDERS, kit_arid.BUILDERS, kit_tropical.BUILDERS, kit_rocks.BUILDERS]
+FAMILIES = [kit_trees.BUILDERS, kit_arid.BUILDERS, kit_tropical.BUILDERS, kit_rocks.BUILDERS,
+            kit_jungle.BUILDERS, kit_atlantic.BUILDERS]
 
 
 def main():

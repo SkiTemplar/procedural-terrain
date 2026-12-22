@@ -53,7 +53,35 @@ SPECIES = {
     "dead_snag": {"height": (4.0, 10.0), "budget": 600},
     "boulder": {"height": (0.5, 3.0), "budget": 250},
     "rock_slab": {"height": (0.2, 1.5), "budget": 250},
+    # Selva: estratos que faltaban (kit_jungle.py).
+    "tropical_liana": {"height": (16.0, 28.0), "budget": 600},
+    "tropical_strangler": {"height": (20.0, 34.0), "budget": 900},
+    "tropical_acai": {"height": (10.0, 18.0), "budget": 600},
+    "tropical_walking_palm": {"height": (10.0, 18.0), "budget": 600},
+    "tropical_treefern": {"height": (3.5, 8.0), "budget": 400},
+    "tropical_heliconia": {"height": (2.0, 4.5), "budget": 300},
+    "tropical_aroid": {"height": (0.8, 2.0), "budget": 250},
+    "tropical_bamboo": {"height": (8.0, 16.0), "budget": 600},
+    "tropical_deadfall": {"height": (1.0, 3.0), "budget": 400},
+    "tropical_waterlily": {"height": (0.15, 0.6), "budget": 300},
+    # Islas atlánticas: costa, landa, sotobosque y ribera (kit_atlantic.py).
+    "atlantic_windpine": {"height": (5.0, 11.0), "budget": 600},
+    "atlantic_beech": {"height": (14.0, 24.0), "budget": 600},
+    "atlantic_willow": {"height": (5.0, 10.0), "budget": 600},
+    "atlantic_hazel": {"height": (3.0, 6.0), "budget": 400},
+    "atlantic_gorse": {"height": (0.8, 2.0), "budget": 250},
+    "atlantic_heather": {"height": (0.3, 0.9), "budget": 200},
+    "atlantic_bracken": {"height": (0.6, 1.5), "budget": 250},
+    "atlantic_marram": {"height": (0.5, 1.2), "budget": 200},
+    "atlantic_reed": {"height": (1.2, 2.6), "budget": 250},
+    "atlantic_driftwood": {"height": (0.4, 1.5), "budget": 250},
+    "atlantic_deadfall": {"height": (0.8, 2.5), "budget": 400},
 }
+
+# Constructores de LOD2 propios de una familia (especie → función
+# (especie, malla del LOD0, presupuesto) → MeshBuilder). Los registra el módulo
+# de la familia cuando ninguna estrategia de kit_lod2 conserva su silueta.
+LOD2_BUILDERS = {}
 
 LICENSE = "CC0-1.0 (modelo original generado por script; sin fuentes externas)"
 
@@ -403,16 +431,40 @@ def reset_scene():
     bpy.context.scene.unit_settings.scale_length = 1.0
 
 
+def _split_folded(mb):
+    """Caras y colores con los cuadriláteros muy plegados ya partidos en dos
+    triángulos. Una cara lleva una sola normal: si el pliegue pasa de 90°, uno
+    de sus triángulos queda con la normal al revés. Se parte por la diagonal
+    que menos lo dobla y cada mitad recibe la suya."""
+    def normal(a, b, c):
+        return (mb.verts[b] - mb.verts[a]).cross(mb.verts[c] - mb.verts[a])
+
+    faces, colors = [], []
+    for f, color in zip(mb.faces, mb.colors):
+        pieces = [f]
+        if len(f) == 4:
+            a, b, c, d = f
+            options = [((a, b, c), (a, c, d)), ((a, b, d), (b, c, d))]
+            mean = normal(a, b, c) + normal(a, c, d)
+            if any(normal(*t).dot(mean) <= 0.0 for o in options for t in o):
+                pieces = max(options, key=lambda o: normal(*o[0]).normalized().dot(
+                    normal(*o[1]).normalized()))
+        faces += pieces
+        colors += [color] * len(pieces)
+    return faces, colors
+
+
 def to_object(mb, name):
     """Crea el objeto de Blender con color de esquina y sombreado plano."""
+    faces, colors = _split_folded(mb)
     me = bpy.data.meshes.new(name)
-    me.from_pydata([tuple(v) for v in mb.verts], [], mb.faces)
-    if me.validate(verbose=False) or len(me.polygons) != len(mb.faces):
+    me.from_pydata([tuple(v) for v in mb.verts], [], faces)
+    if me.validate(verbose=False) or len(me.polygons) != len(faces):
         raise RuntimeError(f"{name}: malla inválida tras validate()")
     attr = me.color_attributes.new("Color", "FLOAT_COLOR", "CORNER")
     flat = []
     for poly in me.polygons:
-        c = mb.colors[poly.index]
+        c = colors[poly.index]
         rgba = (min(c[0], 1.0), min(c[1], 1.0), min(c[2], 1.0), 1.0)
         flat.extend(rgba * poly.loop_total)
     attr.data.foreach_set("color", flat)

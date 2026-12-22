@@ -1,5 +1,7 @@
 #include "terrain/noise.h"
 
+#include "terrain/value_noise.h"
+
 #include <glm/common.hpp>
 
 #include <algorithm>
@@ -95,6 +97,29 @@ glm::vec3 Noise::warp(glm::vec3 p, float amplitude, float frequency) const {
     const float dx = fbm(p * frequency + glm::vec3{31.416f, 0.0f, 47.123f}, 4);
     const float dz = fbm(p * frequency + glm::vec3{-17.271f, 0.0f, 89.732f}, 4);
     return p + glm::vec3{dx, 0.0f, dz} * amplitude;
+}
+
+float hash01(int x, int z) {
+    std::uint32_t h = static_cast<std::uint32_t>(x) * 374761393u
+                    + static_cast<std::uint32_t>(z) * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return static_cast<float>(h & 0xFFFFFFu) / static_cast<float>(0x1000000u);
+}
+
+float value_noise(float x, float z) {
+    const float fx = std::floor(x);
+    const float fz = std::floor(z);
+    const int xi = static_cast<int>(fx);
+    const int zi = static_cast<int>(fz);
+    float tx = x - fx;
+    float tz = z - fz;
+    tx = tx * tx * (3.0f - 2.0f * tx);
+    tz = tz * tz * (3.0f - 2.0f * tz);
+    const float a = hash01(xi, zi);
+    const float b = hash01(xi + 1, zi);
+    const float c = hash01(xi, zi + 1);
+    const float d = hash01(xi + 1, zi + 1);
+    return glm::mix(glm::mix(a, b, tx), glm::mix(c, d, tx), tz);
 }
 
 } // namespace terrain

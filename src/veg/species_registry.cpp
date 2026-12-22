@@ -170,17 +170,90 @@ std::vector<ModelLods> load_kit_or(Species species, ModelData fallback) {
 
 SpeciesVisual conifer(Species s, ModelData model, float crown, const glm::vec3& foliage,
                       float scale) {
-    return {load_kit_or(s, std::move(model)), crown, foliage, scale, true, false, true};
+    return {.variants = load_kit_or(s, std::move(model)),
+            .crown_radius_m = crown,
+            .foliage = foliage,
+            .scale = scale,
+            .conifer = true};
 }
 
 SpeciesVisual broadleaf(Species s, ModelData model, float crown, const glm::vec3& foliage,
                         float scale, bool deciduous) {
-    return {load_kit_or(s, std::move(model)), crown, foliage, scale, false, deciduous, true};
+    return {.variants = load_kit_or(s, std::move(model)),
+            .crown_radius_m = crown,
+            .foliage = foliage,
+            .scale = scale,
+            .deciduous = deciduous};
 }
 
-} // namespace
+// Qué forma procedural sustituye a la malla del kit si falta el fichero.
+enum class Stand : std::uint8_t { Tree, Clump, Trunk };
 
-SpeciesVisual species_visual(Species species) {
+// Especies que solo necesitan datos: altura a escala 1 (la del kit se ajusta
+// a ella; los árboles van a ~0,6 de su porte real, como el resto del mundo),
+// copa y color para el dosel lejano y cómo las tiñe el clima.
+struct SpeciesRow {
+    Species species = Species::Boulder;
+    Stand stand = Stand::Clump;
+    float height_m = 1.0f;
+    float crown_radius_m = 0.0f; // 0: no cuenta en el dosel lejano
+    glm::vec3 foliage{0.3f, 0.5f, 0.2f};
+    bool conifer = false;
+    bool deciduous = false;
+    // false: el color del modelo manda (flor, hierba seca, madera) y el tinte
+    // de copa por clima no lo toca.
+    bool living = true;
+};
+
+constexpr SpeciesRow kRows[] = {
+    {Species::TropicalLiana, Stand::Clump, 12.3f, 0.0f, {0.16f, 0.34f, 0.12f}, false, false, false},
+    {Species::TropicalStrangler, Stand::Tree, 17.0f, 5.2f, {0.13f, 0.30f, 0.11f}},
+    {Species::TropicalAcai, Stand::Tree, 11.0f, 2.4f, {0.22f, 0.42f, 0.13f}},
+    {Species::TropicalWalkingPalm, Stand::Tree, 10.0f, 2.2f, {0.20f, 0.40f, 0.13f}},
+    {Species::TropicalTreefern, Stand::Clump, 4.4f, 0.0f, {0.17f, 0.42f, 0.13f}},
+    {Species::TropicalHeliconia, Stand::Clump, 2.7f, 0.0f, {0.20f, 0.45f, 0.13f}, false, false, false},
+    {Species::TropicalAroid, Stand::Clump, 1.35f, 0.0f, {0.12f, 0.34f, 0.12f}, true},
+    {Species::TropicalBamboo, Stand::Tree, 9.5f, 2.8f, {0.32f, 0.46f, 0.15f}},
+    {Species::TropicalDeadfall, Stand::Trunk, 1.4f, 0.0f, {0.25f, 0.28f, 0.14f}, false, false, false},
+    {Species::TropicalWaterlily, Stand::Clump, 0.30f, 0.0f, {0.20f, 0.42f, 0.14f}, false, false, false},
+    {Species::AtlanticWindpine, Stand::Tree, 6.2f, 2.4f, {0.17f, 0.33f, 0.17f}, true},
+    {Species::AtlanticBeech, Stand::Tree, 11.5f, 3.6f, {0.27f, 0.48f, 0.18f}, false, true},
+    {Species::AtlanticWillow, Stand::Tree, 6.0f, 2.8f, {0.34f, 0.46f, 0.26f}, false, true},
+    {Species::AtlanticHazel, Stand::Clump, 3.2f, 0.0f, {0.28f, 0.48f, 0.18f}, false, true},
+    {Species::AtlanticGorse, Stand::Clump, 1.2f, 0.0f, {0.30f, 0.38f, 0.12f}, false, false, false},
+    {Species::AtlanticHeather, Stand::Clump, 0.50f, 0.0f, {0.42f, 0.26f, 0.36f}, false, false, false},
+    {Species::AtlanticBracken, Stand::Clump, 0.95f, 0.0f, {0.28f, 0.44f, 0.16f}, false, true},
+    {Species::AtlanticMarram, Stand::Clump, 0.80f, 0.0f, {0.50f, 0.54f, 0.32f}, false, false, false},
+    {Species::AtlanticReed, Stand::Clump, 1.9f, 0.0f, {0.44f, 0.48f, 0.26f}, false, false, false},
+    {Species::AtlanticDriftwood, Stand::Trunk, 0.70f, 0.0f, {0.55f, 0.52f, 0.47f}, false, false, false},
+    {Species::AtlanticDeadfall, Stand::Trunk, 1.3f, 0.0f, {0.30f, 0.30f, 0.18f}, false, false, false},
+};
+
+ModelData stand_in(const SpeciesRow& row) {
+    ModelData base = row.stand == Stand::Tree    ? make_broadleaf()
+                   : row.stand == Stand::Trunk ? make_log()
+                                               : make_bush();
+    const float k = row.height_m / std::max(model_height(base), 1e-3f);
+    // El tronco tumbado conserva su largo; árbol y mata escalan enteros.
+    return stretched(std::move(base), row.stand == Stand::Trunk ? glm::vec3{1.0f, k, 1.0f}
+                                                                : glm::vec3{k});
+}
+
+SpeciesVisual from_row(const SpeciesRow& row) {
+    return {.variants = load_kit_or(row.species, stand_in(row)),
+            .crown_radius_m = row.crown_radius_m,
+            .foliage = row.foliage,
+            .conifer = row.conifer,
+            .deciduous = row.deciduous,
+            .living = row.living};
+}
+
+SpeciesVisual look_of(Species species) {
+    for (const SpeciesRow& row : kRows) {
+        if (row.species == species) {
+            return from_row(row);
+        }
+    }
     const glm::vec3 pine_foliage = kPineFoliage * 1.06f;
     const glm::vec3 bush_foliage = kLeafFoliage * 0.9f;
     switch (species) {
@@ -230,11 +303,12 @@ SpeciesVisual species_visual(Species species) {
                 2.1f, bush_foliage * tint, 1.0f, false);
         }
         case Species::TropicalKapok: {
+            // Emergente: asoma por encima del dosel (~15 m a escala 1).
             const glm::vec3 tint{0.75f, 0.85f, 0.75f};
             return broadleaf(
                 species,
-                make_crowned_column(0.6f, 0.45f, 9.0f, kBarkGrey, {6.5f, 3.2f, 6.5f}, tint),
-                4.5f, bush_foliage * tint, 1.0f, false);
+                make_crowned_column(0.9f, 0.6f, 18.0f, kBarkGrey, {10.0f, 4.5f, 10.0f}, tint),
+                8.0f, bush_foliage * tint, 1.0f, false);
         }
         case Species::TropicalUnderstory: {
             const glm::vec3 tint{0.7f, 0.95f, 0.7f};
@@ -264,13 +338,27 @@ SpeciesVisual species_visual(Species species) {
                            0.9f, bush_foliage * tint, 0.9f);
         }
         case Species::DeadSnag:
-            return {load_kit_or(species, make_column(0.2f, 0.12f, 6.0f, kBarkGrey)), 0.3f,
-                    kBarkGrey, 1.0f, false, false, false};
+            return {.variants = load_kit_or(species, make_column(0.2f, 0.12f, 6.0f, kBarkGrey)),
+                    .crown_radius_m = 0.3f,
+                    .foliage = kBarkGrey,
+                    .living = false};
         case Species::Boulder:
-            return {load_kit_or(species, stretched(make_rock(), {1.5f, 1.1f, 1.5f})), 0.0f,
-                    kBarkGrey, 1.0f, false, false, false};
+            return {.variants = load_kit_or(species, stretched(make_rock(), {1.5f, 1.1f, 1.5f})),
+                    .crown_radius_m = 0.0f,
+                    .foliage = kBarkGrey,
+                    .living = false};
+        default:
+            break; // con fila en kRows
     }
     return conifer(Species::ConiferPine, make_pine(), kPineCrownRadiusM, pine_foliage, 1.0f);
+}
+
+} // namespace
+
+SpeciesVisual species_visual(Species species) {
+    SpeciesVisual look = look_of(species);
+    look.height_m = model_height(look.variants.front().front());
+    return look;
 }
 
 } // namespace veg

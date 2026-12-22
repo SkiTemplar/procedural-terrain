@@ -2,6 +2,7 @@
 
 #include "render/mesh.h"
 #include "terrain/generator.h"
+#include "terrain/value_noise.h"
 
 #include <optional>
 
@@ -9,13 +10,6 @@ namespace terrain {
 
 // Color base por material (low-poly: color plano por triángulo + jitter).
 glm::vec3 material_color(Material m);
-
-// Hash determinista → [0,1): variación sutil de tono por vértice.
-float hash01(int x, int z);
-
-// Value noise sobre la retícula de hash01: determinista y compartido entre
-// niveles de LOD y la paleta (mismo mundo → mismos parches, sin popping).
-float value_noise(float x, float z);
 
 // Lámina de agua interior (lagos + ríos). std::nullopt si no hay agua.
 // Vértice: color = (n.x, desvío lateral al eje del río, n.z) de la normal

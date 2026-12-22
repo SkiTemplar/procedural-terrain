@@ -53,6 +53,14 @@ std::string indexed(const char* name, int i) {
     return std::string(name) + "[" + std::to_string(i) + "]";
 }
 
+// Viento de la vegetación: el dominante del mundo; sin él, una brisa fija.
+void set_veg_wind_uniforms(const render::Shader& shader, const World& world, float time_s) {
+    constexpr glm::vec2 kBreeze{0.8f, 0.6f};
+    const glm::vec2 wind = world.data.wind;
+    shader.set_float("u_time", time_s);
+    shader.set_vec2("u_veg_wind", glm::dot(wind, wind) > 0.0f ? glm::normalize(wind) : kBreeze);
+}
+
 void set_veg_fade_uniforms(const render::Shader& shader, const ui::DebugState& state) {
     shader.set_float("u_veg_fade_start", kVegFadeStartFrac * state.veg_draw_distance);
     shader.set_float("u_veg_fade_end", state.veg_draw_distance);
@@ -187,7 +195,7 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
         // (cobertura de copa sobre el sotobosque).
         world->vegetation.bind_canopy(PT_CANOPY_UNIT);
         if (state.csm_shadows) {
-            render_shadows(*world, camera, aspect, state);
+            render_shadows(*world, camera, aspect, state, time_s);
         }
         shadow_map_.bind_texture(PT_SHADOW_MAP_UNIT);
 
@@ -236,6 +244,7 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
         veg_shader_.set_float("u_sand_ripples", 0.0f);
         set_veg_fade_uniforms(veg_shader_, state);
         set_understory_uniforms(veg_shader_, *world);
+        set_veg_wind_uniforms(veg_shader_, *world, time_s);
         timer_.begin(render::GpuPass::Veg);
         world->vegetation.draw(render::Frustum(camera.proj(aspect) * camera.view()),
                                camera.position, state.veg_draw_distance);
@@ -290,7 +299,7 @@ glm::mat4 SceneRenderer::receiver_slice(const render::Camera& camera, float aspe
 // una ladera o un árbol fuera de pantalla también sombrea lo visible. El
 // depth clamp aplasta al plano cercano lo que quede delante (sombra correcta).
 void SceneRenderer::render_shadows(World& world, const render::Camera& camera, float aspect,
-                                   const ui::DebugState& state) {
+                                   const ui::DebugState& state, float time_s) {
     GLint prev_fbo = 0;
     GLint prev_viewport[4] = {0, 0, 0, 0};
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_fbo);
@@ -332,6 +341,7 @@ void SceneRenderer::render_shadows(World& world, const render::Camera& camera, f
         shadow_veg_shader_.set_vec3("u_camera_pos", camera.position);
         set_veg_fade_uniforms(shadow_veg_shader_, state);
         set_understory_uniforms(shadow_veg_shader_, world);
+        set_veg_wind_uniforms(shadow_veg_shader_, world, time_s);
         timer_.begin(render::GpuPass::ShadowVeg);
         world.vegetation.draw_casters(light, camera.position,
                                       state.veg_draw_distance,

@@ -58,7 +58,7 @@ float smooth01(float e0, float e1, float x) noexcept {
 }
 
 // Especies por bioma. Afinidades: ribera, umbría, frío (dentro del piso),
-// suelo pedregoso y continentalidad. Ejemplos: el abeto/pícea domina la
+// suelo pedregoso, continentalidad, costa ventosa, orilla y claro. Ejemplos: el abeto/pícea domina la
 // taiga continental y la umbría; el pino silvestre, la oceánica y la solana;
 // el roble, el piso cálido del bosque templado; el álamo y el sauce, la
 // ribera de cualquier clima seco.
@@ -67,19 +67,43 @@ constexpr SpeciesWeight kTundraSpecies[] = {
     {S::ConiferPine, 0.4f, 0.0f, -0.2f, 0.0f, 0.0f, -0.8f},
     {S::BroadleafBirch, 0.3f, 0.4f, 0.0f, 0.0f, 0.0f, 0.0f},
     {S::DeadSnag, 0.05f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {S::AtlanticHeather, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, -0.8f},
+    {S::AtlanticReed, 1.0f},
 };
 constexpr SpeciesWeight kBorealSpecies[] = {
     {S::ConiferPine, 0.6f, 0.0f, -0.3f, 0.0f, 0.2f, -0.6f},
     {S::ConiferSpruce, 0.35f, 0.0f, 0.4f, 0.0f, 0.0f, 1.2f},
     {S::BroadleafBirch, 0.15f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f},
     {S::DeadSnag, 0.02f, 0.0f, 0.0f, 0.06f, 0.0f, 0.0f},
+    {S::AtlanticWindpine, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 2.5f},
+    {S::AtlanticHeather, 0.7f, 0.0f, -0.2f, 0.3f, 0.3f, -1.0f, 0.6f, 0.0f, 0.5f},
+    {S::AtlanticBracken, 0.5f, 0.0f, 0.2f, -0.5f, -0.3f, -0.5f},
+    {S::AtlanticGorse, 0.1f, 0.0f, -0.1f, -0.4f, 0.0f, -0.4f, 1.0f, 0.0f, 0.2f},
+    {S::AtlanticDeadfall, 1.0f},
+    {S::AtlanticReed, 1.0f},
+    {S::AtlanticMarram, 1.0f},
+    {S::AtlanticDriftwood, 0.06f},
 };
 constexpr SpeciesWeight kTemperateSpecies[] = {
     {S::BroadleafOak, 0.75f, 0.0f, -0.1f, -0.6f, 0.0f, 0.0f},
     {S::ConiferPine, 0.25f, 0.0f, -0.2f, 1.2f, 0.3f, -0.2f},
     {S::BroadleafBirch, 0.08f, 0.0f, 0.1f, 0.4f, 0.0f, 0.0f},
     {S::ConiferSpruce, 0.0f, 0.0f, 0.2f, 0.3f, 0.0f, 0.6f},
-    {S::BroadleafCottonwood, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {S::BroadleafCottonwood, 0.0f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {S::AtlanticWillow, 0.0f, 0.8f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.5f},
+    {S::AtlanticBeech, 0.40f, 0.0f, 0.4f, -0.2f, 0.0f, -0.4f, -0.6f},
+    // Costa expuesta: solo resiste el pino abanderado.
+    {S::AtlanticWindpine, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 3.0f},
+    // Sotobosque: helecho y avellano a la sombra, landa de tojo y brezo en
+    // lo abierto y en la costa.
+    {S::AtlanticBracken, 1.0f, 0.0f, 0.3f, 0.0f, -0.3f, 0.0f, -0.6f, 0.0f, -0.2f},
+    {S::AtlanticHazel, 0.35f, 0.2f, 0.1f, -0.3f, 0.0f, 0.0f, -0.4f, 0.3f},
+    {S::AtlanticGorse, 0.05f, 0.0f, -0.2f, -0.2f, 0.2f, -0.6f, 1.6f, -0.3f, 0.7f},
+    {S::AtlanticHeather, 0.05f, 0.0f, -0.1f, 0.4f, 0.4f, -0.8f, 1.0f, -0.3f, 0.6f},
+    {S::AtlanticDeadfall, 1.0f},
+    {S::AtlanticReed, 1.0f},
+    {S::AtlanticMarram, 1.0f},
+    {S::AtlanticDriftwood, 0.06f},
 };
 constexpr SpeciesWeight kSteppeSpecies[] = {
     {S::Juniper, 0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f},
@@ -95,6 +119,9 @@ constexpr SpeciesWeight kMediterraneanSpecies[] = {
     {S::BroadleafCottonwood, 0.0f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f},
     {S::ShrubSage, 1.0f, 0.0f, -0.2f, 0.0f, 0.0f, 0.0f},
     {S::TropicalUnderstory, 0.4f, 0.0f, 0.4f, 0.0f, 0.0f, 0.0f},
+    {S::AtlanticReed, 1.0f},
+    {S::AtlanticMarram, 1.0f},
+    {S::AtlanticDriftwood, 0.05f},
 };
 constexpr SpeciesWeight kWoodlandSpecies[] = {
     {S::Juniper, 1.0f, 0.0f, -0.2f, 0.0f, 0.6f, 0.0f},
@@ -125,6 +152,9 @@ constexpr SpeciesWeight kTropicalDrySpecies[] = {
     {S::Palm, 0.2f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f},
     {S::CactusSaguaro, 0.1f, 0.0f, -0.2f, 0.0f, 0.5f, 0.0f},
     {S::TropicalUnderstory, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {S::TropicalBamboo, 0.05f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.5f},
+    {S::TropicalLiana, 1.0f},
+    {S::TropicalDeadfall, 1.0f},
 };
 // Dosel de selva: lo cierran los árboles de dosel; las ceibas emergentes
 // asoman sueltas por encima y las palmas se agrupan en la ribera. Sin árboles
@@ -132,17 +162,32 @@ constexpr SpeciesWeight kTropicalDrySpecies[] = {
 // sigue en el kit.
 constexpr SpeciesWeight kRainforestSpecies[] = {
     {S::TropicalCanopy, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
-    {S::TropicalKapok, 0.3f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
-    {S::BroadleafOak, 0.35f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
-    {S::Palm, 0.25f, 1.5f, 0.0f, 0.0f, 0.0f, 0.0f},
-    {S::TropicalUnderstory, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
-    {S::TropicalFern, 3.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {S::TropicalKapok, 0.07f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {S::TropicalStrangler, 0.14f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {S::BroadleafOak, 0.20f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {S::TropicalWalkingPalm, 0.20f, 0.2f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {S::Palm, 0.15f, 0.7f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {S::TropicalAcai, 0.03f, 1.2f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.5f},
+    {S::TropicalBamboo, 0.0f, 0.1f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.8f, 0.7f},
+    // Suelo: a la sombra, aroideas y helechos; la heliconia pide la luz de
+    // un claro o de la orilla.
+    {S::TropicalUnderstory, 0.8f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {S::TropicalFern, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {S::TropicalAroid, 1.8f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -0.6f},
+    {S::TropicalTreefern, 0.35f, 0.3f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {S::TropicalHeliconia, 0.45f, 0.3f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 2.5f, 2.5f},
+    {S::TropicalLiana, 1.0f},
+    {S::TropicalDeadfall, 1.0f},
+    {S::TropicalWaterlily, 1.0f},
 };
 constexpr SpeciesWeight kWetlandSpecies[] = {
     {S::BroadleafCottonwood, 0.6f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f},
     {S::BroadleafBirch, 0.6f, 0.0f, 0.0f, 0.6f, 0.0f, 0.0f},
-    {S::Palm, 0.0f, 0.0f, 0.0f, -1.5f, 0.0f, 0.0f},
     {S::DeadSnag, 0.2f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+    {S::AtlanticWillow, 0.6f, 0.3f, 0.0f, -0.4f, 0.0f, 0.0f},
+    {S::AtlanticHeather, 0.5f, 0.0f, 0.0f, 0.6f, 0.0f, 0.0f},
+    {S::AtlanticBracken, 0.3f},
+    {S::AtlanticReed, 1.0f},
 };
 
 // Suelo de bosque y hojarasca de la isla (los de la paleta original: el clima
@@ -154,11 +199,11 @@ constexpr glm::vec3 kLeafLitter{0.36f, 0.29f, 0.19f};
 // densidad de árboles, de matas leñosas, cobertura herbácea, suelo desnudo,
 // apertura por sequía, sucesión (años), hierba, suelo bajo dosel, hojarasca.
 const std::array<BiomeTraits, kBiomeCount> kBiomes{{
-    {"tundra", {0.62f, 0.74f, 0.78f}, 0.25f, 0.5f, 0.5f, 0.0f, 0.9f, 0.0f, 0.3f, 4000.0f,
+    {"tundra", {0.62f, 0.74f, 0.78f}, 0.25f, 0.5f, 0.5f, 0.08f, 0.9f, 0.0f, 0.3f, 4000.0f,
      {0.44f, 0.59f, 0.29f}, {0.30f, 0.42f, 0.24f}, {0.40f, 0.36f, 0.26f}, kTundraSpecies},
-    {"boreal", {0.10f, 0.36f, 0.30f}, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 2500.0f,
+    {"boreal", {0.10f, 0.36f, 0.30f}, 1.0f, 1.0f, 1.0f, 0.10f, 1.0f, 0.0f, 0.0f, 2500.0f,
      kAtlanticGrass, {0.22f, 0.42f, 0.20f}, {0.33f, 0.28f, 0.20f}, kBorealSpecies},
-    {"bosque templado", {0.25f, 0.62f, 0.20f}, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+    {"bosque templado", {0.25f, 0.62f, 0.20f}, 1.0f, 1.0f, 1.0f, 0.10f, 1.0f, 0.0f, 0.0f,
      1500.0f, kAtlanticGrass, kAtlanticFloor, kLeafLitter, kTemperateSpecies},
     {"estepa", {0.86f, 0.80f, 0.45f}, 0.06f, 0.7f, 0.35f, 0.05f, 0.6f, 0.45f, 0.8f, 3000.0f,
      {0.66f, 0.60f, 0.36f}, {0.50f, 0.48f, 0.30f}, {0.45f, 0.38f, 0.26f}, kSteppeSpecies},
@@ -176,7 +221,7 @@ const std::array<BiomeTraits, kBiomeCount> kBiomes{{
     {"bosque tropical seco", {0.55f, 0.75f, 0.15f}, 0.75f, 1.0f, 0.9f, 0.05f, 0.5f, 0.10f,
      0.5f, 800.0f, {0.55f, 0.58f, 0.30f}, {0.38f, 0.42f, 0.22f}, {0.48f, 0.38f, 0.24f},
      kTropicalDrySpecies},
-    {"selva", {0.02f, 0.40f, 0.12f}, 1.0f, 1.0f, 1.3f, 0.45f, 0.4f, 0.0f, 0.1f, 80.0f,
+    {"selva", {0.02f, 0.40f, 0.12f}, 1.0f, 1.0f, 1.3f, 0.75f, 0.12f, 0.0f, 0.1f, 80.0f,
      {0.20f, 0.27f, 0.12f}, {0.17f, 0.19f, 0.10f}, {0.30f, 0.24f, 0.15f}, kRainforestSpecies},
     {"humedal", {0.30f, 0.60f, 0.85f}, 1.0f, 0.6f, 0.5f, 0.03f, 1.0f, 0.0f, 0.0f, 300.0f,
      {0.43f, 0.56f, 0.29f}, {0.32f, 0.40f, 0.22f}, {0.36f, 0.32f, 0.22f}, kWetlandSpecies},
@@ -199,6 +244,27 @@ const std::array<SpeciesInfo, kSpeciesCount> kSpecies{{
     {"tropical_ipe", GrowthForm::Tree},
     {"dead_snag", GrowthForm::Tree},
     {"boulder", GrowthForm::Shrub},
+    {"tropical_liana", GrowthForm::Climber},
+    {"tropical_strangler", GrowthForm::Tree},
+    {"tropical_acai", GrowthForm::Tree},
+    {"tropical_walking_palm", GrowthForm::Tree},
+    {"tropical_treefern", GrowthForm::Shrub},
+    {"tropical_heliconia", GrowthForm::Shrub},
+    {"tropical_aroid", GrowthForm::Shrub},
+    {"tropical_bamboo", GrowthForm::Tree},
+    {"tropical_deadfall", GrowthForm::Deadwood},
+    {"tropical_waterlily", GrowthForm::Floating},
+    {"atlantic_windpine", GrowthForm::Tree},
+    {"atlantic_beech", GrowthForm::Tree},
+    {"atlantic_willow", GrowthForm::Tree},
+    {"atlantic_hazel", GrowthForm::Shrub},
+    {"atlantic_gorse", GrowthForm::Shrub},
+    {"atlantic_heather", GrowthForm::Shrub},
+    {"atlantic_bracken", GrowthForm::Shrub},
+    {"atlantic_marram", GrowthForm::Strand},
+    {"atlantic_reed", GrowthForm::Emergent},
+    {"atlantic_driftwood", GrowthForm::Strand},
+    {"atlantic_deadfall", GrowthForm::Deadwood},
 }};
 
 Biome tropical_biome(float ai) noexcept {
@@ -317,7 +383,8 @@ std::array<float, kSpeciesCount> species_weights(Biome b, GrowthForm form,
         }
         const float v = s.base + s.riparian * niche.riparian + s.shade * niche.shade
                       + s.cold * (niche.cold - 0.5f) + s.rocky * niche.rocky
-                      + s.continental * (niche.continental - 0.5f);
+                      + s.continental * (niche.continental - 0.5f) + s.coast * niche.coast
+                      + s.bank * niche.bank + s.gap * niche.gap;
         w[static_cast<std::size_t>(s.species)] = std::max(v, 0.0f);
     }
     return w;

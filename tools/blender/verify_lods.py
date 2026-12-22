@@ -270,7 +270,8 @@ def main(argv):
         manifest = json.load(f)
     failures = 0
     lines = 0
-    for species in sorted(spec.LOD2_BUDGET):
+    only = os.environ.get("KIT_ESPECIES")
+    for species in only.split(",") if only else sorted(spec.LOD2_BUDGET):
         entry = manifest["species"].get(species)
         if entry is None or entry.get("lod2_budget") != spec.LOD2_BUDGET[species]:
             print(f"FALLO {species}: falta en el manifiesto o sin lod2_budget correcto")
