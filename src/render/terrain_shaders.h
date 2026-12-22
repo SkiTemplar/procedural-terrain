@@ -51,7 +51,7 @@ const vec2 kCanopyStackedLayers = vec2(1.0, 2.5);
 const float kUnderstoryShade = 0.5;
 
 vec4 far_canopy(vec3 p) {
-    float d = length(p.xz - u_camera_pos.xz);
+    float d = length(p - u_camera_pos); // en 3D, como far_fade de kVegVert
     float far_k = max(smoothstep(u_veg_fade_start, u_veg_fade_end, d),
                       kUnderstoryShade * smoothstep(150.0, 700.0, d));
     if (far_k <= 0.0) return vec4(0.0);
@@ -659,7 +659,7 @@ flat out vec3 v_color;
 // hacia su base en la franja en que el terreno pasa al dosel lejano, así que
 // el borde del bosque dibujado no forma cuadrados.
 float far_fade(vec4 pos_scale) {
-    float d = length(pos_scale.xz - u_camera_pos.xz);
+    float d = length(pos_scale.xyz - u_camera_pos);
     return 1.0 - smoothstep(u_veg_fade_start, u_veg_fade_end, d);
 }
 

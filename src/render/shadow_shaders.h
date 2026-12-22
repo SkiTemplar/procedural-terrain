@@ -151,7 +151,7 @@ void main() {
     float c = cos(i_tint_yaw.w);
     float s = sin(i_tint_yaw.w);
     // Mismo desvanecido lejano que kVegVert: la sombra encoge con su árbol.
-    float d = length(i_pos_scale.xz - u_camera_pos.xz);
+    float d = length(i_pos_scale.xyz - u_camera_pos);
     float fade = (1.0 - smoothstep(u_veg_fade_start, u_veg_fade_end, d))
                * understory_fade(i_pos_scale.xyz);
     vec3 p = a_pos * (i_pos_scale.w * fade);
