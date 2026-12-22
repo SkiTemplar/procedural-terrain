@@ -66,6 +66,7 @@ private:
     render::Shader terrain_shader_;
     render::Shader veg_shader_;
     render::Shader grass_shader_;
+    render::Shader fauna_shader_;
     render::Shader water_shader_;
     render::Shader sky_shader_;
     // VAO vacío para el triángulo fullscreen del cielo (core profile exige un

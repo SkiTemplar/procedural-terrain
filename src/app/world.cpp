@@ -75,7 +75,8 @@ World::World(terrain::TerrainData&& ready)
       shore_sheet(terrain::build_shore_sheet(data)),
       plinth(terrain::build_domain_plinth(data)),
       vegetation(data, sampler),
-      grass(data, sampler) {
+      grass(data, sampler),
+      fauna(data) {
     seabed.rebuild(data);
     const terrain::WorldRecipe recipe = terrain::recipe_for(data.config.world);
     if (recipe.has_ocean && recipe.sim_margin > 0.0f) {
