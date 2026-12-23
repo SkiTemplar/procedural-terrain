@@ -61,6 +61,12 @@ struct WernerParams {
     // La reptación solo actúa en pendientes tendidas: en la cara de
     // avalancha manda el flujo granular (avalancha), no la reptación.
     float creep_max_tan = 10.0f;
+    // Si está activo, el corte anterior se mide sobre la superficie suavizada
+    // (gaussiana de 2 celdas) y no entre celdas vecinas, y solo protege lo que
+    // cae a sotavento: una cara de avalancha sigue siendo empinada tras
+    // suavizar, un escalón suelto de losas en una ladera tendida no, y así
+    // repta en vez de quedar congelado.
+    bool creep_smooth_gate = false;
     float p_sand = 0.6f;    // probabilidad de depósito sobre arena
     float p_bare = 0.4f;    // probabilidad de depósito sobre roca desnuda
     float shadow_deg = 15.0f;
