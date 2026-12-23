@@ -879,7 +879,11 @@ float Palette::bed_rock_cover(Material m, const FaceCtx& f) const {
     return glm::smoothstep(kBedRockTanLo, kBedRockTanHi, f.relief.tan_slope);
 }
 
-glm::vec3 Palette::bed_face(glm::vec3 c, Material m, const FaceCtx& f) const {
+// (wx, wz) es la posición real del nodo: el calado se mide ahí. Con la del
+// serpenteo, en una pared la lámina de aguas arriba quedaba metros por encima y
+// ennegrecía roca emergida.
+glm::vec3 Palette::bed_face(glm::vec3 c, Material m, const FaceCtx& f, float wx,
+                            float wz) const {
     const float k = bed_rock_cover(m, f);
     if (k <= 0.0f) {
         return c;
@@ -887,7 +891,7 @@ glm::vec3 Palette::bed_face(glm::vec3 c, Material m, const FaceCtx& f) const {
     // rock_face con el material del lecho: la misma roca de la pared de al
     // lado, sin el césped de hombro que mountain_rock pone en las vaguadas.
     const glm::vec3 wall = rock_face(rock(f.y, 0.3f, f.cx, f.cz, f.cx, f.cz), m, f)
-                         * fresh_depth_shade(f.y, f.cx, f.cz);
+                         * fresh_depth_shade(f.y, wx, wz) * ground_tint(wx, wz);
     return glm::mix(c, wall, k);
 }
 
@@ -930,7 +934,7 @@ glm::vec3 Palette::face(glm::vec3 base, Material m, glm::vec3 n, float y, float 
     } else if (m == Material::Snow) {
         c = snow_face(c, f);
     } else if (is_fresh_bed(m)) {
-        c = bed_face(c, m, f);
+        c = bed_face(c, m, f, cx, cz);
     }
     if (f.mountain && retains_snow(m)) {
         c = glm::mix(c, snow(f.y) * snow_aspect_tint(f.sunny), pick(snow_cover(f), f, 0x17u));
@@ -1016,7 +1020,7 @@ Palette::Layers Palette::layers(Material m, float forest_density, float climate,
     } else if (under == Material::Rock || under == Material::Gravel) {
         out.base = rock_face(out.base, under, f);
     } else if (is_fresh_bed(under)) {
-        out.base = bed_face(out.base, under, f);
+        out.base = bed_face(out.base, under, f, p.x, p.z);
     }
     out.base = glm::clamp(face_variation(out.base, under, cx, cz, id), glm::vec3{0.0f},
                           glm::vec3{1.0f});

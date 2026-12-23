@@ -5,10 +5,9 @@
 // clasifica como pradera, bosque o roca, así que decidir por el material
 // dejaba césped y flores sobre un nevero continuo. Sin OpenGL.
 
-#include "render/terrain_shader_constants.h"
 #include "terrain/detail.h"
+#include "terrain/material_warp.h"
 #include "terrain/palette.h"
-#include "terrain/value_noise.h"
 
 #include <glm/glm.hpp>
 
@@ -64,7 +63,7 @@ public:
 
     // La misma cobertura sin el descarte por teselas.
     [[nodiscard]] float painted(float wx, float wz) const {
-        const glm::vec2 w = warp(wx, wz);
+        const glm::vec2 w = terrain::material_warp(wx, wz);
         const float cx = wx + w.x;
         const float cz = wz + w.y;
         return palette_.snow_on(sampler_->material_near(cx, cz),
@@ -115,18 +114,6 @@ private:
                 maybe_snow_[tile_index(x, z)] = 1;
             }
         }
-    }
-
-    // Serpenteo con el que la malla lee el material (material_warp en
-    // faceted_mesh.cpp), con sus mismas constantes compartidas.
-    [[nodiscard]] static glm::vec2 warp(float wx, float wz) {
-        const float x = wx * PT_MATERIAL_WARP_FREQ;
-        const float z = wz * PT_MATERIAL_WARP_FREQ;
-        const glm::vec2 n{terrain::value_noise(x + PT_MATERIAL_WARP_X_OFFSET_X,
-                                               z + PT_MATERIAL_WARP_X_OFFSET_Z),
-                          terrain::value_noise(x + PT_MATERIAL_WARP_Z_OFFSET_X,
-                                               z + PT_MATERIAL_WARP_Z_OFFSET_Z)};
-        return (n - 0.5f) * 2.0f * PT_MATERIAL_WARP_AMP;
     }
 
     const terrain::DetailSampler* sampler_;

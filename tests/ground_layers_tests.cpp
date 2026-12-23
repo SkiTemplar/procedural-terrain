@@ -186,10 +186,36 @@ TEST(LechoDeGarganta, LaParedMojadaEsRocaYElCauceTendidoNo) {
     const auto green = [](const glm::vec3& c) { return c.g - 0.5f * (c.r + c.b); };
     for (const Material bed : {Material::LakeBed, Material::RiverBed}) {
         // Queda el salto de valor entre caras, que es mayor en la roca.
-        EXPECT_LT(glm::length(base_of(bed, 2.5f) - base_of(Material::Rock, 2.5f)), 0.045f);
+        EXPECT_LT(glm::length(base_of(bed, 2.5f) - base_of(Material::Rock, 2.5f)), 0.03f);
         EXPECT_GT(glm::length(base_of(bed, 0.1f) - base_of(Material::Rock, 0.1f)), 0.05f);
     }
     EXPECT_LT(green(base_of(Material::LakeBed, 2.5f)), 0.02f);
+}
+
+// El calado se mide en el nodo y no donde el serpenteo lee el material: en una
+// pared, 4 m de desvío ponían la lámina 10 m por encima de la roca emergida.
+TEST(LechoDeGarganta, ElSerpenteoNoOscureceLaRocaEmergida) {
+    constexpr float kTan = 2.5f;
+    const auto base_at = [](bool wet) {
+        auto data = two_materials(terrain::WorldKind::Fjord, 0.0f, Material::RiverBed,
+                                  Material::RiverBed);
+        for (int z = 0; z < kRes; ++z) {
+            for (int x = 0; x < kRes; ++x) {
+                const float y = 200.0f + kTan * data.height.world_x(x);
+                data.height.at(x, z) = y;
+                if (wet) {
+                    data.hydrology.water_level[static_cast<std::size_t>(z) * kRes
+                                               + static_cast<std::size_t>(x)] = y;
+                }
+            }
+        }
+        const terrain::Palette palette(data);
+        const glm::vec3 n = glm::normalize(glm::vec3{-kTan, 1.0f, 0.0f});
+        return palette.layers(Material::RiverBed, 0.0f, 0.3f, n, {0.0f, 200.0f, 0.0f}, 4.0f,
+                              0.0f, 7u, kFacetM)
+            .base;
+    };
+    EXPECT_LT(glm::length(base_at(true) - base_at(false)), 0.01f);
 }
 
 // El descarte por teselas es solo una optimización: en una ladera que cruza la

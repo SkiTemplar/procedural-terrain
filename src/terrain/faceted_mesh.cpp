@@ -1,6 +1,7 @@
 #include "terrain/faceted_mesh.h"
 
 #include "render/terrain_shader_constants.h"
+#include "terrain/material_warp.h"
 #include "terrain/mesher.h"
 
 #include <glm/geometric.hpp>
@@ -21,22 +22,6 @@ constexpr float kSkirtDepth = 5.0f; // m hacia abajo para tapar grietas de LOD
 // la retícula sin crear triángulos degenerados (dos nodos vecinos nunca se
 // acercan a menos de la mitad del paso).
 constexpr float kNodeJitter = 0.25f;
-
-// Domain warp del muestreo de material (feedback 2026-07-08 "colores en
-// cuadrado"): desplaza la posición donde se lee el material unos metros según
-// un ruido suave → los bordes hierba↔roca↔arena SERPENTEAN en vez de seguir la
-// rejilla de celdas. Solo afecta al COLOR; la altura usa la posición real.
-// Las constantes viven en render/terrain_shader_constants.h: el fragment del
-// terreno replica este warp (mismo ruido) para la textura de detalle.
-glm::vec2 material_warp(float wx, float wz) {
-    const float k = PT_MATERIAL_WARP_AMP;
-    const float f = PT_MATERIAL_WARP_FREQ;
-    const float nx = value_noise(wx * f + PT_MATERIAL_WARP_X_OFFSET_X,
-                                 wz * f + PT_MATERIAL_WARP_X_OFFSET_Z) - 0.5f;
-    const float nz = value_noise(wx * f + PT_MATERIAL_WARP_Z_OFFSET_X,
-                                 wz * f + PT_MATERIAL_WARP_Z_OFFSET_Z) - 0.5f;
-    return {nx * 2.0f * k, nz * 2.0f * k};
-}
 
 // Prefiltrado de la altura en los niveles bastos (paso >= kFilterStride
 // celdas): una cresta más estrecha que la faceta (cordón de duna, arista de

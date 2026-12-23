@@ -150,7 +150,7 @@ private:
     glm::vec3 snow_face(glm::vec3 c, const FaceCtx& f) const;
     // Lecho de agua dulce: en una garganta empinada es roca lavada, no limo.
     float bed_rock_cover(Material m, const FaceCtx& f) const;
-    glm::vec3 bed_face(glm::vec3 c, Material m, const FaceCtx& f) const;
+    glm::vec3 bed_face(glm::vec3 c, Material m, const FaceCtx& f, float wx, float wz) const;
     float fresh_depth_shade(float y, float wx, float wz) const; // oscurecido por calado
     FaceCtx face_ctx(Material m, glm::vec3 n, float y, float cx, float cz,
                      std::uint32_t id, float facet_m) const;
