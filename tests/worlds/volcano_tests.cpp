@@ -3,6 +3,7 @@
 
 #include "terrain/ecology.h"
 #include "terrain/generator.h"
+#include "terrain/lithosol.h"
 #include "terrain/preset.h"
 #include "terrain/volcanism.h"
 #include "terrain/volcano_history.h"
@@ -308,6 +309,91 @@ TEST(MundoVolcano, LaLavaMasJovenNoTieneBosqueYLaViejaPuede) {
     ASSERT_GT(young, 0);
     EXPECT_EQ(young_forest, 0);
     EXPECT_GT(old_forest, 0);
+}
+
+// La cubierta de la roca volcánica sigue a la edad: nula en la lava recién
+// enfriada, pioneras dispersas en la joven y césped con matorral en la vieja.
+TEST(Litosol, LaCubiertaSigueLaSucesion) {
+    const auto cover = [](float age_yr, float tan_slope, float altitude) {
+        terrain::LithosolSite s;
+        s.age_yr = age_yr;
+        s.tan_slope = tan_slope;
+        s.altitude = altitude;
+        s.biome = terrain::Biome::Boreal;
+        return terrain::lithosol_cover(s);
+    };
+    EXPECT_FLOAT_EQ(cover(20.0f, 0.3f, -0.5f).herb, 0.0f);
+    EXPECT_FLOAT_EQ(cover(20.0f, 0.3f, -0.5f).shrub, 0.0f);
+    const auto young = cover(500.0f, 0.3f, -0.5f);
+    EXPECT_GT(young.herb, 0.03f);
+    EXPECT_LT(young.herb, 0.20f);
+    EXPECT_GT(young.shrub, 0.0f);
+    EXPECT_FLOAT_EQ(young.tree, 0.0f);
+    const auto old = cover(8447.0f, 0.65f, 0.1f); // falda de la toma suelo2
+    EXPECT_GT(old.herb, 0.7f);
+    EXPECT_GT(old.shrub, 0.7f);
+    EXPECT_FLOAT_EQ(old.tree, 0.0f); // sobre el límite del bosque
+    EXPECT_GT(cover(8447.0f, 0.4f, -0.5f).tree, 0.2f);
+    // Ni la pared retiene césped ni la línea de nieve, matorral.
+    EXPECT_LT(cover(8447.0f, 1.6f, -0.5f).herb, 0.01f);
+    EXPECT_LT(cover(8447.0f, 0.3f, 1.0f).shrub, 0.01f);
+}
+
+TEST(Litosol, LaFaldaViejaDelVolcanTieneCubiertaSobreRoca) {
+    const auto& data = volcano_world();
+    const terrain::LithosolMapper mapper(data);
+    const int res = data.height.resolution();
+    const float k = static_cast<float>(data.litho_res - 1) / static_cast<float>(res - 1);
+    double old_herb = 0.0;
+    double young_herb = 0.0;
+    int old_n = 0;
+    int young_n = 0;
+    for (int z = 0; z < res; ++z) {
+        for (int x = 0; x < res; ++x) {
+            const auto i = static_cast<std::size_t>(z * res + x);
+            const float herb = mapper.at(x, z).herb;
+            if (data.material[i] != terrain::Material::Rock) {
+                ASSERT_FLOAT_EQ(herb, 0.0f); // el resto lo siembra su material
+                continue;
+            }
+            if (data.height.at(x, z) > data.treeline_m) {
+                continue;
+            }
+            const auto mx = std::lround(static_cast<float>(x) * k);
+            const auto mz = std::lround(static_cast<float>(z) * k);
+            const float age =
+                data.surface_age_yr[static_cast<std::size_t>(mz * data.litho_res + mx)];
+            if (age > 7500.0f) {
+                old_herb += herb;
+                ++old_n;
+            } else if (age < 1000.0f) {
+                young_herb += herb;
+                ++young_n;
+            }
+        }
+    }
+    ASSERT_GT(old_n, 0);
+    ASSERT_GT(young_n, 0);
+    old_herb /= old_n;
+    young_herb /= young_n;
+    std::printf("  litosol: herbacea vieja %.2f (%d celdas), joven %.3f (%d)\n", old_herb, old_n,
+                young_herb, young_n);
+    EXPECT_GT(old_herb, 0.4);
+    EXPECT_GT(young_herb, 0.005);
+    EXPECT_LT(young_herb, 0.2);
+}
+
+// La roca de los demás mundos no es porosa: su siembra no cambia.
+TEST(Litosol, SoloElMundoVolcanCubreLaRoca) {
+    terrain::TerrainData data = volcano_world();
+    data.config.world = terrain::WorldKind::Island;
+    const terrain::LithosolMapper mapper(data);
+    for (int z = 0; z < data.height.resolution(); z += 3) {
+        for (int x = 0; x < data.height.resolution(); x += 3) {
+            const auto c = mapper.at(x, z);
+            ASSERT_EQ(c.herb + c.shrub + c.tree, 0.0f);
+        }
+    }
 }
 
 TEST(MundoVolcano, SinMarNiMarisma) {

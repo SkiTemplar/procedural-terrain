@@ -2,6 +2,7 @@
 
 #include "terrain/biome_field.h"
 #include "terrain/ecology.h"
+#include "terrain/lithosol.h"
 #include "terrain/stand.h"
 #include "terrain/world_recipe.h"
 #include "veg/canopy_layer.h"
@@ -30,6 +31,19 @@ constexpr float kSaplingScale = 0.3f;
 // esta fracción) y el matorral sube esta probabilidad por celda.
 constexpr float kRegrowthStunt = 0.45f;
 constexpr float kRegrowthShrub = 0.08f;
+// Siembra sobre roca volcánica con cubierta plena (terrain/lithosol.h): matas
+// como en la pradera, algo más de matorral (landa de suelo delgado) y árboles
+// sueltos de porte reducido.
+constexpr float kLithosolTuft = 0.24f;
+constexpr float kLithosolShrub = 0.30f;
+// El matorral de suelo delgado no llega a cerrar corros: entre ellos quedan
+// matas sueltas (peso del mosaico terrain::shrub_patch).
+constexpr float kLithosolPatchiness = 0.5f;
+// Herbácea a partir de la que la roca se comporta como prado (florece).
+constexpr float kLithosolMeadow = 0.5f;
+constexpr float kLithosolTree = 0.011f;
+constexpr float kLithosolStunt = 0.6f;
+constexpr float kLithosolShrubStunt = 0.75f;
 
 // La orilla misma: hasta donde llega la luz del cauce abierto (~14 m).
 constexpr int kBankCells = 6;
@@ -415,6 +429,7 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
         has_biomes ? terrain::riparian_niche(data) : std::vector<float>{};
     const terrain::EcoClimate eco_climate = terrain::make_eco_climate(cfg);
     const CoastNiche coast(data);
+    const terrain::LithosolMapper lithosol(data);
     const float leeward_yaw = std::atan2(data.wind.y, data.wind.x);
     const float canopy_height_m =
         visuals[static_cast<std::size_t>(terrain::Species::TropicalCanopy)].height_m;
@@ -449,6 +464,7 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
             const float fd = data.forest_density[i];
             const float canopy = std::clamp((fd - 0.12f) / 0.45f, 0.0f, 1.0f);
             StandSite site;
+            bool thin_meadow = false; // césped continuo sobre roca volcánica
             const terrain::Biome biome =
                 has_biomes ? data.biome[i] : terrain::Biome::TemperateForest;
             if (m == terrain::Material::Forest || m == terrain::Material::Grass) {
@@ -493,6 +509,18 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                     tuft_p = 0.120f;
                     bush_p = 0.006f;
                     break;
+                case terrain::Material::Rock: {
+                    const terrain::LithosolCover thin = lithosol.at(x, z);
+                    tree_p = kLithosolTree * thin.tree * terrain::biome_traits(biome).tree_density;
+                    tuft_p = kLithosolTuft * thin.herb; // ya escalada por el bioma
+                    bush_p = kLithosolShrub * thin.shrub
+                           * std::lerp(1.0f,
+                                       terrain::shrub_patch(hf.world_x(x), hf.world_z(z)),
+                                       kLithosolPatchiness);
+                    thin_meadow = thin.herb > kLithosolMeadow;
+                    site.scale_mult = kLithosolStunt;
+                    break;
+                }
                 default:
                     break;
             }
@@ -585,6 +613,9 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                 data, eco_climate, x, z, riparian.empty() ? 0.0f : riparian[i]);
             niche.coast = coast.at(wx, wz);
             niche.gap = site.gap;
+            if (m == terrain::Material::Rock) {
+                niche.rocky = 1.0f; // litosol: solo arraiga lo que tolera la piedra
+            }
             niche.bank = niche.riparian > 0.0f && water_within(data, x, z, kBankCells) ? 1.0f : 0.0f;
             if (roll < tree_p) {
                 // Especie por bioma y nicho (ribera, umbría, frío del piso,
@@ -662,7 +693,7 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                 // Herbáceas del bioma: el pasto de estepa o de sabana es pajizo.
                 t *= traits.grass_color / terrain::kAtlanticGrass;
                 const render::Instance inst{{wx, wy - 0.04f, wz, scale}, {t.r, t.g, t.b, yaw}};
-                if (flower < bloom && m == terrain::Material::Grass) {
+                if (flower < bloom && (m == terrain::Material::Grass || thin_meadow)) {
                     const auto hue = static_cast<size_t>(
                         3.0f * terrain::value_noise(wx * 0.012f + 4.0f, wz * 0.012f - 6.0f)
                         + 0.3f * flower) % 3;
@@ -682,7 +713,9 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                            salt + 14));
                 const SpeciesVisual* look =
                     shrub ? &visuals[static_cast<std::size_t>(*shrub)] : nullptr;
-                const float scale = (0.6f + 0.9f * scale_r) * (look ? look->scale : 1.0f);
+                const float stunt = m == terrain::Material::Rock ? kLithosolShrubStunt : 1.0f;
+                const float scale =
+                    (0.6f + 0.9f * scale_r) * (look ? look->scale : 1.0f) * stunt;
                 // Arbusto de sotobosque: algo más oscuro y menos amarillo que
                 // la copa frondosa (a la sombra del dosel); con el tinte de
                 // copa tal cual de cerca se leía como una bola verde lima.
