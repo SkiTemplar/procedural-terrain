@@ -52,6 +52,23 @@ constexpr int kRidgeWindow = 12;
 // nuevo (en semianchos) la barra baja hacia el lecho abandonado. La migración
 // de un registro queda siempre por debajo.
 constexpr float kPlugStart = 1.25f;
+// Desde esta fracción del semiancho el talud desplomado se redondea.
+constexpr float kLipStartR = 0.3f;
+
+// Perfil (0 en el eje, 1 en el borde) de una orilla que ya no se socava:
+// parábola con el labio redondeado, que llega a la llanura sin quiebro. El
+// redondeo se queda en el borde para no restar anchura al lago.
+float slumped_bank(float r) {
+    if (r <= kLipStartR) {
+        return r * r;
+    }
+    const float span = 1.0f - kLipStartR;
+    const float t = (r - kLipStartR) / span;
+    const float t2 = t * t;
+    const float t3 = t2 * t;
+    return (2.0f * t3 - 3.0f * t2 + 1.0f) * kLipStartR * kLipStartR
+         + (t3 - 2.0f * t2 + t) * span * 2.0f * kLipStartR + (3.0f * t2 - 2.0f * t3);
+}
 
 std::uint32_t hash_u32(std::uint32_t x) {
     x ^= x >> 16;
@@ -398,13 +415,13 @@ float Recorder::ridge_at(std::size_t i, int k) const {
 // Celda que deja de ser cauce. Junto al cauce nuevo es acreción lateral
 // (barra de punta en la orilla interior); lejos de él, un meandro cortado
 // que conserva el lecho hondo del eje: sin corriente que la socave, la orilla
-// se desploma a un talud parabólico que enlaza con la llanura. El tapón de la
+// se desploma a un talud (slumped_bank) que enlaza con la llanura. El tapón de la
 // boca va de una a otro.
 void Recorder::leave(std::size_t i, int k, float t) {
     const float bankfull = valley_.bankfull(center(i));
     const float r = std::min(last_d_[i] / half_w_, 1.0f);
     const float lake = bankfull
-                     + std::lerp(-p_.thalweg_depth_m, last_rim_[i], r * r);
+                     + std::lerp(-p_.thalweg_depth_m, last_rim_[i], slumped_bank(r));
     if (touch_rec_[i] != k) {
         z_[i] = lake;
         const bool bar_side = last_low_[i] <= -kBarSideMinBend * p_.bar_below_bankfull_m;
