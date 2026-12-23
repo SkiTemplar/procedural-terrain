@@ -39,6 +39,36 @@ TEST(OleajeCosta, CeleridadTieneLosLimitesDeAguasProfundasYSomeras) {
     EXPECT_LT(terrain::wave_celerity(1.0f, kPeriod), terrain::wave_celerity(4.0f, kPeriod));
 }
 
+TEST(OleajeCosta, ElFondoCoincideConElTerrenoEnElCentroDeCadaTexel) {
+    // Pared de 45-55 grados en las dos direcciones: el shader lee el texel i en
+    // u = (i + 0.5) / res, y un desfase de una celda ya son metros de cota (la
+    // lámina de lavado trepaba por la pared del fiordo como un zócalo blanco).
+    constexpr int kSrcRes = 257;
+    constexpr int kTexRes = 128;
+    constexpr float kSizeM = 640.0f;
+    terrain::TerrainData data;
+    data.height = terrain::Heightfield(kSrcRes, kSizeM);
+    data.config.sea_level = 0.0f;
+    const auto wall = [](float x, float z) { return 1.0f * x - 0.7f * z + 3.0f; };
+    for (int z = 0; z < kSrcRes; ++z) {
+        for (int x = 0; x < kSrcRes; ++x) {
+            data.height.data()[static_cast<std::size_t>(z) * kSrcRes + x] =
+                wall(data.height.world_x(x), data.height.world_z(z));
+        }
+    }
+    const terrain::SeabedField field = terrain::compute_seabed_field(data, kTexRes);
+    float worst = 0.0f;
+    for (int z = 0; z < kTexRes; ++z) {
+        for (int x = 0; x < kTexRes; ++x) {
+            const float wx = ((static_cast<float>(x) + 0.5f) / kTexRes - 0.5f) * kSizeM;
+            const float wz = ((static_cast<float>(z) + 0.5f) / kTexRes - 0.5f) * kSizeM;
+            const float depth = field.depth_m[static_cast<std::size_t>(z) * kTexRes + x];
+            worst = std::max(worst, std::abs(-depth - wall(wx, wz)));
+        }
+    }
+    EXPECT_LT(worst, 0.01f) << "cota de la textura desplazada respecto al relieve";
+}
+
 TEST(OleajeCosta, TiempoDeViajeEnPlayaPlanaSigueLaIntegralDeLaCeleridad) {
     // Playa recta: tierra en x < 20, fondo con pendiente 1:30 mar adentro.
     constexpr int kRes = 128;

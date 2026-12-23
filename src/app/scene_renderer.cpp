@@ -492,6 +492,8 @@ void SceneRenderer::draw_water(World& world, const render::Camera& camera,
     water_shader_.set_int("u_seabed", 0);
     set_land_uniforms(water_shader_, world.data);
     water_shader_.set_int("u_sea_clip", 1);
+    // Copas de la ribera que refleja el agua interior.
+    world.vegetation.bind_canopy(PT_CANOPY_UNIT);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, world.seabed.clip_id);
     glActiveTexture(GL_TEXTURE0);

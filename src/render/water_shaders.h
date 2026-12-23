@@ -98,6 +98,7 @@ uniform vec3 u_camera_pos;
 uniform int u_is_sea;        // 1 = plano del mar, 0 = malla de ríos/lagos
 uniform sampler2D u_seabed;  // r = calado bajo el mar (m), g = energía oleaje
 uniform sampler2D u_sea_clip; // 1 = la lámina de río/lago cubre el quad (NEAREST)
+layout(binding = )glsl" PT_GLSL_STR(PT_CANOPY_UNIT) R"glsl() uniform sampler2D u_canopy; // rgb = follaje, a = capas de copa
 uniform float u_domain_half; // semiancho del heightfield (m)
 uniform float u_time;
 uniform vec3 u_wave_dir;     // xz = dirección de VIAJE del oleaje dominante
@@ -263,7 +264,11 @@ vec2 domain_uv() {
 // que en una isla es abisal. En un recorte de costa el perímetro puede ser
 // tierra o un fondo somero: más allá del borde el mar es siempre mar abierto,
 // sin orilla que rompa.
-vec3 sea_bottom() {
+// fw_depth es el ancho en calado de un píxel, medido en la textura ANTES de
+// poner el fondo de mar abierto: el salto del perímetro (~75 m) a 200 m entre
+// dos píxeles vecinos se leía como una orilla y pintaba una línea de espuma a
+// trazos sobre el borde del dominio.
+vec3 sea_bottom(out float fw_depth) {
     vec2 uv = (v_world_pos.xz + vec2(u_domain_half)) / (2.0 * u_domain_half);
     const float kSeaClipMargin = 0.05; // m
     float e = kSeaClipMargin / (2.0 * u_domain_half);
@@ -271,10 +276,11 @@ vec3 sea_bottom() {
                          texture(u_sea_clip, uv + vec2(-e, e)).r),
                      min(texture(u_sea_clip, uv + vec2(e, -e)).r,
                          texture(u_sea_clip, uv + vec2(-e, -e)).r));
+    vec3 bottom = texture(u_seabed, clamp(uv, 0.0, 1.0)).rgb;
+    fw_depth = fwidth(bottom.r);
     if (clip > 0.5) {
         discard;
     }
-    vec3 bottom = texture(u_seabed, clamp(uv, 0.0, 1.0)).rgb;
     vec2 beyond = max(-uv, uv - 1.0);
     const float kOpenSeaDepthM = 200.0;
     if (max(beyond.x, beyond.y) > 0.0) {
@@ -434,12 +440,48 @@ float estuary_marine(float wave_e) {
          * (1.0 - smoothstep(0.8, 3.0, v_world_pos.y - u_sea_level));
 }
 
+// CAÍDA DE AGUA. Un tramo con whitewater cuya lámina cae a más de ~50° es agua
+// aireada, no una cinta de río: la hidrología marca la mitad de las celdas de
+// una cascada como rápido (0.5) y la otra como escalón (1), así que decide la
+// pendiente de la lámina A LO LARGO DE LA CORRIENTE: la de la cara, porque la
+// normal suave llega acotada a 0.35 (mesher: kMaxSurfaceSlope), y proyectada
+// en la velocidad, porque el borde de la cinta cae de lado a la orilla y no es
+// caída. Los rápidos tendidos siguen siendo vetas sueltas.
+const vec2 kFallTan = vec2(0.35, 0.95);  // tangente de la lámina: río → caída
+const float kFallSpeed = 9.0;          // m/s, velocidad límite del agua aireada
+const vec2 kFallStreak = vec2(1.6, 0.13);  // 1/m: hilos estrechos y alargados
+const vec2 kFallCover = vec2(0.38, 1.0);   // espuma entre hilos y en ellos
+const float kFallMeanCover = 0.78;         // media, cuando el hilo no se resuelve
+float fall_amount(vec3 face_n) {
+    vec2 flow = v_river.xz / max(length(v_river.xz), 1e-3);
+    float tan_s = dot(face_n.xz, flow) / max(face_n.y, 1e-2);
+    float steep = smoothstep(0.05, 0.5, v_ww) * smoothstep(kFallTan.x, kFallTan.y, tan_s);
+    // Un escalón declarado es caída aunque un triángulo suelto quede tendido:
+    // sin esto la cortina enseñaba la triangulación.
+    return max(steep, smoothstep(0.6, 0.95, v_ww));
+}
+
+// Hilos de la caída en coordenadas de la cortina (a lo ancho, cota): dos capas
+// que bajan a distinta velocidad. En planta el ruido se estiraba por la pared
+// y no caía. fp = huella del píxel sobre la cortina (m).
+float fall_foam(float fp) {
+    vec2 across = normalize(vec2(-v_surf_n.z, v_surf_n.x) + vec2(1e-5, 0.0));
+    float u = v_half > 0.0 ? v_lateral : dot(v_world_pos.xz, across);
+    float y = v_world_pos.y + kFallSpeed * u_time;
+    float thick = w_vnoise(vec2(u, y) * kFallStreak);
+    float fine = w_vnoise(vec2(u * 2.3 + 4.7, y + 0.35 * kFallSpeed * u_time) * kFallStreak);
+    float strand = smoothstep(0.30, 0.62, 0.6 * thick + 0.4 * fine);
+    float cover = mix(kFallCover.x, kFallCover.y, strand);
+    return mix(cover, kFallMeanCover, smoothstep(0.3, 1.2, fp));
+}
+
 // Vetas de espuma de rápidos y cascadas (whitewater de la hidrología, 0.5 =
 // rápidos, 1 = caída) arrastradas por la corriente con el mismo flow map.
 // Los rápidos (0.5) solo dejan vetas sueltas; la espuma plena queda para los
 // escalones del lecho (1 = caída). A distancia el ruido se sustituye por una
 // media baja: antes cada cauce de montaña era una raya blanca discontinua.
-float river_foam(vec2 vel, float footprint) {
+float river_foam(vec2 vel, float footprint, float fall) {
+    float fall_fp = max(footprint, fwidth(v_world_pos.y));
     if (v_ww <= 0.05) {
         return 0.0;
     }
@@ -451,9 +493,73 @@ float river_foam(vec2 vel, float footprint) {
     float streak = smoothstep(0.45, 0.80, mix(f0, f1, ph.z));
     streak = mix(streak, 0.25, smoothstep(0.4, 2.0, footprint));
     float step_k = smoothstep(0.6, 0.95, v_ww);
-    return clamp(mix(0.30, 0.95, step_k) * streak * smoothstep(0.05, 0.5, v_ww), 0.0, 1.0);
+    float foam = clamp(mix(0.30, 0.95, step_k) * streak * smoothstep(0.05, 0.5, v_ww), 0.0, 1.0);
+    return fall > 0.0 ? mix(foam, fall_foam(fall_fp), fall) : foam;
 }
 )glsl" R"glsl(
+// REFLEJO DE LA RIBERA en ríos y lagos. A ras de agua el Fresnel tiende a 1 y,
+// sin orilla que reflejar, el cauce era una banda blanca pegada al bosque. El
+// rayo reflejado se marcha contra suelo + copas: la altura del dosel se deduce
+// de su cobertura, la misma población de árboles que se dibuja.
+const int kBankSteps = 12;          // con 4 la mancha se rompía en islotes
+const float kBankNearM = 6.0;       // primer paso
+const float kBankGrowth = 1.4511;   // 60^(1/11): el último cae a 360 m
+const float kBankCrownM = 22.0;     // altura de un dosel cerrado
+const vec2 kBankSoft = vec2(0.06, 0.14); // penumbra angular (rad)
+// Las copas vistas de lado enseñan su cara en sombra y los huecos entre ellas.
+const float kBankCrownShade = 0.42;
+// Sol que atraviesa las hojas a contraluz (kLeafTransmission del terreno):
+// sin él la orilla de enfrente se reflejaba como una raya negra.
+const float kBankLeafTransmission = 0.50;
+// Texeles de dosel (8 m) que abarca el cono del rayo por metro recorrido: se
+// lee el mipmap de ese tamaño. Con el nivel 0 cada paso caía en una copa o en
+// un hueco sueltos y el reflejo salía en manchas como hojas de nenúfar.
+const float kBankConePerM = 0.25 / 8.0;
+
+// Color difuso del suelo de la ribera: el de la llanura en los mundos de
+// tierra firme (un cañón no tiene prado) y, en los de mar, el medio por cota.
+vec3 bank_ground(float y, vec3 n) {
+    return dot(u_horizon_ground, vec3(1.0)) > 0.0 ? u_horizon_ground
+                                                  : reflected_land_albedo(y, n);
+}
+
+// Devuelve (radiancia premultiplicada, cobertura). La cobertura es el máximo
+// de la de cada paso, continua en la dirección del rayo: ni aciertos binarios
+// ni bordes duros. Hasta 24 lecturas; sale en cuanto la ribera lo tapa todo.
+vec4 bank_reflection(vec3 p, vec3 r, float soft) {
+    vec3 n = normalize(vec3(-r.x, 0.8, -r.z)); // orilla de cara al agua
+    float ground_light = 0.40 + 1.10 * max(dot(n, u_sun_dir), 0.0);
+    vec3 back = normalize(vec3(r.x, 0.8, r.z)); // cara de la copa que da al sol
+    float crown_light = max(ground_light, 0.40 + 1.10 * kBankLeafTransmission
+                                                * max(dot(back, u_sun_dir), 0.0));
+    vec3 sum = vec3(0.0);
+    float cover = 0.0;
+    float reach = 0.0;
+    float t = kBankNearM;
+    for (int i = 0; i < kBankSteps && cover < 0.99; ++i) {
+        vec3 q = p + r * t;
+        vec4 crown = textureLod(u_canopy, q.xz / (2.0 * u_domain_half) + 0.5,
+                                max(log2(t * kBankConePerM), 0.0));
+        float ground = land_height(q.xz);
+        float closed = clamp(crown.a, 0.0, 1.0);
+        float gap = (q.y - ground - kBankCrownM * closed) / t;
+        float gain = max(1.0 - smoothstep(-soft, soft, gap) - cover, 0.0);
+        if (gain > 0.0) {
+            sum += gain * mix(bank_ground(ground, n) * ground_light,
+                              crown.rgb * (kBankCrownShade * crown_light),
+                              smoothstep(0.05, 0.4, closed));
+            reach += gain * t;
+            cover += gain;
+        }
+        t *= kBankGrowth;
+    }
+    if (cover <= 0.0) {
+        return vec4(0.0);
+    }
+    vec3 lit = apply_atmosphere(sum / cover, p, p + r * (reach / cover));
+    return vec4(lit * cover, cover);
+}
+
 struct Optics {
     vec3 radiance; // radiancia que añade el agua
     vec3 trans;    // transmitancia por canal de lo que hay detrás
@@ -489,6 +595,15 @@ Optics water_optics(WaterSurf surf, vec3 view_dir, float optical_depth, float ma
         vec4 isl = island_reflection(v_world_pos, r_isl, soft);
         sky_refl = mix(sky_refl, isl.rgb, isl.a * smoothstep(0.03, 0.05, fresnel));
     }
+    if (u_is_sea == 0 && fresnel > 0.03) {
+        vec3 r_bank = reflect(-view_dir, normalize(mix(vec3(0.0, 1.0, 0.0), surf.n, 0.6)));
+        r_bank.y = abs(r_bank.y);
+        vec4 bank = bank_reflection(v_world_pos, r_bank,
+                                    clamp(sqrt(surf.alpha2), kBankSoft.x, kBankSoft.y));
+        float k = smoothstep(0.03, 0.06, fresnel);
+        sky_refl = sky_refl * (1.0 - bank.a * k) + bank.rgb * k;
+        glint_k *= 1.0 - bank.a * k; // la orilla que se refleja tapa el sol
+    }
     float a2 = sea ? max(surf.alpha2, kSeaGlintMinAlpha2) : surf.alpha2;
     vec3 radiance = fresnel * sky_refl + (1.0 - fresnel) * body
                   + sun_glint(surf.n, view_dir, a2) * glint_k;
@@ -518,8 +633,8 @@ float swash_foam(Swash s, float lace) {
 }
 
 Optics shade_sea(vec2 wd, float footprint, vec3 view_dir) {
-    vec3 bottom = sea_bottom();
-    float fw_depth = fwidth(bottom.r);
+    float fw_depth;
+    vec3 bottom = sea_bottom(fw_depth);
     vec2 uv = domain_uv();
     vec2 p = v_world_pos.xz;
     float depth = max(bottom.r, 0.0);
@@ -544,15 +659,27 @@ Optics shade_sea(vec2 wd, float footprint, vec3 view_dir) {
     return add_foam(o, foam);
 }
 
+// Pendiente de orilla (|∇calado|) entre la que se pasa de playa a pared.
+const vec2 kWallSlope = vec2(0.20, 0.40);
+// Normal vertical de la lámina entre la que deja de ser y es espejo de cielo.
+const vec2 kSheetMirrorNy = vec2(0.75, 0.95);
+const float kShoreSheetLiftM = 0.03; // m, terrain::kShoreSheetLiftM
+
 // Lámina de lavado sobre la playa (mesher: build_shore_sheet): solo donde la
 // ola sube o acaba de retirarse; lo demás se descarta.
-Optics shade_swash_sheet(vec2 wd, float footprint, vec3 view_dir) {
+Optics shade_swash_sheet(vec2 wd, float footprint, vec3 view_dir, vec3 face_n) {
     vec2 uv = domain_uv();
     vec4 b = texture(u_seabed, uv);
-    float elev = -b.r;
-    float fw = fwidth(elev);
     vec2 p = v_world_pos.xz;
     ShoreWave sw = shore_wave(p, uv, 0.0, b.g, u_travel_cap, wd);
+    // Dos cotas del mismo punto: la del calado filtrado, que casa sin costura
+    // con el plano del mar en la playa tendida, y la de la propia lámina, que
+    // en una pared es la única que acaba donde acaba el remonte (el texel de
+    // 4.9 m la promedia con el agua del pie).
+    float tex_elev = -b.r;
+    float sheet_elev = v_world_pos.y - u_sea_level - kShoreSheetLiftM;
+    float elev = mix(tex_elev, sheet_elev, smoothstep(kWallSlope.x, kWallSlope.y, sw.beach));
+    float fw = fwidth(elev);
     if (elev > sw.setup + sw.runup_max + 0.05) {
         discard;
     }
@@ -567,7 +694,10 @@ Optics shade_swash_sheet(vec2 wd, float footprint, vec3 view_dir) {
     Optics o = Optics(wet_sheen(view_dir, s.sheen), s.wet);
     if (s.covered > 0.0) {
         WaterSurf surf = sea_waves(p, wd, 0.25);
-        float film_k = 1.0 - exp(-s.film * 6.0);
+        // La película que escurre por una pared no es un espejo tendido: con
+        // la normal casi vertical del oleaje reflejaba el horizonte claro y la
+        // franja mojada se veía como un zócalo de hielo.
+        float film_k = (1.0 - exp(-s.film * 6.0)) * smoothstep(kSheetMirrorNy.x, kSheetMirrorNy.y, face_n.y);
         float turbid = kSwashTurbid * smoothstep(0.05, 0.25, b.g);
         Optics w = water_optics(surf, view_dir, s.film * kSeaOpticalScale, 1.0, turbid, false,
                                 film_k, film_k);
@@ -623,21 +753,25 @@ Optics shade_inland(vec2 wd, float footprint, vec3 view_dir, vec3 face_n) {
     float marine = estuary_marine(energy);
     float phase_aw = fwidth(texture(u_seabed, domain_uv()).b / u_wave_period);
     WaterSurf surf = inland_surface(v_world_pos.xz, wd, footprint);
+    float fall = fall_amount(face_n);
     // PARED DE AGUA: en el borde de la cinta del río los triángulos que caen
     // a la orilla son casi verticales; se desvanecen salvo en cascadas y
     // rápidos declarados (whitewater), donde la cortina es real.
     float wall_k = (1.0 - smoothstep(0.30, 0.60, face_n.y))
-                 * (1.0 - smoothstep(0.40, 0.75, v_ww));
+                 * (1.0 - smoothstep(0.40, 0.75, v_ww)) * (1.0 - fall);
     // Una película de pocos cm rota por el lecho no forma un espejo continuo;
     // cauce lejano (huella > 0.5 m): una cinta de un píxel con el Fresnel
     // rasante del cielo se leía como raya blanca: pesa el color del agua.
     float film_k = 1.0 - exp(-depth * 4.0);
     float far_river = smoothstep(0.5, 3.0, footprint);
     float optical = depth * mix(kInlandOpticalScale, 1.0, marine);
+    // El agua aireada de una caída no es un espejo: ni cielo ni destello.
+    float white = river_foam(v_river.xz, footprint, fall);
+    float mirror_k = film_k * (1.0 - fall * white);
     Optics o = water_optics(surf, view_dir, optical, marine, 0.0, false,
-                            film_k * (1.0 - 0.2 * far_river),
-                            film_k * (1.0 - wall_k) * (1.0 - 0.3 * far_river));
-    o = add_foam(o, max(river_foam(v_river.xz, footprint),
+                            mirror_k * (1.0 - 0.2 * far_river),
+                            mirror_k * (1.0 - wall_k) * (1.0 - 0.3 * far_river));
+    o = add_foam(o, max(white,
                         mouth_foam(depth, energy, wd, footprint, phase_aw)));
     // FLECO de orilla: en el agua de pocos cm el borde se deshilacha con
     // ruido fino en vez de cortar al escalón de la celda. Junto con la pared
@@ -668,7 +802,7 @@ void main() {
     if (u_is_sea == 1) {
         o = shade_sea(wd, footprint, view_dir);
     } else if (u_is_sea == 2) {
-        o = shade_swash_sheet(wd, footprint, view_dir);
+        o = shade_swash_sheet(wd, footprint, view_dir, face_n);
     } else {
         o = shade_inland(wd, footprint, view_dir, face_n);
     }
