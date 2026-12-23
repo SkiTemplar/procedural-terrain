@@ -377,6 +377,47 @@ bool has_receiver(const terrain::TerrainData& data, std::size_t i) {
     return false;
 }
 
+// Celda seca con agua a los dos lados en la misma sección: islote o tira.
+bool is_dry_pocket(const terrain::TerrainData& data, int x, int z, int reach) {
+    const int res = data.height.resolution();
+    const auto wet = [&](int nx, int nz) {
+        return nx >= 0 && nz >= 0 && nx < res && nz < res
+            && !std::isnan(data.hydrology.water_level[static_cast<std::size_t>(nz) * res + nx]);
+    };
+    const auto wet_towards = [&](int dx, int dz) {
+        for (int k = 1; k <= reach; ++k) {
+            if (wet(x + dx * k, z + dz * k)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    return !wet(x, z)
+        && ((wet_towards(1, 0) && wet_towards(-1, 0)) || (wet_towards(0, 1) && wet_towards(0, -1)));
+}
+
+// Celdas secas encerradas en la sección del troncal, a `reach` celdas del eje.
+int count_dry_pockets(const terrain::TerrainData& data, float trunk, int reach) {
+    const int res = data.height.resolution();
+    const auto& flow = data.hydrology.flow;
+    std::vector<std::uint8_t> pocket(flow.size(), 0);
+    for (std::size_t i = 0; i < flow.size(); ++i) {
+        if (flow[i] < trunk) {
+            continue;
+        }
+        const int x = static_cast<int>(i % static_cast<std::size_t>(res));
+        const int z = static_cast<int>(i / static_cast<std::size_t>(res));
+        for (int nz = std::max(z - reach, 0); nz <= std::min(z + reach, res - 1); ++nz) {
+            for (int nx = std::max(x - reach, 0); nx <= std::min(x + reach, res - 1); ++nx) {
+                if (is_dry_pocket(data, nx, nz, reach)) {
+                    pocket[static_cast<std::size_t>(nz) * res + nx] = 1;
+                }
+            }
+        }
+    }
+    return static_cast<int>(std::count(pocket.begin(), pocket.end(), std::uint8_t{1}));
+}
+
 // El río alóctono es una lámina continua y horizontal a lo ancho de su cauce:
 // sin cortes de eje, sin lagos encajados y sin copiar la sección del lecho.
 void check_continuous_trunk(const terrain::TerrainData& data) {
@@ -409,6 +450,10 @@ void check_continuous_trunk(const terrain::TerrainData& data) {
     std::printf("  canon: troncal de %d celdas, %d secas, %d sin receptora, %d de lago, "
                 "%d con cinta; desnivel transversal p90 %.2f m\n",
                 cells, dry, cut, lake, ribboned, step);
+    const int pockets = count_dry_pockets(data, trunk, kSectionCells);
+    std::printf("  canon: %d celdas secas dentro del troncal, %d barras\n", pockets,
+                hydro.deposits.bars);
+    EXPECT_LE(pockets, 5);
     EXPECT_LE(dry, 2);
     EXPECT_EQ(cut, 0);
     EXPECT_EQ(lake, 0);

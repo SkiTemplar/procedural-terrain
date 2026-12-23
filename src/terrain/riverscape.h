@@ -57,6 +57,10 @@ struct RiverscapeParams {
     std::span<const float> channel_width_m;
     float sea_level;
     std::uint32_t seed;  // determinismo de deltas e islotes
+    // Caudal desde el que el cauce es el del río alóctono encajado, que no
+    // lleva barras: la sección va llena de pared a pared, con más calado del
+    // que levanta un islote. Infinito sin él.
+    float trunk_flow = std::numeric_limits<float>::infinity();
 };
 
 // Confluencias limpias: en cada unión de ríos maduros, poza de socavación

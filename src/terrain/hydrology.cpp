@@ -1201,7 +1201,7 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
     // Poza de socavación + espigón de grava en cada unión madura; lóbulos
     // deltaicos con distributarios en las bocas grandes de costa tendida;
     // barras fluviales emergentes en los tramos anchos y tendidos.
-    const RiverscapeParams rsp{threshold, channel_w, cfg.sea_level, cfg.seed};
+    const RiverscapeParams rsp{threshold, channel_w, cfg.sea_level, cfg.seed, trunk_flow};
     smooth_confluences(hf, out, order, downstream, rsp);
     build_deltas(hf, out, order, downstream, rsp);
     stamp_channel_bars(hf, out, order, downstream, rsp);

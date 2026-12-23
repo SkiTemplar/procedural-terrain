@@ -863,7 +863,7 @@ void stamp_channel_bars(Heightfield& hf, Hydrology& out,
         float last_bar_arc = -1e9f;
         for (int k = 3; k < n - 3; ++k) {
             const std::size_t i = trace[static_cast<std::size_t>(k)];
-            if (out.whitewater[i]) {
+            if (out.whitewater[i] || out.flow[i] >= p.trunk_flow) {
                 continue;
             }
             const float wl = out.water_level[i];
