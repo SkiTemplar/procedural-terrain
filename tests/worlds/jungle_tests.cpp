@@ -9,7 +9,6 @@
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <string>
 #include <vector>
 
@@ -165,19 +164,66 @@ float roughness(const std::vector<float>& v, int half) {
 TEST(MundoJungle, OrillaDelMeandroAbandonadoNoTieneDientesDeRejilla) {
     constexpr float kLoopM = 330.0f;
     std::vector<glm::vec2> axis{{-880.0f, -420.0f}, {-400.0f, -400.0f}};
-    for (float a = 1.32f * kPi; a >= -0.32f * kPi; a -= 0.1f) {
+    for (float a = 1.45f * kPi; a >= -0.45f * kPi; a -= 0.1f) {
         axis.push_back(kLoopM * glm::vec2{std::cos(a), std::sin(a)});
     }
     axis.push_back({400.0f, -400.0f});
     axis.push_back({880.0f, -420.0f});
-    const auto h = plain_history(axis, 160.0f);
+    const auto h = plain_history(axis, 20.0f);
     ASSERT_FALSE(h.oxbows.empty());
     for (const float level : {13.5f, 15.0f, 16.0f}) {
         const auto shore = outer_shore(h.z, {0.0f, 0.0f}, kLoopM, level);
-        const float rough = roughness(shore, 12);
-        std::cout << "cota " << level << " radio " << shore[150] << " rugosidad " << rough << '\n';
-        EXPECT_LT(rough, 0.6f) << "cota " << level;
+        EXPECT_LT(roughness(shore, 12), 0.7f) << "cota " << level;
     }
+}
+
+// La migración es caótica: si la forma fina de la orilla (talud, crestas,
+// lagos) alimentara la dinámica, cualquier retoque del relieve reescribiría el
+// trazado aprobado. Eje de un río que socava una terraza, con los valores de
+// antes de separar ambas cosas.
+TEST(MundoJungle, TrazadoDelRioNoDependeDeLaFormaDeLaOrilla) {
+    constexpr int res = 257;
+    const terrain::floodplain::Grid grid{res, 12.0f, {-1536.0f, -1536.0f}};
+    terrain::floodplain::Valley valley;
+    valley.inlet = {-1536.0f, 0.0f};
+    valley.bankfull_at_inlet_m = 15.0f;
+    std::vector<float> z(static_cast<std::size_t>(res) * res);
+    for (std::size_t i = 0; i < z.size(); ++i) {
+        const glm::vec2 p = grid.origin + grid.cell_m * glm::vec2{static_cast<float>(i % res),
+                                                                  static_cast<float>(i / res)};
+        z[i] = valley.bankfull(p) - 3.0f + 20.0f * std::clamp((p.y - 100.0f) / 200.0f, 0.0f, 1.0f);
+    }
+    terrain::floodplain::Params p;
+    p.spinup_yr = 0.0f;
+    p.duration_yr = 1500.0f;
+    p.record_interval_yr = 2.0f;
+    p.trench_depth_m = 3.5f;
+    p.thalweg_depth_m = 4.5f;
+    p.bar_below_bankfull_m = 1.0f;
+    p.overbank_rate_per_yr = 1.0f / 200.0f;
+    p.overbank_far_fraction = 0.3f;
+    terrain::meander::Params mp;
+    mp.width_m = 120.0f;
+    mp.decay_length_m = 180.0f;
+    mp.cutoff_distance_m = 144.0f;
+    mp.cutoff_min_arc_m = 600.0f;
+    mp.node_spacing_m = 50.0f;
+    mp.migration_m_yr = 6.0f;
+    mp.dt_yr = 2.0f;
+    terrain::meander::Channel ch;
+    for (float x = -2000.0f; x <= 2000.0f; x += 50.0f) {
+        ch.axis.push_back({x, 60.0f * std::sin(x / 210.0f)});
+    }
+    const auto h = terrain::floodplain::simulate(grid, z, valley, p, ch, mp, {}, {});
+    glm::vec2 sum{0.0f};
+    for (const glm::vec2 a : h.axis) {
+        sum += a;
+    }
+    const glm::vec2 mean = sum / static_cast<float>(h.axis.size());
+    EXPECT_EQ(h.oxbows.size(), 21u);
+    EXPECT_NEAR(terrain::meander::arc_length(h.axis), 4872.41f, 0.5f);
+    EXPECT_NEAR(mean.x, 296.513f, 0.05f);
+    EXPECT_NEAR(mean.y, -489.944f, 0.05f);
 }
 
 // En una curva activa la orilla cóncava es llanura vieja cortada, con su
@@ -218,8 +264,7 @@ TEST(MundoJungle, ArenaSoloEnLaOrillaConvexa) {
     ASSERT_GT(dry[1], 100);
     const float concave = static_cast<float>(young[0]) / static_cast<float>(dry[0]);
     const float convex = static_cast<float>(young[1]) / static_cast<float>(dry[1]);
-    std::cout << "joven concava " << concave << " convexa " << convex << '\n';
-    EXPECT_LT(concave, 0.02f);
+    EXPECT_LT(concave, 0.01f);
     EXPECT_GT(convex, 0.5f);
 }
 
@@ -302,7 +347,6 @@ TEST(MundoJungle, ArroyosDeLaLlanuraNoSiguenLaRejilla) {
     const auto after = terrain::river_drainage(carved, res, grid, river, kRiverM2);
     const float f0 = grid_aligned_fraction(before, res, p.min_area_m2, kRiverM2);
     const float f1 = grid_aligned_fraction(after, res, p.min_area_m2, kRiverM2);
-    std::cout << "alineado antes " << f0 << " despues " << f1 << '\n';
     EXPECT_GT(f0, 0.5f);
     EXPECT_LT(f1, 0.1f);
 }

@@ -32,16 +32,21 @@ constexpr float kThalwegShiftMax = 0.6f;
 // lado de la barra de punta se tiende (p bajo) y remata a cota de barra, de
 // modo que en aguas medias asoma una playa ancha en el interior de la curva
 // y apenas un talud en el exterior.
-constexpr float kBankExponent = 4.0f;
+constexpr float kBankExponent = 6.0f;
 constexpr float kBarExponent = 1.5f;
-// El talud de la orilla que retrocede (y el de un tramo recto) es la llanura
-// vieja cortada, con su bosque: desde esta fracción del semiancho la celda
-// conserva su edad. Solo el lecho y la barra son superficie nueva.
+// Sección con la que la migración ve la altura de la orilla (Recorder::bank_).
+constexpr float kDynamicBankExponent = 4.0f;
+// La edad es la del último depósito: solo la barra de punta es superficie
+// nueva. La orilla que retrocede (y la de un tramo recto) corta la llanura
+// vieja sin cubrirla y conserva su edad, con su bosque hasta el borde. Al
+// abandonar el cauce, el limo cubre el lecho pero no el talud, que empieza en
+// esta fracción del semiancho.
 constexpr float kBankFaceR = 0.85f;
 constexpr float kBarSideMinBend = 0.25f;
 // Crestas de acreción: celdas que abarca la media de crecidas a cada lado del
-// cruce de la orilla, y tope de la ventana en registros.
-constexpr float kRidgeCells = 1.5f;
+// cruce de la orilla, y tope de la ventana en registros. Con menos de cuatro las
+// crestas quedan a medio resolver y sus huecos comunican los lagos con el cauce.
+constexpr float kRidgeCells = 4.0f;
 constexpr int kRidgeWindow = 12;
 // Tapón de la boca de un meandro cortado: a partir de esta distancia al cauce
 // nuevo (en semianchos) la barra baja hacia el lecho abandonado. La migración
@@ -155,7 +160,7 @@ class Recorder {
 public:
     Recorder(const Grid& grid, std::vector<float> z0, const Valley& valley, const Params& p,
              float width_m)
-        : grid_(grid), valley_(valley), p_(p), half_w_(0.5f * width_m), z_(std::move(z0)) {
+        : grid_(grid), valley_(valley), p_(p), half_w_(0.5f * width_m), z_(std::move(z0)), bank_(z_) {
         const std::size_t n = z_.size();
         born_.assign(n, -1.0f);
         chan_rec_.assign(n, -1);
@@ -181,8 +186,8 @@ public:
                                                        static_cast<float>(i / res)};
     }
 
-    // Cota bilineal; fuera de la rejilla, la de cauce lleno del valle.
-    [[nodiscard]] float height_at(glm::vec2 p) const {
+    // Cota bilineal de la orilla; fuera de la rejilla, la de cauce lleno.
+    [[nodiscard]] float bank_height_at(glm::vec2 p) const {
         const glm::vec2 g = (p - grid_.origin) / grid_.cell_m;
         const float last = static_cast<float>(grid_.res - 1);
         if (g.x < 0.0f || g.y < 0.0f || g.x > last || g.y > last) {
@@ -193,7 +198,7 @@ public:
         const float tx = g.x - static_cast<float>(x0);
         const float tz = g.y - static_cast<float>(z0);
         const auto at = [&](int x, int z) {
-            return z_[static_cast<std::size_t>(z) * static_cast<std::size_t>(grid_.res)
+            return bank_[static_cast<std::size_t>(z) * static_cast<std::size_t>(grid_.res)
                       + static_cast<std::size_t>(x)];
         };
         return std::lerp(std::lerp(at(x0, z0), at(x0 + 1, z0), tx),
@@ -207,7 +212,7 @@ public:
         const glm::vec2 probe = node + outward * (kBankProbeWidths * 2.0f * half_w_);
         const float bed = valley_.bankfull(probe) - p_.thalweg_depth_m;
         const float ref = p_.flood_stage_m + p_.thalweg_depth_m;
-        return ref / std::max(height_at(probe) - bed, ref);
+        return ref / std::max(bank_height_at(probe) - bed, ref);
     }
 
     void record(const std::vector<glm::vec2>& axis, const std::vector<float>& rate, int k, float t);
@@ -238,12 +243,18 @@ private:
     void carve(std::size_t i, float bed, int k, float t);
     [[nodiscard]] float ridge_at(std::size_t i, int k) const;
     void leave(std::size_t i, int k, float t);
+    void carve_bank(std::size_t i, const Section& c, float bed);
+    void leave_bank(std::size_t i, int k);
 
     Grid grid_;
     Valley valley_;
     Params p_;
     float half_w_;
     std::vector<float> z_;
+    // Cotas que ve la dinámica: la misma historia con una sección de cauce
+    // simple. La migración es caótica (un milímetro de orilla cambia el
+    // trazado siglos después), así que la forma fina de z_ no la alimenta.
+    std::vector<float> bank_;
     std::vector<float> born_;
     std::vector<int> chan_rec_;
     std::vector<float> last_d_;        // distancia al thalweg en la sección (m)
@@ -332,15 +343,33 @@ void Recorder::carve(std::size_t i, float bed, int k, float t) {
     const float rim = std::lerp(p_.flood_stage_m, -p_.bar_below_bankfull_m, bar);
     z_[i] = std::clamp(z_[i], bed + (p_.trench_depth_m + low) * shape,
                        bed + (p_.trench_depth_m + rim) * shape);
-    const bool bank_face = c.r > kBankFaceR && !(c.bar_side && c.bend >= kBarSideMinBend);
-    if (!bank_face || born_[i] > t - 2.0f * p_.record_interval_yr) {
+    if (bar >= kBarSideMinBend) {
         born_[i] = t;
     }
+    carve_bank(i, c, bed);
     last_d_[i] = c.r * half_w_;
     last_dist_[i] = touch_d_[i];
     last_rim_[i] = rim;
     last_low_[i] = low;
     chan_rec_[i] = k;
+}
+
+void Recorder::carve_bank(std::size_t i, const Section& c, float bed) {
+    const float exponent = c.bar_side ? std::lerp(kDynamicBankExponent, kBarExponent, c.bend)
+                                      : kDynamicBankExponent;
+    const float rise = p_.trench_depth_m
+                     - (c.bar_side ? c.bend * p_.bar_below_bankfull_m : 0.0f);
+    bank_[i] = bed + rise * std::pow(c.r, exponent);
+}
+
+void Recorder::leave_bank(std::size_t i, int k) {
+    const float bankfull = valley_.bankfull(center(i));
+    if (touch_rec_[i] == k) {
+        bank_[i] = bankfull - p_.bar_below_bankfull_m + ridge_m_[static_cast<std::size_t>(k)];
+        return;
+    }
+    const float r = std::min(last_d_[i] / half_w_, 1.0f);
+    bank_[i] = std::min(bank_[i], bankfull - p_.thalweg_depth_m * (1.0f - r * r));
 }
 
 // Cresta de acreción de una celda que el cauce acaba de dejar al migrar: la
@@ -368,18 +397,24 @@ float Recorder::ridge_at(std::size_t i, int k) const {
 
 // Celda que deja de ser cauce. Junto al cauce nuevo es acreción lateral
 // (barra de punta en la orilla interior); lejos de él, un meandro cortado
-// que conserva el lecho hondo del eje. El tapón de la boca va de una a otro.
+// que conserva el lecho hondo del eje: sin corriente que la socave, la orilla
+// se desploma a un talud parabólico que enlaza con la llanura. El tapón de la
+// boca va de una a otro.
 void Recorder::leave(std::size_t i, int k, float t) {
     const float bankfull = valley_.bankfull(center(i));
     const float r = std::min(last_d_[i] / half_w_, 1.0f);
-    const float lake = std::min(
-        z_[i], bankfull + std::lerp(-p_.thalweg_depth_m, last_rim_[i], r * r));
-    born_[i] = t;
+    const float lake = bankfull
+                     + std::lerp(-p_.thalweg_depth_m, last_rim_[i], r * r);
     if (touch_rec_[i] != k) {
         z_[i] = lake;
+        const bool bar_side = last_low_[i] <= -kBarSideMinBend * p_.bar_below_bankfull_m;
+        if (r <= kBankFaceR || bar_side) {
+            born_[i] = t;
+        }
         return;
     }
-    const float bar = bankfull + last_low_[i] + ridge_at(i, k);
+    born_[i] = t;
+    const float bar = bankfull - p_.bar_below_bankfull_m + ridge_at(i, k);
     const float reach = half_w_ + kBandWidths * 2.0f * half_w_;
     const float u = std::clamp((touch_d_[i] - kPlugStart * half_w_)
                                    / (reach - kPlugStart * half_w_), 0.0f, 1.0f);
@@ -418,6 +453,7 @@ void Recorder::record(const std::vector<glm::vec2>& axis, const std::vector<floa
     for (const std::size_t i : prev_channel_) {
         if (chan_rec_[i] != k) {
             leave(i, k, t);
+            leave_bank(i, k);
         }
     }
     prev_channel_ = std::move(channel);
@@ -438,10 +474,10 @@ void Recorder::overbank(float dt_yr) {
     std::vector<int> rows(res);
     std::iota(rows.begin(), rows.end(), 0);
     const int now = current_rec_;
-    std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int z) {
-        const auto cz = static_cast<std::size_t>(z / coarse_);
+    std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int row) {
+        const auto cz = static_cast<std::size_t>(row / coarse_);
         for (std::size_t x = 0; x < res; ++x) {
-            const std::size_t i = static_cast<std::size_t>(z) * res + x;
+            const std::size_t i = static_cast<std::size_t>(row) * res + x;
             if (chan_rec_[i] == now) {
                 continue;
             }
@@ -452,12 +488,17 @@ void Recorder::overbank(float dt_yr) {
             }
             const float d = std::max(dc * coarse_m - half_w_, 0.0f);
             const float stage = valley_.bankfull(center(i)) + p_.flood_stage_m;
-            if (z_[i] >= stage) {
+            if (z_[i] >= stage && bank_[i] >= stage) {
                 continue;
             }
             const float k = p_.overbank_rate_per_yr
                           * std::max(std::exp(-d / p_.overbank_length_m), p_.overbank_far_fraction);
-            z_[i] = stage - (stage - z_[i]) * std::exp(-k * dt_yr);
+            const float left = std::exp(-k * dt_yr);
+            for (float* z : {&z_[i], &bank_[i]}) {
+                if (*z < stage) {
+                    *z = stage - (stage - *z) * left;
+                }
+            }
         }
     });
 }
