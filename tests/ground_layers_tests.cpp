@@ -5,6 +5,7 @@
 
 #include "terrain/palette.h"
 #include "terrain/strata.h"
+#include "veg/snow_mask.h"
 
 #include <gtest/gtest.h>
 
@@ -112,4 +113,42 @@ TEST(CapasDelSuelo, ElColorPorProfundidadEsElDeLaCapaQueAflora) {
     // La tabla que lee el shader y el color por cota salen de la misma función.
     EXPECT_EQ(terrain::strata_color(strata, 450.0f, 0.0f, 0.0f, kSizeM),
               terrain::strata_color_at_depth(strata, 50.0f));
+}
+
+// La nieve que ve la siembra es la que se pinta: si las dos reglas se separan,
+// vuelve a crecer césped sobre un nevero.
+TEST(NieveYVegetacion, LaConsultaDaLaMismaNieveQueSePinta) {
+    for (const float height : {300.0f, 700.0f, 760.0f, 820.0f, 1100.0f}) {
+        const auto data =
+            two_materials(terrain::WorldKind::MountainRange, height, Material::Snow, Material::Grass);
+        const terrain::Palette palette(data);
+        const auto line = across(data);
+        const terrain::DetailSampler sampler(data);
+        for (std::size_t i = 0; i < line.size(); ++i) {
+            const float x = -40.0f + static_cast<float>(i);
+            const Material m = sampler.material_near(x, 0.0f);
+            EXPECT_EQ(line[i].snow,
+                      palette.snow_on(m, {0.0f, 1.0f, 0.0f}, height, x, 0.0f, kFacetM));
+        }
+    }
+}
+
+TEST(NieveYVegetacion, LaPraderaNevadaNoLlevaHierbaYLaVerdeNoCambia) {
+    const auto share_at = [](float height) {
+        const auto data =
+            two_materials(terrain::WorldKind::MountainRange, height, Material::Grass, Material::Grass);
+        const terrain::DetailSampler sampler(data);
+        return veg::herb_snow_share(veg::SnowMask(data, sampler).at(3.0f, 5.0f));
+    };
+    EXPECT_EQ(share_at(1300.0f), 0.0f);
+    EXPECT_EQ(share_at(200.0f), 1.0f);
+}
+
+TEST(NieveYVegetacion, SoloLaConiferaAdultaAsomaJuntoAlContacto) {
+    constexpr float kContact = 0.5f;
+    EXPECT_EQ(veg::herb_snow_share(kContact), 0.0f);
+    EXPECT_EQ(veg::tree_snow_share(kContact, false, 0.9f), 0.0f);
+    EXPECT_EQ(veg::tree_snow_share(kContact, true, 0.1f), 0.0f);
+    EXPECT_GT(veg::tree_snow_share(kContact, true, 0.9f), 0.3f);
+    EXPECT_EQ(veg::tree_snow_share(0.9f, true, 0.9f), 0.0f);
 }

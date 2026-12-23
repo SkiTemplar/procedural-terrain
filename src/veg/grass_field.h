@@ -5,6 +5,7 @@
 #include "terrain/generator.h"
 #include "terrain/lithosol.h"
 #include "veg/models.h"
+#include "veg/snow_mask.h"
 
 #include <glm/glm.hpp>
 
@@ -36,6 +37,7 @@ private:
     const terrain::TerrainData* data_;
     const terrain::DetailSampler* sampler_;
     terrain::LithosolMapper lithosol_;
+    SnowMask snow_;
     ModelData model_;
     std::optional<render::InstancedMesh> mesh_;
     glm::vec2 last_center_{1e9f, 1e9f};

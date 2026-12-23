@@ -39,6 +39,8 @@ constexpr float kSnowSunShiftM = 110.0f; // m que la solana sube la nieve
 constexpr float kSnowDriftM = 70.0f;     // m de ondulación del límite por ventisqueros
 constexpr float kSnowReliefFrac = 0.66f; // fracción del relieve que ancla los neveros
 constexpr float kSnowHollowM = 90.0f;  // m que un canal baja la nieve (una arista la sube)
+// Lo más que la redistribución y la umbría suben la cota efectiva (y 1 m).
+constexpr float kSnowMaxLiftM = kSnowSunShiftM + kSnowDriftM + kSnowHollowM + 1.0f;
 constexpr float kSnowShedTanLo = 1.00f; // tanβ (45°): la nieve empieza a purgar
 constexpr float kSnowShedTanHi = 1.40f; // tanβ (~54°): pared sin nieve
 constexpr float kSummitShedTanLo = 1.60f; // tanβ (~58°) en la cumbre: hielo y escarcha
@@ -621,6 +623,17 @@ float Palette::pick(float k, const FaceCtx& f, std::uint32_t salt) const {
     return glm::smoothstep(0.5f - kPickSoft, 0.5f + kPickSoft, k + j);
 }
 
+// Ancla: la línea de nieve estacional o, si queda por encima, el último
+// cuarto del relieve real (en un mundo de cumbres bajas las caras altas
+// en umbría siguen guardando neveros). En un clima árido o en un cono
+// aislado sin circos manda solo el clima.
+float Palette::snow_anchor() const {
+    return (volcanic_ || !recipe_for(data_->config.world).relief_snowfields)
+               ? snow_line_
+               : std::min(snow_line_,
+                          sea_level_ + kSnowReliefFrac * (data_->max_height_m - sea_level_));
+}
+
 // Nieve retenida en la cara: cerca y por encima de la línea de nieve, la
 // cara tendida y en umbría la conserva (menos radiación que la funda, menos
 // pendiente que la purgue); la solana empinada queda en roca. Es la misma
@@ -629,15 +642,7 @@ float Palette::pick(float k, const FaceCtx& f, std::uint32_t salt) const {
 // y hoyas (concavidad). Iter. 8: el límite lo deshilacha pick() en manchas
 // coherentes, no un salto de cota por cara.
 float Palette::snow_cover(const FaceCtx& f) const {
-    // Ancla: la línea de nieve estacional o, si queda por encima, el último
-    // cuarto del relieve real (en un mundo de cumbres bajas las caras altas
-    // en umbría siguen guardando neveros). En un clima árido o en un cono
-    // aislado sin circos manda solo el clima.
-    const float anchor =
-        (volcanic_ || !recipe_for(data_->config.world).relief_snowfields)
-            ? snow_line_
-            : std::min(snow_line_,
-                       sea_level_ + kSnowReliefFrac * (data_->max_height_m - sea_level_));
+    const float anchor = snow_anchor();
     // Redistribución por el viento: ventisqueros en sotavento y crestas
     // barridas ondulan el límite ±kSnowDriftM a escala de ~400 m; el ruido
     // solo modula la cota efectiva, la regla de balance es la misma.
@@ -955,18 +960,36 @@ Palette::Layers Palette::layers(Material m, float forest_density, float climate,
     }
     out.base = glm::clamp(face_variation(out.base, under, cx, cz, id), glm::vec3{0.0f},
                           glm::vec3{1.0f});
-    if (has_snow_ && (m == Material::Snow || retains_snow(m))) {
-        // La purga de una pared se decide a la escala del alud, no a la del
-        // rizado: con el relieve de ~12 m el contacto saltaba nodo a nodo.
-        FaceCtx slope = f;
-        if (f.mountain || m == Material::Snow) {
-            slope.relief = relief_at(cx, cz, std::max(facet_m, kSnowReliefM));
-        }
-        const float cells = material_cover(Material::Snow, cx, cz, std::max(step, kSnowCoverStepM));
-        const float held = f.mountain ? snow_cover(slope) : 0.0f;
-        out.snow = std::lerp(held, 1.0f - snow_bare(slope), cells);
-    }
+    out.snow = snow_layer(m, f, facet_m);
     return out;
+}
+
+float Palette::snow_layer(Material m, const FaceCtx& f, float facet_m) const {
+    if (!has_snow_ || (m != Material::Snow && !retains_snow(m))) {
+        return 0.0f;
+    }
+    const float cells = material_cover(Material::Snow, f.cx, f.cz,
+                                       std::max(0.25f * facet_m, kSnowCoverStepM));
+    // Más abajo ni la umbría, ni el ventisquero, ni el canal juntos alcanzan
+    // la nieve: se ahorran las 13 lecturas del relieve.
+    const bool in_reach =
+        f.mountain && f.y > snow_anchor() - kSnowBelowM - kSnowMaxLiftM;
+    if (cells <= 0.0f && !in_reach) {
+        return 0.0f;
+    }
+    // La purga de una pared se decide a la escala del alud, no a la del
+    // rizado: con el relieve de ~12 m el contacto saltaba nodo a nodo.
+    FaceCtx slope = f;
+    if (f.mountain || m == Material::Snow) {
+        slope.relief = relief_at(f.cx, f.cz, std::max(facet_m, kSnowReliefM));
+    }
+    const float held = f.mountain ? snow_cover(slope) : 0.0f;
+    return std::lerp(held, 1.0f - snow_bare(slope), cells);
+}
+
+float Palette::snow_on(Material m, glm::vec3 n, float y, float cx, float cz,
+                       float facet_m) const {
+    return has_snow_ ? snow_layer(m, face_ctx(m, n, y, cx, cz, 0u, facet_m), facet_m) : 0.0f;
 }
 
 // Variación de valor y matiz entre caras: sobre todo por manchas coherentes

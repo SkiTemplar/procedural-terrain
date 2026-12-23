@@ -53,6 +53,11 @@ public:
                   const glm::vec3& p, float cx, float cz, std::uint32_t id,
                   float facet_m) const;
 
+    // Cobertura de nieve que layers() pinta en ese nodo, sin calcular el color.
+    // La siembra de vegetación la consulta (veg/snow_mask.h): el material de la
+    // celda no basta, porque la nieve también cubre hierba, bosque y roca.
+    float snow_on(Material m, glm::vec3 n, float y, float cx, float cz, float facet_m) const;
+
     // Datos de las capas que el fragment pinta (los mismos que usa ground()).
     float snow_line() const { return snow_line_; }
     float snow_span() const { return snow_span_; }
@@ -118,6 +123,8 @@ private:
     // Cobertura k en [0, 1] → decisión casi binaria por cara (ver palette.cpp).
     float pick(float k, const FaceCtx& f, std::uint32_t salt) const;
     float snow_cover(const FaceCtx& f) const;
+    float snow_anchor() const; // cota de referencia de los neveros
+    float snow_layer(Material m, const FaceCtx& f, float facet_m) const;
     // Fracción de purga de nieve por pendiente; el límite sube con la cota.
     float snow_shed(float y, float tan_slope) const;
     glm::vec3 alpine_turf(float y, float sunny) const;

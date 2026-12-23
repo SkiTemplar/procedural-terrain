@@ -36,7 +36,8 @@ float hash01(std::uint32_t x, std::uint32_t z, std::uint32_t salt) {
 
 GrassField::GrassField(const terrain::TerrainData& data,
                        const terrain::DetailSampler& sampler)
-    : data_(&data), sampler_(&sampler), lithosol_(data), model_(make_grass()) {}
+    : data_(&data), sampler_(&sampler), lithosol_(data), snow_(data, sampler),
+      model_(make_grass()) {}
 
 void GrassField::update(const glm::vec3& camera_pos) {
     const glm::vec2 c{camera_pos.x, camera_pos.z};
@@ -117,6 +118,10 @@ void GrassField::rebuild(const glm::vec3& camera_pos) {
             if (near_shore(x, z)) {
                 continue; // backshore de playa: sin césped que invada la arena
             }
+            const float snow_free = herb_snow_share(snow_.at(hf.world_x(x), hf.world_z(z)));
+            if (snow_free <= 0.0f) {
+                continue; // la nieve pintada entierra la hierba
+            }
             // Altura por ZONA (feedback 2026-07-08): corto en pradera llana,
             // alto en ladera y ribera. Pendiente desde la normal del terreno.
             const glm::vec3 nrm = hf.normal_at(x, z);
@@ -161,7 +166,7 @@ void GrassField::rebuild(const glm::vec3& camera_pos) {
             const float grass_light =
                 (0.5f + 0.5f * sampler_->shadow_at(hf.world_x(x), hf.world_z(z)))
                 * (0.7f + 0.3f * sampler_->sky_ao_at(hf.world_x(x), hf.world_z(z)));
-            const float wanted = kPerCell * density;
+            const float wanted = kPerCell * density * snow_free;
             // La parte fraccionaria se sortea por celda.
             const int n = static_cast<int>(wanted + hash01(static_cast<std::uint32_t>(x),
                                                            static_cast<std::uint32_t>(z),
