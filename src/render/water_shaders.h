@@ -237,7 +237,11 @@ vec2 domain_uv() {
 // que en una isla es abisal. En un recorte de costa el perímetro puede ser
 // tierra o un fondo somero: más allá del borde el mar es siempre mar abierto,
 // sin orilla que rompa.
-vec3 sea_bottom() {
+// fw_depth es el ancho en calado de un píxel, medido en la textura ANTES de
+// poner el fondo de mar abierto: el salto del perímetro (~75 m) a 200 m entre
+// dos píxeles vecinos se leía como una orilla y pintaba una línea de espuma a
+// trazos sobre el borde del dominio.
+vec3 sea_bottom(out float fw_depth) {
     vec2 uv = (v_world_pos.xz + vec2(u_domain_half)) / (2.0 * u_domain_half);
     const float kSeaClipMargin = 0.05; // m
     float e = kSeaClipMargin / (2.0 * u_domain_half);
@@ -245,10 +249,11 @@ vec3 sea_bottom() {
                          texture(u_sea_clip, uv + vec2(-e, e)).r),
                      min(texture(u_sea_clip, uv + vec2(e, -e)).r,
                          texture(u_sea_clip, uv + vec2(-e, -e)).r));
+    vec3 bottom = texture(u_seabed, clamp(uv, 0.0, 1.0)).rgb;
+    fw_depth = fwidth(bottom.r);
     if (clip > 0.5) {
         discard;
     }
-    vec3 bottom = texture(u_seabed, clamp(uv, 0.0, 1.0)).rgb;
     vec2 beyond = max(-uv, uv - 1.0);
     const float kOpenSeaDepthM = 200.0;
     if (max(beyond.x, beyond.y) > 0.0) {
@@ -492,8 +497,8 @@ float swash_foam(Swash s, float lace) {
 }
 
 Optics shade_sea(vec2 wd, float footprint, vec3 view_dir) {
-    vec3 bottom = sea_bottom();
-    float fw_depth = fwidth(bottom.r);
+    float fw_depth;
+    vec3 bottom = sea_bottom(fw_depth);
     vec2 uv = domain_uv();
     vec2 p = v_world_pos.xz;
     float depth = max(bottom.r, 0.0);
