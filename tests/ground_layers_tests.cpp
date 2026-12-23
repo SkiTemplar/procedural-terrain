@@ -152,3 +152,18 @@ TEST(NieveYVegetacion, SoloLaConiferaAdultaAsomaJuntoAlContacto) {
     EXPECT_GT(veg::tree_snow_share(kContact, true, 0.9f), 0.3f);
     EXPECT_EQ(veg::tree_snow_share(0.9f, true, 0.9f), 0.0f);
 }
+
+TEST(HierbaSeca, ElDesiertoDaPajaYLosBiomasHumedosNoCambian) {
+    using terrain::Biome;
+    for (const Biome b : {Biome::TemperateForest, Biome::Boreal, Biome::Tundra, Biome::Rainforest,
+                          Biome::Wetland}) {
+        EXPECT_EQ(terrain::dry_herb(terrain::ground_look(b), 0.9f).weight, 0.0f);
+    }
+    for (const Biome b : {Biome::Desert, Biome::Steppe, Biome::Woodland}) {
+        const terrain::DryHerb dry = terrain::dry_herb(terrain::ground_look(b), 0.6f);
+        const glm::vec3 blade = dry.tint * terrain::kAtlanticGrass;
+        EXPECT_GT(dry.weight, 0.95f);
+        EXPECT_GT(blade.r, blade.g); // paja: el rojo pasa al verde
+        EXPECT_GT(blade.g, blade.b);
+    }
+}

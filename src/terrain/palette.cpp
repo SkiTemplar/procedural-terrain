@@ -87,6 +87,15 @@ constexpr float kTurfSoilHiYr = 7500.0f;
 constexpr float kDesertVarnish = 0.62f; // oscurecido del barniz del reg respecto a la arena
 constexpr float kDesertDust = 0.55f;    // fracción de arena/barniz sobre el canto gris
 
+// Paja: gramínea agostada, la misma en el suelo y en la brizna.
+constexpr glm::vec3 kStraw{0.62f, 0.55f, 0.31f};
+// Suelo desnudo del bioma entre el que la hierba pasa de verde a la suya.
+constexpr float kAridBareLo = 0.05f;
+constexpr float kAridBareHi = 0.35f;
+// Déficit hídrico que agosta la hierba (el de las calvas de la pradera).
+constexpr float kStrawDeficitLo = 0.12f;
+constexpr float kStrawDeficitHi = 0.35f;
+
 // Laminación interna de las capas simuladas (cañón, Marte), SIN coherencia
 // global (auditoría 2026-07-09): antes un seno
 // puro de la cota en fase global pintaba las MISMAS bandas horizontales a las
@@ -205,6 +214,17 @@ glm::vec3 material_color(Material m) {
         case Material::Marsh: return {0.45f, 0.49f, 0.30f};
     }
     return {1.0f, 0.0f, 1.0f};
+}
+
+DryHerb dry_herb(const GroundLook& look, float deficit) noexcept {
+    const float straw =
+        look.drought_bare * glm::smoothstep(kStrawDeficitLo, kStrawDeficitHi, deficit);
+    return {glm::mix(look.grass, kStraw, straw) / kAtlanticGrass,
+            glm::smoothstep(kAridBareLo, kAridBareHi, look.bare_soil)};
+}
+
+DryHerb Palette::dry_herb_at(float wx, float wz) const {
+    return dry_herb(ground_look_at(*data_, wx, wz), dryness_at(wx, wz));
 }
 
 Palette::Palette(const TerrainData& data)
@@ -493,7 +513,7 @@ glm::vec3 Palette::ground(Material m, float forest_density, float climate,
         // denso protege: viven en los claros.
         const float deficit = dryness_at(cx, cz);
         const float patch =
-            glm::smoothstep(0.12f, 0.35f, deficit) * (1.0f - 0.8f * forest_density);
+            glm::smoothstep(kStrawDeficitLo, kStrawDeficitHi, deficit) * (1.0f - 0.8f * forest_density);
         // La hierba se agosta subiendo hacia el límite del bosque (frío).
         const float alt_dry =
             glm::clamp((y - sea_level_ - 0.30f * tree_line_)
@@ -501,7 +521,7 @@ glm::vec3 Palette::ground(Material m, float forest_density, float climate,
                        0.0f, 1.0f);
         const float dryness = glm::clamp(
             alt_dry * 0.30f + 0.30f * deficit + 0.55f * patch, 0.0f, 0.85f);
-        c = glm::mix(c, glm::vec3{0.62f, 0.55f, 0.31f}, dryness);
+        c = glm::mix(c, kStraw, dryness);
         // Suelo desnudo entre las matas (biome.h): el de la cubierta rala del
         // bioma, el que abre el déficit local y el de una superficie joven
         // que la sucesión aún no ha cubierto. El regolito tiene el color de
@@ -745,7 +765,7 @@ glm::vec3 Palette::grass_face(glm::vec3 c, Material m, const FaceCtx& f) const {
     const float rain = field_at(data_->precipitation, data_->precip_res, f.cx, f.cz, 1.0f);
     const float wet = glm::clamp((rain - 1.0f) * 0.8f, -0.4f, 0.4f);
     c = glm::mix(c, c * glm::vec3{0.82f, 1.0f, 0.74f}, std::max(wet, 0.0f));
-    c = glm::mix(c, glm::vec3{0.62f, 0.55f, 0.31f}, 0.5f * std::max(-wet, 0.0f));
+    c = glm::mix(c, kStraw, 0.5f * std::max(-wet, 0.0f));
     // Solana más seca y cálida; umbría más fresca y verde.
     c *= glm::vec3{1.0f + 0.07f * f.sunny, 1.0f + 0.03f * f.sunny, 1.0f - 0.10f * f.sunny};
     // Suelo delgado en las caras empinadas: verde oliva apagado.

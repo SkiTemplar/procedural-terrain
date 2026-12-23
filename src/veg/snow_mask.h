@@ -55,6 +55,8 @@ public:
                                 sampler_->height(wx, wz), cx, cz, facet_m_);
     }
 
+    [[nodiscard]] const terrain::Palette& palette() const { return palette_; }
+
 private:
     static constexpr float kNearFacetCells = 0.5f; // nivel 0 de ChunkedTerrain
 
