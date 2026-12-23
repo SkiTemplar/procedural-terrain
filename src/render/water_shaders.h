@@ -98,6 +98,7 @@ uniform vec3 u_camera_pos;
 uniform int u_is_sea;        // 1 = plano del mar, 0 = malla de ríos/lagos
 uniform sampler2D u_seabed;  // r = calado bajo el mar (m), g = energía oleaje
 uniform sampler2D u_sea_clip; // 1 = la lámina de río/lago cubre el quad (NEAREST)
+layout(binding = )glsl" PT_GLSL_STR(PT_CANOPY_UNIT) R"glsl() uniform sampler2D u_canopy; // rgb = follaje, a = capas de copa
 uniform float u_domain_half; // semiancho del heightfield (m)
 uniform float u_time;
 uniform vec3 u_wave_dir;     // xz = dirección de VIAJE del oleaje dominante
@@ -470,6 +471,69 @@ float river_foam(vec2 vel, float footprint, float fall) {
     return fall > 0.0 ? mix(foam, fall_foam(fall_fp), fall) : foam;
 }
 )glsl" R"glsl(
+// REFLEJO DE LA RIBERA en ríos y lagos. A ras de agua el Fresnel tiende a 1 y,
+// sin orilla que reflejar, el cauce era una banda blanca pegada al bosque. El
+// rayo reflejado se marcha contra suelo + copas: la altura del dosel se deduce
+// de su cobertura, la misma población de árboles que se dibuja.
+const int kBankSteps = 12;          // con 4 la mancha se rompía en islotes
+const float kBankNearM = 6.0;       // primer paso
+const float kBankGrowth = 1.4511;   // 60^(1/11): el último cae a 360 m
+const float kBankCrownM = 22.0;     // altura de un dosel cerrado
+const vec2 kBankSoft = vec2(0.06, 0.14); // penumbra angular (rad)
+// Las copas vistas de lado enseñan su cara en sombra y los huecos entre ellas.
+const float kBankCrownShade = 0.42;
+// Sol que atraviesa las hojas a contraluz (kLeafTransmission del terreno):
+// sin él la orilla de enfrente se reflejaba como una raya negra.
+const float kBankLeafTransmission = 0.50;
+// Texeles de dosel (8 m) que abarca el cono del rayo por metro recorrido: se
+// lee el mipmap de ese tamaño. Con el nivel 0 cada paso caía en una copa o en
+// un hueco sueltos y el reflejo salía en manchas como hojas de nenúfar.
+const float kBankConePerM = 0.25 / 8.0;
+
+// Color difuso del suelo de la ribera: el de la llanura en los mundos de
+// tierra firme (un cañón no tiene prado) y, en los de mar, el medio por cota.
+vec3 bank_ground(float y, vec3 n) {
+    return dot(u_horizon_ground, vec3(1.0)) > 0.0 ? u_horizon_ground
+                                                  : reflected_land_albedo(y, n);
+}
+
+// Devuelve (radiancia premultiplicada, cobertura). La cobertura es el máximo
+// de la de cada paso, continua en la dirección del rayo: ni aciertos binarios
+// ni bordes duros. Hasta 24 lecturas; sale en cuanto la ribera lo tapa todo.
+vec4 bank_reflection(vec3 p, vec3 r, float soft) {
+    vec3 n = normalize(vec3(-r.x, 0.8, -r.z)); // orilla de cara al agua
+    float ground_light = 0.40 + 1.10 * max(dot(n, u_sun_dir), 0.0);
+    vec3 back = normalize(vec3(r.x, 0.8, r.z)); // cara de la copa que da al sol
+    float crown_light = max(ground_light, 0.40 + 1.10 * kBankLeafTransmission
+                                                * max(dot(back, u_sun_dir), 0.0));
+    vec3 sum = vec3(0.0);
+    float cover = 0.0;
+    float reach = 0.0;
+    float t = kBankNearM;
+    for (int i = 0; i < kBankSteps && cover < 0.99; ++i) {
+        vec3 q = p + r * t;
+        vec4 crown = textureLod(u_canopy, q.xz / (2.0 * u_domain_half) + 0.5,
+                                max(log2(t * kBankConePerM), 0.0));
+        float ground = land_height(q.xz);
+        float closed = clamp(crown.a, 0.0, 1.0);
+        float gap = (q.y - ground - kBankCrownM * closed) / t;
+        float gain = max(1.0 - smoothstep(-soft, soft, gap) - cover, 0.0);
+        if (gain > 0.0) {
+            sum += gain * mix(bank_ground(ground, n) * ground_light,
+                              crown.rgb * (kBankCrownShade * crown_light),
+                              smoothstep(0.05, 0.4, closed));
+            reach += gain * t;
+            cover += gain;
+        }
+        t *= kBankGrowth;
+    }
+    if (cover <= 0.0) {
+        return vec4(0.0);
+    }
+    vec3 lit = apply_atmosphere(sum / cover, p, p + r * (reach / cover));
+    return vec4(lit * cover, cover);
+}
+
 struct Optics {
     vec3 radiance; // radiancia que añade el agua
     vec3 trans;    // transmitancia por canal de lo que hay detrás
@@ -504,6 +568,15 @@ Optics water_optics(WaterSurf surf, vec3 view_dir, float optical_depth, float ma
         float soft = clamp(1.4 * sqrt(surf.alpha2), 0.01, 0.2);
         vec4 isl = island_reflection(v_world_pos, r_isl, soft);
         sky_refl = mix(sky_refl, isl.rgb, isl.a * smoothstep(0.03, 0.05, fresnel));
+    }
+    if (u_is_sea == 0 && fresnel > 0.03) {
+        vec3 r_bank = reflect(-view_dir, normalize(mix(vec3(0.0, 1.0, 0.0), surf.n, 0.6)));
+        r_bank.y = abs(r_bank.y);
+        vec4 bank = bank_reflection(v_world_pos, r_bank,
+                                    clamp(sqrt(surf.alpha2), kBankSoft.x, kBankSoft.y));
+        float k = smoothstep(0.03, 0.06, fresnel);
+        sky_refl = sky_refl * (1.0 - bank.a * k) + bank.rgb * k;
+        glint_k *= 1.0 - bank.a * k; // la orilla que se refleja tapa el sol
     }
     float a2 = sea ? max(surf.alpha2, kSeaGlintMinAlpha2) : surf.alpha2;
     vec3 radiance = fresnel * sky_refl + (1.0 - fresnel) * body
