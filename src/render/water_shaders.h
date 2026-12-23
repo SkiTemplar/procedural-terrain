@@ -449,9 +449,12 @@ float estuary_marine(float wave_e) {
 // caída. Los rápidos tendidos siguen siendo vetas sueltas.
 const vec2 kFallTan = vec2(0.35, 0.95);  // tangente de la lámina: río → caída
 const float kFallSpeed = 9.0;          // m/s, velocidad límite del agua aireada
-const vec2 kFallStreak = vec2(3.6, 0.20);  // 1/m: hilos estrechos y alargados
-const vec2 kFallCover = vec2(0.22, 1.0);   // espuma entre hilos y en ellos
-const float kFallMeanCover = 0.72;         // media, cuando el hilo no se resuelve
+const vec2 kFallStreak = vec2(2.6, 0.32);  // 1/m: hilos estrechos y alargados
+// Desvío lateral de los hilos (m): sin él corrían paralelos a la orilla y
+// calcaban cada pliegue de la lámina sobre los escalones del lecho.
+const float kFallWander = 0.5;
+const vec2 kFallCover = vec2(0.58, 1.0);   // espuma entre hilos y en ellos
+const float kFallMeanCover = 0.85;         // media, cuando el hilo no se resuelve
 // Devuelve (caída, cortina): cortina = 1 donde la cara cae de verdad.
 vec2 fall_amount(vec3 face_n) {
     vec2 flow = v_river.xz / max(length(v_river.xz), 1e-3);
@@ -469,6 +472,7 @@ vec2 fall_amount(vec3 face_n) {
 float fall_foam(float fp) {
     vec2 across = normalize(vec2(-v_surf_n.z, v_surf_n.x) + vec2(1e-5, 0.0));
     float u = v_half > 0.0 ? v_lateral : dot(v_world_pos.xz, across);
+    u += kFallWander * (w_vnoise(v_world_pos.xz * 0.55 + vec2(0.0, 0.30 * v_world_pos.y)) - 0.5);
     float y = v_world_pos.y + kFallSpeed * u_time;
     float thick = w_vnoise(vec2(u, y) * kFallStreak);
     float fine = w_vnoise(vec2(u * 2.3 + 4.7, y + 0.35 * kFallSpeed * u_time) * kFallStreak);
