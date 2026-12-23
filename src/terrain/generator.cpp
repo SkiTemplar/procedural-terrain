@@ -600,8 +600,11 @@ void build_base_relief(TerrainData& data, const Noise& noise, const TerrainConfi
                                           priors.res, priors.margin, macro_res);
         data.border_sealed = window_sealed_border(data.lem_stats.receiver, priors.res,
                                                   priors.margin, macro_res);
+        data.border_pool = window_border_pool(data.lem_stats.filled_m, macro_h, datum,
+                                              priors.res, priors.margin, macro_res);
     }
     data.lem_stats.receiver = {};
+    data.lem_stats.filled_m = {};
     data.strata = strata_to_world(priors.lem.strata, priors.uplift, uplift_total_m, datum,
                                   priors.res, priors.margin, macro_res);
     if (priors.margin > 0) {
@@ -1509,8 +1512,8 @@ TerrainData generate(const TerrainConfig& cfg,
     if (recipe.has_water && recipe.surface_water) {
         data.hydrology = compute_hydrology(
             data.height, cfg, noise,
-            crop_boundary_fine(data.inflow_m2, data.border_sealed, data.litho_res,
-                               data.height));
+            crop_boundary_fine(data.inflow_m2, data.border_sealed, data.border_pool,
+                               data.litho_res, data.height));
     } else {
         data.hydrology = recipe.has_water ? sheetless_hydrology(hydro_cells)
                                           : dry_hydrology(hydro_cells);

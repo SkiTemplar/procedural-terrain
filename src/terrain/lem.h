@@ -81,6 +81,9 @@ struct LemStats {
     // cada celda (ella misma si es nivel de base o pit).
     std::vector<float> drainage_m2;
     std::vector<std::uint32_t> receiver;
+    // Cota con las depresiones llenas, en el marco del relieve (vacío si el
+    // motor del mundo no la calcula).
+    std::vector<float> filled_m;
 };
 
 // Procesos opcionales del LEM que activan algunos mundos. Por defecto, el

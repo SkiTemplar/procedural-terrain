@@ -62,9 +62,9 @@ constexpr int kDz[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
 // Priority-flood (Barnes 2014, versión simple): partiendo del borde, propaga
 // hacia dentro elevando cada celda al menos al nivel de su vecino más bajo ya
 // procesado. Devuelve la superficie "rellenada".
-// `sealed` (opcional): muestras del borde que no son desagüe.
-std::vector<float> fill_depressions(const Heightfield& hf,
-                                    const std::vector<std::uint8_t>& sealed = {}) {
+// `boundary` (opcional): muestras del borde que no son desagüe y lámina de los
+// lagos que el borde corta.
+std::vector<float> fill_depressions(const Heightfield& hf, const CropBoundary& boundary = {}) {
     const int res = hf.resolution();
     const auto idx = [res](int x, int z) {
         return static_cast<size_t>(z) * static_cast<size_t>(res) + static_cast<size_t>(x);
@@ -73,10 +73,15 @@ std::vector<float> fill_depressions(const Heightfield& hf,
     std::vector<float> filled(hf.data());
     std::vector<bool> processed(filled.size(), false);
     std::priority_queue<Cell, std::vector<Cell>, HigherThan> open;
+    const std::vector<std::uint8_t>& sealed = boundary.sealed;
     bool honor_sealed = sealed.size() == filled.size();
+    const bool pools = boundary.pool_level.size() == filled.size();
     const auto seed = [&](int x, int z) {
         if (honor_sealed && sealed[idx(x, z)]) {
             return;
+        }
+        if (pools) {
+            filled[idx(x, z)] = std::max(filled[idx(x, z)], boundary.pool_level[idx(x, z)]);
         }
         open.push({filled[idx(x, z)], x, z});
         processed[idx(x, z)] = true;
@@ -453,7 +458,7 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
         }
     }
 
-    std::vector<float> filled = fill_depressions(hf, boundary.sealed);
+    std::vector<float> filled = fill_depressions(hf, boundary);
 
     // Orden de proceso: de mayor a menor altura rellenada (el flujo baja).
     std::vector<size_t> order(filled.size());
@@ -581,7 +586,7 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
     // recalcular SIEMPRE antes de detectar lagos. Con el relleno viejo, cada
     // cauce tallado quedaba por debajo de él y salía una tira de "lago"
     // fantasma a lo largo de todos los ríos.
-    filled = fill_depressions(hf, boundary.sealed);
+    filled = fill_depressions(hf, boundary);
 
     // Lagos: donde el relleno superó el suelo original (si el suelo del mundo
     // retiene el agua: el volcánico joven la infiltra).

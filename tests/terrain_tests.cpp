@@ -1,6 +1,7 @@
 #include "render/terrain_normal_map.h"
 #include "terrain/coast.h"
 #include "terrain/coast_metrics.h"
+#include "terrain/crop_window.h"
 #include "terrain/erosion.h"
 #include "terrain/generator.h"
 #include "terrain/heightfield.h"
@@ -715,6 +716,62 @@ TEST(Hidrologia, UnLagoInteriorDesaguaConRioVisible) {
                            && hy.water_level[i] < cfg.sea_level + 5.0f;
     }
     EXPECT_TRUE(water_reaches_coast);
+}
+
+TEST(Hidrologia, UnLagoCortadoPorElBordeConservaSuLamina) {
+    // Cubeta de 5 m en una llanura casi plana, cortada por el borde oeste. Sin
+    // la lámina del dominio simulado, el borde desagua por el lecho y la vacía.
+    const auto cfg = test_config();
+    terrain::Heightfield hf(cfg.resolution, cfg.size_m);
+    const int res = hf.resolution();
+    constexpr float kPlainM = 50.0f;
+    constexpr float kPoolM = kPlainM - 1.0f;
+    const float half = 0.5f * cfg.size_m;
+    const float bowl_r = 0.2f * cfg.size_m;
+    const auto border_index = [res](int z) { return static_cast<size_t>(z) * res; };
+    for (int z = 0; z < res; ++z) {
+        for (int x = 0; x < res; ++x) {
+            const float dx = hf.world_x(x) + half;
+            const float u2 = (dx * dx + hf.world_z(z) * hf.world_z(z)) / (bowl_r * bowl_r);
+            hf.at(x, z) = kPlainM + 0.0005f * dx - 5.0f * std::max(0.0f, 1.0f - u2);
+        }
+    }
+    terrain::CropBoundary pool;
+    pool.pool_level.assign(hf.data().size(), terrain::CropBoundary::kNoPool);
+    for (int z = 0; z < res; ++z) {
+        if (hf.at(0, z) < kPoolM) {
+            pool.pool_level[border_index(z)] = kPoolM;
+        }
+    }
+    const terrain::Noise noise(7);
+    const auto lake_cells = [&](const terrain::CropBoundary& boundary) {
+        terrain::Heightfield ground = hf;
+        const auto hy = terrain::compute_hydrology(ground, cfg, noise, boundary);
+        return std::count_if(hy.lake.begin(), hy.lake.end(), [](auto l) { return l != 0; });
+    };
+    EXPECT_LT(lake_cells({}), 20);
+    EXPECT_GT(lake_cells(pool), 200);
+}
+
+TEST(Recorte, LaLaminaDelBordeSaleDelRellenoSimulado) {
+    // Dominio de 8x8 con una celda de margen: ventana de 6x6.
+    constexpr int kSres = 8;
+    constexpr int kMargin = 1;
+    constexpr int kRes = kSres - 2 * kMargin;
+    std::vector<float> relief(kSres * kSres, 10.0f);
+    std::vector<float> filled = relief;
+    const auto s = [](int x, int z) { return (z + kMargin) * kSres + x + kMargin; };
+    relief[s(0, 3)] = 7.0f; // lago en el borde oeste
+    filled[s(0, 3)] = 9.0f;
+    filled[s(5, 2)] = 10.2f; // película del relleno: no es un lago
+    relief[s(3, 3)] = 7.0f; // lago interior: no toca el borde
+    filled[s(3, 3)] = 9.0f;
+    const auto pool = terrain::window_border_pool(filled, relief, 100.0f, kSres, kMargin, kRes);
+    ASSERT_EQ(pool.size(), static_cast<size_t>(kRes * kRes));
+    for (int i = 0; i < kRes * kRes; ++i) {
+        EXPECT_EQ(pool[i], i == 3 * kRes ? 109.0f : terrain::CropBoundary::kNoPool) << i;
+    }
+    EXPECT_TRUE(terrain::window_border_pool({}, relief, 100.0f, kSres, kMargin, kRes).empty());
 }
 
 TEST(Hidrologia, UnCharcoSomeroEnAltoNoSeEmbalsa) {

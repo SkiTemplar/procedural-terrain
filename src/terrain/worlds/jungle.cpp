@@ -532,6 +532,7 @@ MacroPriors jungle_priors(const PriorsContext& ctx) {
     p.relief_stats.denudation = std::move(b.denudation);
     p.relief_stats.drainage_m2 = std::move(b.drainage.area_m2);
     p.relief_stats.receiver = std::move(b.drainage.receiver);
+    p.relief_stats.filled_m = std::move(b.drainage.filled_m);
     p.relief = std::move(b.history.z);
     return p;
 }

@@ -14,7 +14,7 @@ namespace terrain {
 namespace {
 
 constexpr std::uint32_t kMagic = 0x43575450; // "PTWC"
-constexpr std::uint32_t kVersion = 8; // 8: arroyos y orillas de la selva; 7: dunas costeras; 6: albedo, estratos, edad de superficie, arena eólica y bioma por celda
+constexpr std::uint32_t kVersion = 9; // 9: lagos cortados por el borde de la selva; 8: arroyos y orillas de la selva; 7: dunas costeras; 6: albedo, estratos, edad de superficie, arena eólica y bioma por celda
 
 // Escritor/lector binario mínimo: escalares triviales y vectores de ellos.
 // El lector arrastra un flag de error en vez de lanzar.

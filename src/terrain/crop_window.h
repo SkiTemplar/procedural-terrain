@@ -26,13 +26,21 @@ class Heightfield;
 [[nodiscard]] std::vector<std::uint8_t> window_sealed_border(
     const std::vector<std::uint32_t>& receiver, int sres, int margin, int res);
 
+// Lámina (cota del mundo, `datum` + relieve) de los lagos que corta el borde de
+// la ventana, según el relleno `filled_m` del dominio simulado.
+// Grid res², CropBoundary::kNoPool donde no hay; vacío sin relleno o margen.
+[[nodiscard]] std::vector<float> window_border_pool(const std::vector<float>& filled_m,
+                                                    const std::vector<float>& relief_m,
+                                                    float datum, int sres, int margin, int res);
+
 // Contorno de la hidrología fina a partir de la ventana macro (grid
 // macro_res²). El aporte (m²) pasa a unidades de Hydrology::flow (celdas
 // finas) y entra por la celda fina más baja de su celda macro: el lecho del
 // cauce, no una ladera vecina. Cada muestra del borde fino hereda el sellado
-// de su celda macro.
+// de su celda macro, y la lámina de los lagos que corta el borde.
 [[nodiscard]] CropBoundary crop_boundary_fine(const std::vector<float>& macro_inflow_m2,
                                               const std::vector<std::uint8_t>& macro_sealed,
+                                              const std::vector<float>& macro_pool,
                                               int macro_res, const Heightfield& hf);
 
 // El río alóctono se lleva el derrubio que le echan las laderas: en su cauce

@@ -19,6 +19,11 @@ constexpr int kInflowInsetCells = 2;
 // tramos no se acercan a menos de una corta de cuello) y su salida sí lo es.
 constexpr int kLeakReentryCells = 24;
 
+// Un tramo de borde inundado es un lago si en algún punto alcanza este fondo
+// (m). Por debajo son pozas de un cauce o películas del relleno macro en los
+// llanos: retenerlas cegaría la salida de los arroyos.
+constexpr float kMinPoolDepthM = 0.8f;
+
 std::size_t grid_index(int x, int z, int res) {
     return static_cast<std::size_t>(z) * static_cast<std::size_t>(res)
          + static_cast<std::size_t>(x);
@@ -75,6 +80,29 @@ std::vector<std::uint8_t> sealed_fine(const std::vector<std::uint8_t>& macro_sea
         out[grid_index(k, res - 1, res)] = macro_sealed[grid_index(m, macro_res - 1, macro_res)];
         out[grid_index(0, k, res)] = macro_sealed[grid_index(0, m, macro_res)];
         out[grid_index(res - 1, k, res)] = macro_sealed[grid_index(macro_res - 1, m, macro_res)];
+    }
+    return out;
+}
+
+// Lámina del borde fino: la más alta de la celda macro más cercana y sus dos
+// contiguas a lo largo del borde. El lago fino llega hasta la orilla, que cae
+// en una celda macro ya sin agua: sin ellas se vaciaría por esa franja.
+std::vector<float> pool_fine(const std::vector<float>& macro_pool, int macro_res, int res) {
+    std::vector<float> out(static_cast<std::size_t>(res) * static_cast<std::size_t>(res),
+                           CropBoundary::kNoPool);
+    const float to_macro = static_cast<float>(macro_res - 1) / static_cast<float>(res - 1);
+    for (int k = 0; k < res; ++k) {
+        const int m = static_cast<int>(std::lround(static_cast<float>(k) * to_macro));
+        for (int j = std::max(m - 1, 0); j <= std::min(m + 1, macro_res - 1); ++j) {
+            const auto raise = [&](int x, int z, int mx, int mz) {
+                float& level = out[grid_index(x, z, res)];
+                level = std::max(level, macro_pool[grid_index(mx, mz, macro_res)]);
+            };
+            raise(k, 0, j, 0);
+            raise(k, res - 1, j, macro_res - 1);
+            raise(0, k, 0, j);
+            raise(res - 1, k, macro_res - 1, j);
+        }
     }
     return out;
 }
@@ -155,8 +183,45 @@ std::vector<std::uint8_t> window_sealed_border(const std::vector<std::uint32_t>&
     return out;
 }
 
+std::vector<float> window_border_pool(const std::vector<float>& filled_m,
+                                      const std::vector<float>& relief_m, float datum, int sres,
+                                      int margin, int res) {
+    const std::size_t n = static_cast<std::size_t>(sres) * static_cast<std::size_t>(sres);
+    if (filled_m.size() != n || relief_m.size() != n || margin <= 0) {
+        return {};
+    }
+    std::vector<float> out(static_cast<std::size_t>(res) * static_cast<std::size_t>(res),
+                           CropBoundary::kNoPool);
+    // Recorre un lado (celda = inicio + k·paso) por tramos inundados seguidos.
+    const auto mark_side = [&](int x0, int z0, int dx, int dz) {
+        const auto simulated = [&](int k) {
+            return grid_index(x0 + k * dx + margin, z0 + k * dz + margin, sres);
+        };
+        const auto depth = [&](int k) { return filled_m[simulated(k)] - relief_m[simulated(k)]; };
+        for (int k = 0; k < res; ++k) {
+            const int first = k;
+            float deepest = 0.0f;
+            for (; k < res && depth(k) > 0.0f; ++k) {
+                deepest = std::max(deepest, depth(k));
+            }
+            if (deepest < kMinPoolDepthM) {
+                continue;
+            }
+            for (int j = first; j < k; ++j) {
+                out[grid_index(x0 + j * dx, z0 + j * dz, res)] = datum + filled_m[simulated(j)];
+            }
+        }
+    };
+    mark_side(0, 0, 1, 0);
+    mark_side(0, res - 1, 1, 0);
+    mark_side(0, 0, 0, 1);
+    mark_side(res - 1, 0, 0, 1);
+    return out;
+}
+
 CropBoundary crop_boundary_fine(const std::vector<float>& macro_inflow_m2,
-                                const std::vector<std::uint8_t>& macro_sealed, int macro_res,
+                                const std::vector<std::uint8_t>& macro_sealed,
+                                const std::vector<float>& macro_pool, int macro_res,
                                 const Heightfield& hf) {
     CropBoundary boundary;
     const std::size_t macro_n =
@@ -169,6 +234,9 @@ CropBoundary crop_boundary_fine(const std::vector<float>& macro_inflow_m2,
     }
     if (macro_sealed.size() == macro_n) {
         boundary.sealed = sealed_fine(macro_sealed, macro_res, hf.resolution());
+    }
+    if (macro_pool.size() == macro_n) {
+        boundary.pool_level = pool_fine(macro_pool, macro_res, hf.resolution());
     }
     return boundary;
 }

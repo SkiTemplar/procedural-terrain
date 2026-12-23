@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace terrain {
@@ -49,6 +50,11 @@ struct CropBoundary {
     // 1 = muestra del borde por la que el agua no sale del recorte (en el
     // dominio simulado su cauce va hacia dentro): no es un desagüe.
     std::vector<std::uint8_t> sealed;
+    // Lámina (cota del mundo) que el agua embalsada del dominio simulado tiene
+    // en cada muestra del borde; `kNoPool` donde no hay. Un lago cortado por el
+    // borde rebosa por su sillín exterior, no por el lecho que queda a la vista.
+    std::vector<float> pool_level;
+    static constexpr float kNoPool = std::numeric_limits<float>::lowest();
 };
 
 Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,

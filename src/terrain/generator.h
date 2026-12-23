@@ -63,6 +63,10 @@ struct TerrainData {
     // Celdas del borde del recorte (grid litho_res²) por las que el agua no
     // sale: en el dominio simulado su cauce va hacia dentro. Ídem.
     std::vector<std::uint8_t> border_sealed;
+    // Lámina (cota del mundo) de los lagos del dominio simulado que corta el
+    // borde del recorte (grid litho_res², CropBoundary::kNoPool donde no hay;
+    // vacío = ninguno). Ídem.
+    std::vector<float> border_pool;
     // Acantilado de costa (grid macro litho_res², 0 = costa suave … 1 =
     // frente acantilado): exposición al oleaje (fetch con la rosa de vientos
     // sobre el prior de continentalidad) × resistencia litológica. Decide
