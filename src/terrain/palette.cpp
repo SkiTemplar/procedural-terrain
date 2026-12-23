@@ -83,7 +83,8 @@ constexpr float kTurfSoilHiYr = 7500.0f;
 constexpr float kDesertVarnish = 0.62f; // oscurecido del barniz del reg respecto a la arena
 constexpr float kDesertDust = 0.55f;    // fracción de arena/barniz sobre el canto gris
 
-// Estratos de roca SIN coherencia global (auditoría 2026-07-09): antes un seno
+// Laminación interna de las capas simuladas (cañón, Marte), SIN coherencia
+// global (auditoría 2026-07-09): antes un seno
 // puro de la cota en fase global pintaba las MISMAS bandas horizontales a las
 // mismas alturas en TODA la isla (curvas de nivel, no geología). Ahora la fase
 // y la frecuencia se desfasan por zona (~250 m) y se mezclan dos frecuencias
@@ -97,18 +98,15 @@ float rock_banding(float y, float wx, float wz) {
     return 0.90f + 0.08f * std::sin(yb) + 0.03f * std::sin(yb * 2.3f + 1.7f);
 }
 
-// Estratos buzantes (paleta low-poly): capas de ~45 m de potencia inclinadas
-// según un buzamiento que gira por macizos (~1 km), con contactos de escalón
-// corto — bancos claros de caliza o arenisca alternan con lutitas oscuras. El
-// buzamiento hace que la misma capa corte la ladera en diagonal, no en curva
-// de nivel.
-float strata(float y, float wx, float wz, float shore_k) {
-    const float dip_a = 6.2831853f * value_noise(wx * 0.0010f + 3.0f, wz * 0.0010f - 8.0f);
-    const float dip = 0.10f + 0.12f * value_noise(wx * 0.0016f - 5.0f, wz * 0.0016f + 2.0f);
-    const float yt = y + dip * (wx * std::cos(dip_a) + wz * std::sin(dip_a));
-    const float layer = 0.5f + 0.5f * std::sin(yt * 0.14f + 1.3f * std::sin(yt * 0.037f));
-    const float bed = glm::smoothstep(0.35f, 0.62f, layer);
-    return glm::mix(1.0f, glm::mix(0.88f, 1.08f, bed), 1.0f - shore_k);
+// Meteorización de la roca sin capas simuladas: manchas irregulares de tres
+// tamaños (~230, 70 y 22 m) en [-1, 1], sin ninguna función periódica de la
+// cota. Un seno de la altura, por mucho que cambie de fase, dibuja anillos
+// paralelos en la ladera; las capas solo se pintan donde el LEM las tiene.
+float weathering_mottle(float wx, float wz, float seed) {
+    const float broad = value_noise(wx * 0.0043f + seed, wz * 0.0043f - seed);
+    const float mid = value_noise((wx + 0.6f * wz) * 0.0122f - seed, (wz - 0.6f * wx) * 0.0122f);
+    const float fine = value_noise(wx * 0.045f, wz * 0.045f + seed);
+    return 2.0f * (0.50f * broad + 0.32f * mid + 0.18f * fine) - 1.0f;
 }
 
 // Foliación del gneis: bandas claras (cuarzo y feldespato) y oscuras (biotita
@@ -396,16 +394,12 @@ glm::vec3 Palette::rock(float y, float climate, float wx, float wz,
     if (crystalline_) {
         return c * gneiss_foliation(y, wx, wz);
     }
-    // Estratos con matiz además de valor: capas ferruginosas (pardo rojizo)
-    // alternan con las grises cada ~70 m de cota, con fase propia por zona
-    // (~330 m) para que dos laderas lejanas no rimen.
-    const float phase = 6.2831853f * value_noise(wx * 0.003f - 17.0f, wz * 0.003f + 4.0f);
-    const float band = 0.5f + 0.5f * std::sin(y * 0.09f + phase);
-    // Iter. 7: capa ferruginosa más tenue (0.75 → 0.30): con el peso
-    // anterior las capas pintaban rayas pardas horizontales en cada ladera.
-    c = glm::mix(c, c * glm::vec3{1.16f, 0.92f, 0.72f},
-                 0.30f * glm::smoothstep(0.50f, 0.90f, band) * (1.0f - shore_k));
-    return c * rock_banding(y, wx, wz) * strata(y, wx, wz, shore_k);
+    // Óxidos de hierro donde el agua escurre y se seca: manchas pardas tenues
+    // sobre el matiz de la formación.
+    const float inland = 1.0f - shore_k;
+    const float rust = glm::smoothstep(0.05f, 0.55f, weathering_mottle(wx, wz, 31.0f));
+    c = glm::mix(c, c * glm::vec3{1.12f, 0.95f, 0.80f}, 0.30f * rust * inland);
+    return c * (0.93f + 0.13f * weathering_mottle(wx, wz, 7.0f) * inland);
 }
 
 // Nieve con gradiente de cota: sucia y azulada-gris junto al límite (polvo de
