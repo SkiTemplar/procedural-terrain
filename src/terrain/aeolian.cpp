@@ -29,6 +29,13 @@ constexpr int kReferenceEvery = 8;
 // Límites del factor de salto por aceleración del viento.
 constexpr float kSpeedupMin = 0.2f;
 constexpr float kSpeedupMax = 3.0f;
+// Dos cajas de semiancho 2 (varianza 2 cada una) = gaussiana de 2 celdas: el
+// ruido de losas mide 1-3 celdas y la cara de avalancha, varias más.
+constexpr int kGateBlurRadius = 2;
+constexpr int kGateBlurPasses = 2;
+// Una cara cuya caída forma menos de 60° (coseno 0.5) con algún viento del
+// régimen es de sotavento; las demás son barlovento o flancos.
+constexpr float kLeeMinCos = 0.5f;
 // Segmentos fijos del barrido de sombra (no dependen de los hilos): cada uno
 // arranca antes, donde la envolvente ya no llega desde más lejos (cae más
 // que todo el relieve), así que el resultado es idéntico al de un barrido
@@ -80,6 +87,8 @@ struct WernerState {
     std::vector<std::int32_t> qty;
     std::vector<std::uint8_t> row_check; // filas a evaluar en la avalancha
     std::vector<std::uint8_t> row_sent;  // filas con envíos en la última decisión
+    std::vector<float> smooth;           // superficie suavizada del corte de reptación
+    std::vector<std::uint8_t> steep;     // 1 = cara de avalancha: no repta
 };
 
 void apply_delta(WernerState& st) {
@@ -232,6 +241,46 @@ std::uint64_t transport(WernerState& st, const WindMode& mode, std::uint32_t ste
     return moved.load();
 }
 
+// ¿Cae a sotavento de algún viento del régimen una ladera de gradiente (dx, dz)?
+bool falls_to_lee(const WernerParams& p, float dx, float dz) {
+    const float needed = kLeeMinCos * std::sqrt(dx * dx + dz * dz);
+    return std::any_of(p.modes.begin(), p.modes.end(), [&](const WindMode& m) {
+        return m.weight > 0.0f && -(dx * m.to_x + dz * m.to_z) >= needed;
+    });
+}
+
+// Marca las caras de avalancha: pendiente suavizada por encima del corte y
+// caída a sotavento. Un barlovento empinado no lo sostiene ninguna avalancha:
+// si se protegiera, quedaría una meseta con borde en mitad de la ladera.
+void mark_steep_faces(WernerState& st) {
+    const int res = st.p.res;
+    st.smooth = st.h;
+    for (int pass = 0; pass < kGateBlurPasses; ++pass) {
+        box_blur_periodic(st.smooth, st.smooth, res, kGateBlurRadius, st.rows);
+    }
+    const float limit = st.p.creep_max_tan * 2.0f * st.p.cell_m;
+    std::for_each(std::execution::par, st.rows.begin(), st.rows.end(), [&](int z) {
+        std::size_t nb[kNbr];
+        for (int x = 0; x < res; ++x) {
+            neighbours(x, z, res, nb);
+            const float dx = st.smooth[nb[0]] - st.smooth[nb[1]];
+            const float dz = st.smooth[nb[2]] - st.smooth[nb[3]];
+            const bool face =
+                dx * dx + dz * dz >= limit * limit && falls_to_lee(st.p, dx, dz);
+            st.steep[at(x, z, res)] = face ? 1 : 0;
+        }
+    });
+}
+
+// ¿Está la arista (i, j) fuera de las caras de avalancha? Simétrica en i y j:
+// las dos celdas deciden lo mismo y la masa se conserva.
+bool creeps(const WernerState& st, std::size_t i, std::size_t j) {
+    if (st.p.creep_smooth_gate) {
+        return !st.steep[i] && !st.steep[j];
+    }
+    return std::abs(st.h[i] - st.h[j]) <= st.p.creep_max_tan * st.p.cell_m;
+}
+
 // Unidades que reptan de i a j (i más alta) por la arista (i, j): fracción
 // `creep` del desnivel, con redondeo estocástico de clave simétrica (las dos
 // celdas calculan el mismo valor) y sin vaciar la celda (cuarto de su arena
@@ -239,7 +288,7 @@ std::uint64_t transport(WernerState& st, const WindMode& mode, std::uint32_t ste
 std::int32_t creep_flux(const WernerState& st, std::size_t i, std::size_t j,
                         std::uint32_t step) {
     const float drop = st.h[i] - st.h[j];
-    if (drop <= 0.0f || st.sand[i] <= 0 || drop > st.p.creep_max_tan * st.p.cell_m) {
+    if (drop <= 0.0f || st.sand[i] <= 0 || !creeps(st, i, j)) {
         return 0;
     }
     const auto lo = static_cast<std::uint32_t>(std::min(i, j));
@@ -254,6 +303,9 @@ std::int32_t creep_flux(const WernerState& st, std::size_t i, std::size_t j,
 // calculados igual desde los dos lados: conserva la masa exactamente.
 void creep(WernerState& st, std::uint32_t step) {
     const int res = st.p.res;
+    if (st.p.creep_smooth_gate) {
+        mark_steep_faces(st);
+    }
     std::for_each(std::execution::par, st.rows.begin(), st.rows.end(), [&](int z) {
         std::size_t nb[kNbr];
         for (int x = 0; x < res; ++x) {
@@ -418,7 +470,9 @@ std::uint64_t run_werner(std::vector<std::int32_t>& sand, const std::vector<floa
                    std::vector<std::int8_t>(n, -1),
                    std::vector<std::int32_t>(n, 0),
                    std::vector<std::uint8_t>(static_cast<std::size_t>(res), 1),
-                   std::vector<std::uint8_t>(static_cast<std::size_t>(res), 0)};
+                   std::vector<std::uint8_t>(static_cast<std::size_t>(res), 0),
+                   {},
+                   std::vector<std::uint8_t>(p.creep_smooth_gate ? n : 0)};
     for (std::size_t i = 0; i < n; ++i) {
         st.h[i] = (bedrock.empty() ? 0.0f : bedrock[i]) + p.unit_m * static_cast<float>(sand[i]);
     }

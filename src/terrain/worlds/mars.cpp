@@ -24,7 +24,6 @@
 
 #include "terrain/lake_fill.h"
 #include "terrain/macro_priors.h"
-#include "terrain/rockfall.h"
 #include "terrain/world_recipe.h"
 #include "terrain/worlds/dunes.h"
 
@@ -64,9 +63,19 @@ constexpr float kMaxDiameterM = 8000.0f;
 // ritman la degradación de los cráteres noeicos (Craddock y Howard 2002).
 constexpr float kDiffusivityM2PerMyr = 0.8f;
 constexpr float kEraseRatio = 0.6f;
+// Tiempo (Myr) que el canchal lleva reptando desde los últimos
+// desprendimientos.
+constexpr float kTalusAgeMyr = 50.0f;
 // Épocas de degradación (de igual flujo de impactos cada una).
 constexpr int kEarlyEpochs = 12;
 constexpr int kLateEpochs = 6;
+// La última época de igual flujo dura casi 1 Ga, y cada impacto recibe la
+// dosis entera de la suya: un cráter de 10 Myr quedaría tan borrado como uno
+// de 900. Se parte en mitades hasta esta edad (Ga) para que ningún cráter
+// joven reciba más del doble de la degradación que le toca.
+constexpr double kFreshestEpochGa = 0.01;
+// Menor fracción de cuenco que se distingue: evita el logaritmo de 0.
+constexpr double kMinBowlLeft = 1e-6;
 // En el grid macro un cráter necesita al menos esta anchura (celdas) para
 // ser algo más que ruido de una celda.
 constexpr float kMacroMinCraterCells = 3.0f;
@@ -165,6 +174,39 @@ std::vector<double> epoch_ages(double from_ga, double to_ga, int epochs) {
     return ages;
 }
 
+// Épocas de los impactos posteriores al cañón: las de igual flujo más las
+// mitades sucesivas de la última.
+std::vector<double> late_epoch_ages() {
+    std::vector<double> ages = epoch_ages(kMarsFluvialEndGa, 0.0, kLateEpochs);
+    ages.pop_back();
+    while (ages.back() > kFreshestEpochGa) {
+        ages.push_back(0.5 * ages.back());
+    }
+    ages.push_back(0.0);
+    return ages;
+}
+
+// Fracción de la profundidad de un cuenco parabólico que queda en su centro
+// tras una dosis de difusión (convolución exacta con la gaussiana 2·dosis).
+double bowl_left(double diameter_m, double dose_m2) {
+    const double u = 0.25 * diameter_m * diameter_m / (4.0 * std::max(dose_m2, 1e-9));
+    return std::max(kMinBowlLeft, 1.0 + std::expm1(-u) / u);
+}
+
+// Impactos con la edad de exposición que les corresponde en superficie: el
+// material que rellena un cuenco al degradarse es polvo y regolito maduro,
+// así que el basalto a la vista mengua con la profundidad perdida. En la
+// ley exponencial del polvo eso equivale a sumar τ·ln(1/fracción) a la edad.
+std::vector<Impact> age_by_infill(std::span<const Impact> batch, double dose_m2) {
+    std::vector<Impact> out(batch.begin(), batch.end());
+    for (Impact& imp : out) {
+        const double infill = -std::log(bowl_left(imp.diameter_m, dose_m2));
+        imp.age_ga = std::min(kSurfaceAgeGa,
+                              imp.age_ga + kDustSettleGa * static_cast<float>(infill));
+    }
+    return out;
+}
+
 // Época a época: los impactos de su intervalo y después la difusión de la
 // dosis de la época. La última época toma todos los impactos que queden.
 void run_period(impacts::Surface& s, std::span<const Impact> history,
@@ -176,9 +218,15 @@ void run_period(impacts::Surface& s, std::span<const Impact> history,
         while (next < history.size() && history[next].age_ga > end_age) {
             ++next;
         }
-        impacts::apply_batch(s, history.subspan(first, next - first));
-        const double dose = impacts::degradation_dose_m2(ages[e - 1], kDiffusivityM2PerMyr)
-                          - impacts::degradation_dose_m2(ages[e], kDiffusivityM2PerMyr);
+        const std::span<const Impact> batch = history.subspan(first, next - first);
+        const double dose_to_now = impacts::degradation_dose_m2(ages[e - 1], kDiffusivityM2PerMyr);
+        if (s.exposure_age.empty()) {
+            impacts::apply_batch(s, batch);
+        } else {
+            impacts::apply_batch(s, age_by_infill(batch, dose_to_now));
+        }
+        const double dose =
+            dose_to_now - impacts::degradation_dose_m2(ages[e], kDiffusivityM2PerMyr);
         impacts::diffuse(s.height, s.res, s.cell_m, static_cast<float>(dose));
     }
 }
@@ -346,9 +394,15 @@ void apply_mars_late_impacts(TerrainData& data, const TerrainConfig& cfg) {
     const int res = hf.resolution();
     std::vector<float> exposure(hf.data().size(), kSurfaceAgeGa);
     impacts::Surface s{res, hf.cell_size(), -0.5f * hf.size(), hf.data(), exposure, {}};
-    run_period(s, mars_history(cfg).late, epoch_ages(kMarsFluvialEndGa, 0.0, kLateEpochs));
+    run_period(s, mars_history(cfg).late, late_epoch_ages());
     data.albedo_res = std::min(res, kAlbedoMaxRes);
     data.surface_albedo = dust_albedo(exposure, res, data.albedo_res);
+}
+
+RockfallParams mars_rockfall_params() noexcept {
+    RockfallParams p;
+    p.creep_dose_m2 = kDiffusivityM2PerMyr * kTalusAgeMyr;
+    return p;
 }
 
 void deposit_mars_sand(TerrainData& data, const TerrainConfig& cfg) {

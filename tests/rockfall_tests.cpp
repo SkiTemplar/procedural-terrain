@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <vector>
 
 namespace {
@@ -154,6 +155,53 @@ TEST(Rockfall, ElAguaSeLlevaElDerrubioYNoQuedaPerchada) {
         }
     }
     EXPECT_GT(res.stats.evacuated_m3, 0.0);
+}
+
+TEST(Rockfall, LaReptacionFundeLosConosSinPerderDerrubio) {
+    // Pared acanalada: cada canal lleva sus paquetes a un solo pie y levanta un
+    // cono con cima de una celda.
+    terrain::Heightfield hf = cliff_over_plain();
+    for (int z = 0; z < kRes; ++z) {
+        for (int x = 0; x < kWallX; ++x) {
+            const int off = std::abs(z % 12 - 6);
+            hf.at(x, z) = 14.0f + 2.8f * static_cast<float>(kWallX - x) + 1.5f * static_cast<float>(off);
+        }
+    }
+    terrain::Heightfield crept = hf;
+    const auto fall = [](terrain::Heightfield& h, const terrain::RockfallParams& p) {
+        return terrain::rockfall_talus(h, uniform(1.0f), uniform(0.7f), uniform(kNoWater), -100.0f, p);
+    };
+    terrain::RockfallParams with_creep;
+    with_creep.creep_dose_m2 = 40.0f;
+    const auto raw = fall(hf, {});
+    const auto soft = fall(crept, with_creep);
+    // Cimas de una celda en el derrubio: más de 0.5 m sobre sus ocho vecinas.
+    const auto peaks = [](const terrain::Heightfield& h) {
+        int n = 0;
+        for (int z = 1; z < kRes - 1; ++z) {
+            for (int x = kWallX; x < kRes - 1; ++x) {
+                float top = -1e9f;
+                for (int k = 0; k < 8; ++k) {
+                    top = std::max(top, h.at(x + kDx[k], z + kDz[k]));
+                }
+                n += h.at(x, z) > top + 0.5f ? 1 : 0;
+            }
+        }
+        return n;
+    };
+    const auto volume = [](const std::vector<float>& t) {
+        return std::accumulate(t.begin(), t.end(), 0.0);
+    };
+    printf("  conos: %d cimas sin reptacion, %d con ella\n", peaks(hf), peaks(crept));
+    EXPECT_GT(peaks(hf), 3);
+    EXPECT_EQ(peaks(crept), 0);
+    EXPECT_NEAR(volume(soft.talus_m), volume(raw.talus_m), 1e-3 * volume(raw.talus_m));
+    const std::vector<float>& a = hf.data();
+    EXPECT_NEAR(volume(crept.data()), volume(a), 1e-5 * volume(a));
+    // Solo se mueve derrubio: la roca bajo él queda donde estaba.
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        ASSERT_NEAR(crept.data()[i] - soft.talus_m[i], a[i] - raw.talus_m[i], 1e-2f) << i;
+    }
 }
 
 TEST(Rockfall, Determinista) {

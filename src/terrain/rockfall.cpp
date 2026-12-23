@@ -29,6 +29,11 @@ constexpr int kMaxCascadeSteps = 64;
 // pared que se desmorona: no genera paquete (la térmica ya lo alisa).
 constexpr float kMinDetachM = 0.05f;
 constexpr float kMinParcelM = 1e-4f;
+// Reptación del derrubio: difusividad por pasada en celdas² (estable con 4
+// vecinas por debajo de 0.25) y fracción del espesor que cabe por arista, que
+// impide ceder más derrubio del que hay.
+constexpr float kCreepRate = 0.2f;
+constexpr float kCreepEdgeShare = 0.25f;
 constexpr float kNoWater = -std::numeric_limits<float>::infinity();
 
 // Ángulos de reposo del derrubio (Statham 1976; canchales alpinos 33-37°) y
@@ -235,6 +240,54 @@ void deposit_cascade(std::vector<float>& h, std::vector<float>& talus,
     h[c] += v;
     talus[c] += v;
     budget.deposited_m += v;
+}
+
+// Vecinas ortogonales dentro de kDx/kDz.
+constexpr int kOrtho[4] = {1, 3, 4, 6};
+
+// Reptación del derrubio suelto: difusión lineal con el flujo de cada arista
+// acotado por el espesor de la celda alta, calculado igual desde los dos
+// lados (conserva la masa). La roca no se mueve y el agua no recibe nada.
+void creep_debris(std::vector<float>& h, std::vector<float>& talus, const Grid& g,
+                  const std::vector<float>& water, float dose_m2) {
+    const float dose_cells = dose_m2 / (g.cell * g.cell);
+    const int passes = static_cast<int>(std::ceil(dose_cells / kCreepRate));
+    if (passes <= 0) {
+        return;
+    }
+    const float rate = dose_cells / static_cast<float>(passes);
+    const auto rows = interior_rows(g.res);
+    std::vector<float> delta(h.size(), 0.0f);
+    // Derrubio que baja de i a j por su arista (0 si j no está más baja).
+    const auto flux = [&](std::size_t i, std::size_t j) {
+        const float drop = h[i] - h[j];
+        if (drop <= 0.0f || talus[i] <= 0.0f || !std::isnan(water[j])) {
+            return 0.0f;
+        }
+        return std::min(rate * drop, kCreepEdgeShare * talus[i]);
+    };
+    for (int pass = 0; pass < passes; ++pass) {
+        std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int z) {
+            for (int x = 1; x < g.res - 1; ++x) {
+                const std::size_t i = g.idx(x, z);
+                float d = 0.0f;
+                for (const int k : kOrtho) {
+                    if (g.interior(x + kDx[k], z + kDz[k])) {
+                        const std::size_t j = g.idx(x + kDx[k], z + kDz[k]);
+                        d += flux(j, i) - flux(i, j);
+                    }
+                }
+                delta[i] = d;
+            }
+        });
+        std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int z) {
+            for (int x = 1; x < g.res - 1; ++x) {
+                const std::size_t i = g.idx(x, z);
+                h[i] += delta[i];
+                talus[i] = std::max(0.0f, talus[i] + delta[i]);
+            }
+        });
+    }
 }
 
 } // namespace
@@ -449,6 +502,8 @@ RockfallResult rockfall_talus(Heightfield& hf, const std::vector<float>& crit_ta
     //    se mueve; la roca de debajo no) y nunca entra en el agua.
     relax_slopes(hf, repose_tan, params.relax_iterations, 0.005f, &out.talus_m,
                  &water_level);
+    // 4) Los conos de pies de caída vecinos se funden en un canchal continuo.
+    creep_debris(h, out.talus_m, g, water_level, params.creep_dose_m2);
     out.stats.deposited_m3 = budget.deposited_m * cell_area;
     out.stats.evacuated_m3 = budget.evacuated_m * cell_area;
     return out;

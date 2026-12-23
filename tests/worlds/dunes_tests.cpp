@@ -150,6 +150,53 @@ TEST(MotorEolico, DeUnMantoLlanoSalenDunasAsimetricas) {
     EXPECT_LE(m.max_sand_slope_deg, 35.0f);
 }
 
+TEST(MotorEolico, LaCalmaAlisaElBarloventoYRespetaLaCaraDeAvalancha) {
+    // Duna 2D (barlovento a tan 0.25, sotavento a tan 0.60) con escalones
+    // sueltos de 3 m repartidos por el barlovento, más altos que el corte
+    // entre celdas vecinas.
+    constexpr int kCrest = 90;
+    constexpr float kStoss = 0.25f;
+    constexpr float kLee = 0.60f;
+    ae::WernerParams p = engine_params(60);
+    p.erode_prob = 0.0f;
+    p.creep = 0.15f;
+    p.creep_max_tan = 0.40f;
+    p.creep_smooth_gate = true;
+    std::vector<std::int32_t> sand(static_cast<std::size_t>(kRes) * kRes);
+    for (int z = 0; z < kRes; ++z) {
+        for (int x = 0; x < kRes; ++x) {
+            const float top = kStoss * kCell * static_cast<float>(kCrest);
+            const float h = x <= kCrest
+                ? kStoss * kCell * static_cast<float>(x)
+                : std::max(0.0f, top - kLee * kCell * static_cast<float>(x - kCrest));
+            const bool bump = x > 20 && x < 70 && x % 9 < 2 && z % 9 < 3;
+            sand[static_cast<std::size_t>(z) * kRes + x] =
+                static_cast<std::int32_t>(std::lround((h + 5.0f + (bump ? 3.0f : 0.0f)) / p.unit_m));
+        }
+    }
+    // Mayor desnivel (m) entre vecinas en z: 0 en la duna sin escalones.
+    const auto roughness = [&](const std::vector<std::int32_t>& s) {
+        std::int32_t worst = 0;
+        for (int z = 0; z + 1 < kRes; ++z) {
+            for (int x = 25; x < 65; ++x) {
+                const std::size_t i = static_cast<std::size_t>(z) * kRes + x;
+                worst = std::max(worst, std::abs(s[i] - s[i + kRes]));
+            }
+        }
+        return p.unit_m * static_cast<float>(worst);
+    };
+    auto calm = sand;
+    ae::run_werner(calm, {}, p);
+    const std::size_t row = static_cast<std::size_t>(64) * kRes;
+    const float lee = p.unit_m * static_cast<float>(calm[row + 96] - calm[row + 104]) / (8.0f * kCell);
+    std::printf("  calma: escalones %.2f -> %.2f m, sotavento tan %.2f\n",
+                static_cast<double>(roughness(sand)), static_cast<double>(roughness(calm)),
+                static_cast<double>(lee));
+    EXPECT_EQ(total(calm), total(sand));
+    EXPECT_LT(roughness(calm), 0.5f);
+    EXPECT_NEAR(lee, kLee, 0.05f);
+}
+
 TEST(MotorEolico, LaRelajacionDejaLaArenaAlReposoSinPerderMasa) {
     constexpr int res = 64;
     std::vector<float> bed(static_cast<std::size_t>(res) * res, 0.0f);
@@ -232,6 +279,38 @@ TEST(MundoDunes, SinAguaNiNieveNiMar) {
     std::printf("  erg: arena %.0f %%, grava+roca %.0f %%\n", 100.0 * sand, 100.0 * bare);
     EXPECT_GT(sand, 0.2);
     EXPECT_GT(bare, 0.05); // el sustrato aflora en las interdunas
+}
+
+TEST(MundoDunes, ElBarloventoNoTieneParchesEmpinados) {
+    // Celda de arena que mira a barlovento con más de 25° cuando el promedio
+    // de su entorno (±40 m) no llega a 18°: un escalón de losas congelado.
+    const auto& data = erg_world();
+    const auto& hf = data.height;
+    const float cell = hf.cell_size();
+    const int res = hf.resolution();
+    const int reach = static_cast<int>(std::lround(40.0f / cell));
+    const auto rise = [&](int x, int z, int d) { // tan de subida con el viento
+        return ((hf.at(x + d, z) - hf.at(x - d, z)) * data.wind.x
+                + (hf.at(x, z + d) - hf.at(x, z - d)) * data.wind.y)
+             / (2.0f * static_cast<float>(d) * cell);
+    };
+    std::size_t stoss = 0;
+    std::size_t patch = 0;
+    for (int z = reach; z < res - reach; ++z) {
+        for (int x = reach; x < res - reach; ++x) {
+            const float wide = rise(x, z, reach);
+            if (data.sand_m[static_cast<std::size_t>(z) * res + x] < 2.0f || wide < 0.05f
+                || wide > 0.32f) {
+                continue;
+            }
+            ++stoss;
+            patch += rise(x, z, 1) > 0.47f ? 1u : 0u;
+        }
+    }
+    ASSERT_GT(stoss, 1000u);
+    const double frac = static_cast<double>(patch) / static_cast<double>(stoss);
+    std::printf("  barlovento: %.3f %% en parches empinados (%zu celdas)\n", 100.0 * frac, stoss);
+    EXPECT_LT(frac, 0.002);
 }
 
 TEST(MundoDunes, CarasDeAvalanchaYBarloventoTendido) {

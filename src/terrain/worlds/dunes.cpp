@@ -48,12 +48,14 @@ constexpr float kErosionSpeedup = 0.06f; // 1/m
 constexpr float kSpeedupSlopeM = 30.0f;
 constexpr float kSpeedupRadiusM = 150.0f;
 constexpr int kWindCycleSteps = 40;
-// Fase final en calma: reptación limitada a pendientes tendidas (< 26.5°) que
-// alisa la rugosidad de losa a escala de celda (artefacto de discretizar en
-// losas de 1 m) sin tocar caras de avalancha.
+// Fase final en calma: reptación que alisa la rugosidad de losa a escala de
+// celda (artefacto de discretizar en losas de 1 m) sin tocar las caras de
+// avalancha. El corte (~22°) se mide sobre la superficie suavizada: entre
+// celdas vecinas congelaba los escalones sueltos del barlovento, que quedaban
+// como manchas claras.
 constexpr int kCalmSteps = 60;
 constexpr float kCalmCreep = 0.15f;
-constexpr float kCalmCreepMaxTan = 0.5f;
+constexpr float kCalmCreepMaxTan = 0.40f;
 // Reposo de la arena seca (cara de avalancha). A resolución fina el límite
 // por pares de vecinas deja caras de hasta 1.08 veces la tangente cuando la
 // cara mira a 22.5° de la rejilla: medio grado menos las mantiene <= 34.5°.
@@ -367,6 +369,7 @@ std::vector<float> run_automaton(const ErgFrame& frame, std::vector<float> bedro
     calm.erode_prob = 0.0f;
     calm.creep = kCalmCreep;
     calm.creep_max_tan = kCalmCreepMaxTan;
+    calm.creep_smooth_gate = true;
     calm.steps = kCalmSteps;
     aeolian::run_werner(units, bed, calm);
     std::vector<float> sand(units.size());

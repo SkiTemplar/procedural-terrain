@@ -1528,7 +1528,9 @@ TerrainData generate(const TerrainConfig& cfg,
         && rock_crit.size() == data.height.data().size()) {
         report("desprendimientos");
         RockfallResult fall = rockfall_talus(data.height, rock_crit, repose,
-                                             data.hydrology.water_level, cfg.sea_level);
+                                             data.hydrology.water_level, cfg.sea_level,
+                                             recipe.late_history ? mars_rockfall_params()
+                                                                 : RockfallParams{});
         data.rockfall_stats = fall.stats;
         talus_m = std::move(fall.talus_m);
     }
