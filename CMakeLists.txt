@@ -33,6 +33,7 @@ add_library(terrain_gen STATIC
         src/terrain/generator.cpp
         src/terrain/detail.cpp
         src/terrain/lem.cpp
+        src/terrain/lithosol.cpp
         src/terrain/landform_stats.cpp
         src/terrain/rockfall.cpp
         src/terrain/preset.cpp

@@ -3,6 +3,7 @@
 #include "render/instanced_mesh.h"
 #include "terrain/detail.h"
 #include "terrain/generator.h"
+#include "terrain/lithosol.h"
 #include "veg/models.h"
 
 #include <glm/glm.hpp>
@@ -34,6 +35,7 @@ public:
 private:
     const terrain::TerrainData* data_;
     const terrain::DetailSampler* sampler_;
+    terrain::LithosolMapper lithosol_;
     ModelData model_;
     std::optional<render::InstancedMesh> mesh_;
     glm::vec2 last_center_{1e9f, 1e9f};

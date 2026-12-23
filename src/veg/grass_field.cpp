@@ -36,7 +36,7 @@ float hash01(std::uint32_t x, std::uint32_t z, std::uint32_t salt) {
 
 GrassField::GrassField(const terrain::TerrainData& data,
                        const terrain::DetailSampler& sampler)
-    : data_(&data), sampler_(&sampler), model_(make_grass()) {}
+    : data_(&data), sampler_(&sampler), lithosol_(data), model_(make_grass()) {}
 
 void GrassField::update(const glm::vec3& camera_pos) {
     const glm::vec2 c{camera_pos.x, camera_pos.z};
@@ -103,7 +103,12 @@ void GrassField::rebuild(const glm::vec3& camera_pos) {
             const size_t i = static_cast<size_t>(z) * static_cast<size_t>(res)
                            + static_cast<size_t>(x);
             const auto m = data_->material[i];
-            if (m != terrain::Material::Grass && m != terrain::Material::Forest) {
+            // Roca volcánica: la hierba de grieta o el césped de andosol que
+            // le corresponde por su edad (terrain/lithosol.h).
+            const bool thin_soil = m == terrain::Material::Rock;
+            const float thin_herb = thin_soil ? lithosol_.at(x, z).herb : 0.0f;
+            if (m != terrain::Material::Grass && m != terrain::Material::Forest
+                && thin_herb <= 0.0f) {
                 continue;
             }
             if (!std::isnan(data_->hydrology.water_level[i])) {
@@ -131,7 +136,8 @@ void GrassField::rebuild(const glm::vec3& camera_pos) {
                                     ? terrain::biome_traits(data_->biome[i]).grass_cover
                                     : 1.0f;
             const float density =
-                ((m == terrain::Material::Forest) ? 0.45f : 1.0f) * cover;
+                thin_soil ? thin_herb
+                          : ((m == terrain::Material::Forest) ? 0.45f : 1.0f) * cover;
             if (m == terrain::Material::Forest) {
                 base_h *= 0.7f;
             }
