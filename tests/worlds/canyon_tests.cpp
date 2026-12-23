@@ -4,6 +4,7 @@
 #include "terrain/generator.h"
 #include "terrain/lem.h"
 #include "terrain/preset.h"
+#include "terrain/river_ribbon.h"
 #include "terrain/world_recipe.h"
 
 #include <gtest/gtest.h>
@@ -339,6 +340,82 @@ void check_arid_materials(const terrain::TerrainData& data) {
                 100.0 * static_cast<double>(count(terrain::Material::Gravel)) / cells);
 }
 
+// Mayor desnivel de la lámina de río a menos de `radius` celdas de la celda.
+float section_step(const terrain::TerrainData& data, std::size_t i, int radius) {
+    const int res = data.height.resolution();
+    const auto& hydro = data.hydrology;
+    const int x = static_cast<int>(i % static_cast<std::size_t>(res));
+    const int z = static_cast<int>(i / static_cast<std::size_t>(res));
+    float step = 0.0f;
+    for (int nz = std::max(z - radius, 0); nz <= std::min(z + radius, res - 1); ++nz) {
+        for (int nx = std::max(x - radius, 0); nx <= std::min(x + radius, res - 1); ++nx) {
+            const std::size_t j = static_cast<std::size_t>(nz) * res + nx;
+            if (!std::isnan(hydro.water_level[j])) {
+                step = std::max(step, std::abs(hydro.water_level[j] - hydro.water_level[i]));
+            }
+        }
+    }
+    return step;
+}
+
+// Vecina con más caudal que la celda: sin ella el eje del río se corta.
+bool has_receiver(const terrain::TerrainData& data, std::size_t i) {
+    const int res = data.height.resolution();
+    const auto& flow = data.hydrology.flow;
+    const int x = static_cast<int>(i % static_cast<std::size_t>(res));
+    const int z = static_cast<int>(i / static_cast<std::size_t>(res));
+    if (x == 0 || z == 0 || x == res - 1 || z == res - 1) {
+        return true; // sale del recorte
+    }
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (flow[static_cast<std::size_t>(z + dz) * res + (x + dx)] > flow[i]) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// El río alóctono es una lámina continua y horizontal a lo ancho de su cauce:
+// sin cortes de eje, sin lagos encajados y sin copiar la sección del lecho.
+void check_continuous_trunk(const terrain::TerrainData& data) {
+    constexpr int kSectionCells = 3; // ~30 m a cada lado del eje a 1024²
+    const auto& hydro = data.hydrology;
+    const float trunk = 0.5f * *std::max_element(hydro.flow.begin(), hydro.flow.end());
+    const terrain::RiverRibbon ribbon = terrain::compute_river_ribbon(data);
+    int cells = 0;
+    int dry = 0;
+    int cut = 0;
+    int lake = 0;
+    int ribboned = 0;
+    std::vector<float> steps;
+    for (std::size_t i = 0; i < hydro.flow.size(); ++i) {
+        if (hydro.flow[i] < trunk) {
+            continue;
+        }
+        ++cells;
+        cut += has_receiver(data, i) ? 0 : 1;
+        lake += hydro.lake[i];
+        ribboned += ribbon.half_width_m[i] > 0.0f ? 1 : 0;
+        if (std::isnan(hydro.water_level[i])) {
+            ++dry;
+            continue;
+        }
+        steps.push_back(section_step(data, i, kSectionCells));
+    }
+    ASSERT_FALSE(steps.empty());
+    const float step = percentile(steps, 0.9f);
+    std::printf("  canon: troncal de %d celdas, %d secas, %d sin receptora, %d de lago, "
+                "%d con cinta; desnivel transversal p90 %.2f m\n",
+                cells, dry, cut, lake, ribboned, step);
+    EXPECT_LE(dry, 2);
+    EXPECT_EQ(cut, 0);
+    EXPECT_EQ(lake, 0);
+    EXPECT_EQ(ribboned, 0);
+    EXPECT_LT(step, 1.0f);
+}
+
 } // namespace
 
 // Un solo test para el mundo a 1024²: ctest lanza cada test en su proceso y
@@ -356,6 +433,10 @@ TEST(MundoCanyon, CumpleElContratoDeCanyonlands) {
     {
         SCOPED_TRACE("río alóctono: entra y sale por bordes distintos con su caudal");
         check_exogenous_river(data);
+    }
+    {
+        SCOPED_TRACE("río alóctono: lámina continua y horizontal a lo ancho");
+        check_continuous_trunk(data);
     }
     {
         SCOPED_TRACE("histograma de cotas con al menos dos modas");

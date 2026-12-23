@@ -23,9 +23,12 @@ constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
 constexpr int kSlopeReachCells = 8;
 
 // Grafo del eje: celdas con lámina de río (no lago) y caudal de río. La
-// receptora es la vecina de más caudal entre las que tienen más que la
-// propia (el caudal solo crece aguas abajo); el donante principal, la celda
-// de más caudal que la tiene por receptora.
+// receptora es la vecina de MENOS caudal entre las que tienen más que la
+// propia: el caudal crece en cada paso del D8, así que esa es la siguiente
+// celda de la cadena. (Con la de más caudal, en una curva cerrada el eje
+// atajaba por la vecina de dos pasos más abajo y dejaba celdas sueltas, sin
+// donante, con la lámina cortada.) El donante principal es la celda de más
+// caudal que la tiene por receptora.
 struct AxisGraph {
     std::vector<std::size_t> cell;        // índice de muestra por nodo
     std::vector<std::uint32_t> node_of;   // por muestra: nodo o kNone
@@ -59,7 +62,7 @@ AxisGraph build_axis(const TerrainData& data) {
         const std::size_t i = g.cell[k];
         const int x = static_cast<int>(i % static_cast<std::size_t>(res));
         const int z = static_cast<int>(i / static_cast<std::size_t>(res));
-        float best = flow[i];
+        float best = std::numeric_limits<float>::max();
         for (int d = 0; d < 8; ++d) {
             const int nx = x + kDx[d];
             const int nz = z + kDz[d];
@@ -67,7 +70,7 @@ AxisGraph build_axis(const TerrainData& data) {
                 continue;
             }
             const std::size_t j = static_cast<std::size_t>(nz) * res + nx;
-            if (g.node_of[j] != kNone && flow[j] > best) {
+            if (g.node_of[j] != kNone && flow[j] > flow[i] && flow[j] < best) {
                 best = flow[j];
                 g.receiver[k] = g.node_of[j];
             }
@@ -157,37 +160,112 @@ glm::vec2 signed_offset(glm::vec2 p, glm::vec2 a, glm::vec2 b) {
     return {side * dist, dist};
 }
 
-} // namespace
+// Lámina de una muestra respecto al eje: desvío con signo y semiancho.
+struct AxisHit {
+    float lateral = 0.0f;
+    float half_width = 0.0f; // 0 = sin tramo de eje cerca
+};
 
-RiverRibbon compute_river_ribbon(const TerrainData& data) {
-    const auto& hf = data.height;
-    const int res = hf.resolution();
-    const std::size_t n = hf.data().size();
-    RiverRibbon out;
-    out.lateral_m.assign(n, 0.0f);
-    out.half_width_m.assign(n, 0.0f);
-    if (data.hydrology.water_level.size() != n || res < 3) {
-        return out;
+// Tramo de eje más cercano a `p` entre los que nacen a kRibbonSearchCells o
+// menos del nodo `source`. Se busca en la rejilla y no a lo largo de la cadena
+// de `source`: junto a una confluencia o a un nodo sin donante el tramo más
+// cercano es de otra cadena.
+AxisHit nearest_segment(const AxisGraph& g, const std::vector<glm::vec2>& axis,
+                        const std::vector<float>& half, int res, std::uint32_t source,
+                        glm::vec2 p) {
+    const int cx = static_cast<int>(g.cell[source] % static_cast<std::size_t>(res));
+    const int cz = static_cast<int>(g.cell[source] / static_cast<std::size_t>(res));
+    AxisHit hit;
+    float best = std::numeric_limits<float>::max();
+    for (int z = std::max(cz - kRibbonSearchCells, 0);
+         z <= std::min(cz + kRibbonSearchCells, res - 1); ++z) {
+        for (int x = std::max(cx - kRibbonSearchCells, 0);
+             x <= std::min(cx + kRibbonSearchCells, res - 1); ++x) {
+            const std::uint32_t k = g.node_of[static_cast<std::size_t>(z) * res + x];
+            if (k == kNone || g.receiver[k] == kNone) {
+                continue;
+            }
+            const std::uint32_t r = g.receiver[k];
+            const glm::vec2 o = signed_offset(p, axis[k], axis[r]);
+            if (o.y < best) {
+                best = o.y;
+                hit = {o.x, 0.5f * (half[k] + half[r])};
+            }
+        }
     }
-    // Río aluvial en equilibrio: la lámina ya ocupa el cauce que construyó el
-    // motor del mundo, de orilla a orilla; se pinta entera, sin cinta.
-    if (recipe_for(data.config.world).graded_rivers) {
-        return out;
-    }
-    const AxisGraph g = build_axis(data);
-    if (g.cell.empty()) {
-        return out;
-    }
-    const std::vector<glm::vec2> axis = smooth_axis(data, g);
-    std::vector<float> half(g.cell.size());
-    for (std::size_t k = 0; k < g.cell.size(); ++k) {
-        half[k] = node_half_width(data, g, k);
-    }
+    return hit;
+}
 
-    // Cada muestra de río (y su anillo de orilla seca, que también es vértice
-    // de la malla) hereda el nodo de eje más cercano por BFS: FIFO en orden de
-    // fila, determinista.
-    std::vector<std::uint32_t> source(n, kNone);
+// Suma a la sección las celdas secas que la tocan: son vértices de su orilla,
+// y con cinta el agua se recortaría entre ellas y el cauce.
+void add_dry_bank(const TerrainData& data, std::vector<std::uint8_t>& section) {
+    const int res = data.height.resolution();
+    const std::vector<std::uint8_t> wet = section;
+    for (std::size_t i = 0; i < wet.size(); ++i) {
+        if (!wet[i]) {
+            continue;
+        }
+        const int x = static_cast<int>(i % static_cast<std::size_t>(res));
+        const int z = static_cast<int>(i / static_cast<std::size_t>(res));
+        for (int d = 0; d < 8; ++d) {
+            const int nx = x + kDx[d];
+            const int nz = z + kDz[d];
+            if (nx < 0 || nz < 0 || nx >= res || nz >= res) {
+                continue;
+            }
+            const std::size_t j = static_cast<std::size_t>(nz) * res + nx;
+            if (std::isnan(data.hydrology.water_level[j])) {
+                section[j] = 1;
+            }
+        }
+    }
+}
+
+// Cauce del río alóctono encajonado (WorldRecipe::exterior_inflow): el agua
+// ocupa la sección entera, de pared a pared, y se pinta sin cinta. Son las
+// celdas de río a menos de un semiancho de régimen del eje troncal y a su
+// misma cota: un afluente deja de estar en la sección en cuanto sube.
+std::vector<std::uint8_t> trunk_section(const TerrainData& data, const AxisGraph& g) {
+    const auto& hydro = data.hydrology;
+    std::vector<std::uint8_t> section(hydro.flow.size(), 0);
+    if (!recipe_for(data.config.world).exterior_inflow) {
+        return section;
+    }
+    const int res = data.height.resolution();
+    const float cell = data.height.cell_size();
+    const float trunk_flow =
+        kTrunkFlowFrac * *std::max_element(hydro.flow.begin(), hydro.flow.end());
+    for (const std::size_t i : g.cell) {
+        if (hydro.flow[i] < trunk_flow) {
+            continue;
+        }
+        const float q = hydraulics::bankfull_discharge_m3s(hydro.flow[i] * cell * cell);
+        const int radius =
+            static_cast<int>(std::ceil(0.5f * hydraulics::regime_width_m(q) / cell));
+        const int x = static_cast<int>(i % static_cast<std::size_t>(res));
+        const int z = static_cast<int>(i / static_cast<std::size_t>(res));
+        for (int nz = std::max(z - radius, 0); nz <= std::min(z + radius, res - 1); ++nz) {
+            for (int nx = std::max(x - radius, 0); nx <= std::min(x + radius, res - 1); ++nx) {
+                const std::size_t j = static_cast<std::size_t>(nz) * res + nx;
+                const int dx = nx - x;
+                const int dz = nz - z;
+                if (dx * dx + dz * dz <= radius * radius && river_water(data, j)
+                    && hydro.water_level[j] <= hydro.water_level[i] + kTrunkSectionRiseM) {
+                    section[j] = 1;
+                }
+            }
+        }
+    }
+    add_dry_bank(data, section);
+    return section;
+}
+
+// Nodo de eje más cercano de cada muestra de río (y de su anillo de orilla
+// seca, que también es vértice de la malla) por BFS: FIFO en orden de fila,
+// determinista.
+std::vector<std::uint32_t> nearest_nodes(const TerrainData& data, const AxisGraph& g) {
+    const int res = data.height.resolution();
+    std::vector<std::uint32_t> source(data.hydrology.flow.size(), kNone);
     std::deque<std::size_t> queue;
     for (std::size_t k = 0; k < g.cell.size(); ++k) {
         source[g.cell[k]] = static_cast<std::uint32_t>(k);
@@ -215,39 +293,51 @@ RiverRibbon compute_river_ribbon(const TerrainData& data) {
             queue.push_back(j);
         }
     }
+    return source;
+}
 
+} // namespace
+
+RiverRibbon compute_river_ribbon(const TerrainData& data) {
+    const auto& hf = data.height;
+    const int res = hf.resolution();
+    const std::size_t n = hf.data().size();
+    RiverRibbon out;
+    out.lateral_m.assign(n, 0.0f);
+    out.half_width_m.assign(n, 0.0f);
+    if (data.hydrology.water_level.size() != n || res < 3) {
+        return out;
+    }
+    // Río aluvial en equilibrio: la lámina ya ocupa el cauce que construyó el
+    // motor del mundo, de orilla a orilla; se pinta entera, sin cinta.
+    if (recipe_for(data.config.world).graded_rivers) {
+        return out;
+    }
+    const AxisGraph g = build_axis(data);
+    if (g.cell.empty()) {
+        return out;
+    }
+    const std::vector<glm::vec2> axis = smooth_axis(data, g);
+    std::vector<float> half(g.cell.size());
+    for (std::size_t k = 0; k < g.cell.size(); ++k) {
+        half[k] = node_half_width(data, g, k);
+    }
+
+    const std::vector<std::uint8_t> trunk = trunk_section(data, g);
+    const std::vector<std::uint32_t> source = nearest_nodes(data, g);
     for (std::size_t i = 0; i < n; ++i) {
         // Lagos y remanso a cota de mar se pintan enteros.
         const bool other_water = !std::isnan(data.hydrology.water_level[i]) && !river_water(data, i);
-        if (source[i] == kNone || other_water) {
+        if (source[i] == kNone || other_water || trunk[i]) {
             continue;
         }
         const int x = static_cast<int>(i % static_cast<std::size_t>(res));
         const int z = static_cast<int>(i / static_cast<std::size_t>(res));
         const glm::vec2 p{hf.world_x(x), hf.world_z(z)};
-        // Tramos del eje alrededor del nodo fuente, aguas arriba y abajo.
-        std::uint32_t k = source[i];
-        for (int s = 0; s < kRibbonSearchSteps && g.donor[k] != kNone; ++s) {
-            k = g.donor[k];
-        }
-        float best = std::numeric_limits<float>::max();
-        float lateral = 0.0f;
-        float width = half[source[i]];
-        for (int s = 0; s < 2 * kRibbonSearchSteps && g.receiver[k] != kNone; ++s) {
-            const std::uint32_t r = g.receiver[k];
-            const glm::vec2 o = signed_offset(p, axis[k], axis[r]);
-            if (o.y < best) {
-                best = o.y;
-                lateral = o.x;
-                width = 0.5f * (half[k] + half[r]);
-            }
-            k = r;
-        }
-        if (best == std::numeric_limits<float>::max()) {
-            continue; // nodo aislado sin tramo: lámina entera
-        }
-        out.lateral_m[i] = lateral;
-        out.half_width_m[i] = width;
+        // Un nodo aislado sin tramo cerca queda a 0: lámina entera.
+        const AxisHit hit = nearest_segment(g, axis, half, res, source[i], p);
+        out.lateral_m[i] = hit.lateral;
+        out.half_width_m[i] = hit.half_width;
     }
     return out;
 }

@@ -42,6 +42,12 @@ constexpr int kBankCollapseIterations = 40;
 // que este tamaño no aguanta la estación seca.
 constexpr float kLakePerchM = 0.3f;
 constexpr int kMinTableLakeCells = 600;
+// Tramo sobre el que se mide la pendiente que fija la anchura de un río
+// alóctono (varias veces su anchura: la del valle, no la de un rellano).
+constexpr float kTrunkSlopeReachM = 1000.0f;
+// Pendiente máxima del lecho de ese río a escala de celda: la media del cañón es
+// de 0.6 %; por encima de esto lo que hay es un umbral, no la pendiente del río.
+constexpr float kTrunkMaxSlope = 0.01f;
 // Calado mínimo que el remanso deja sobre el lecho más hondo que el cauce
 // puede tallar (con 0.5 m la sección siempre lleva lámina, ver paso 3).
 constexpr float kBackwaterMinSheetM = 0.5f;
@@ -410,6 +416,121 @@ void settle_lakes_on_water_table(const Heightfield& hf, Hydrology& out) {
     }
 }
 
+// Caudal de una receptora al recibir a su donante. El aporte exterior de un río
+// alóctono (~5e8 celdas) agota la mantisa del float: sumar una celda no lo
+// cambia, las celdas seguidas del cauce empatan y quien busca la receptora por
+// «más caudal que la propia» encuentra el eje cortado. Se garantiza el
+// siguiente float: el error queda por debajo del 0.03 % en todo el recorrido, y
+// con caudales menores de 2^24 celdas la suma es exacta y nada cambia.
+float accumulated_flow(float receiver, float donor) {
+    return std::max(receiver + donor,
+                    std::nextafter(donor, std::numeric_limits<float>::max()));
+}
+
+// Devuelve al río toda componente de lago que atraviese el troncal: una poza
+// del cauce por la que pasa el río grande no es un lago (no lo represa: lo
+// atraviesa), y su lámina es la del río, no la del vertedero de la poza.
+void return_trunk_lakes_to_river(Hydrology& out, int res) {
+    const float trunk_flow =
+        kTrunkFlowFrac * *std::max_element(out.flow.begin(), out.flow.end());
+    std::vector<size_t> stack;
+    const auto release = [&](size_t i) {
+        out.lake[i] = 0;
+        out.water_level[i] = kNoWater;
+        stack.push_back(i);
+    };
+    for (size_t start = 0; start < out.lake.size(); ++start) {
+        if (!out.lake[start] || out.flow[start] < trunk_flow) {
+            continue;
+        }
+        release(start);
+        while (!stack.empty()) {
+            const size_t i = stack.back();
+            stack.pop_back();
+            const int x = static_cast<int>(i % static_cast<size_t>(res));
+            const int z = static_cast<int>(i / static_cast<size_t>(res));
+            for (int n = 0; n < 8; ++n) {
+                const int nx = x + kDx[n];
+                const int nz = z + kDz[n];
+                if (nx < 0 || nz < 0 || nx >= res || nz >= res) {
+                    continue;
+                }
+                const size_t ni = static_cast<size_t>(nz) * static_cast<size_t>(res)
+                                + static_cast<size_t>(nx);
+                if (out.lake[ni]) {
+                    release(ni);
+                }
+            }
+        }
+    }
+}
+
+// Cadena D8 del río troncal, de la entrada a la salida.
+std::vector<size_t> trunk_chain(const std::vector<float>& flow, const std::vector<size_t>& order,
+                                const std::vector<size_t>& downstream) {
+    constexpr size_t kNone = std::numeric_limits<size_t>::max();
+    const float trunk_flow = kTrunkFlowFrac * *std::max_element(flow.begin(), flow.end());
+    // `order` va de cumbre a mar: la primera celda troncal es la entrada.
+    const auto head = std::find_if(order.begin(), order.end(),
+                                   [&](size_t i) { return flow[i] >= trunk_flow; });
+    std::vector<size_t> chain;
+    for (size_t i = head == order.end() ? kNone : *head; i != kNone; i = downstream[i]) {
+        chain.push_back(i);
+    }
+    return chain;
+}
+
+// Distancia recorrida (m) desde la entrada hasta cada celda de la cadena.
+std::vector<float> chain_distance(const std::vector<size_t>& chain, int res, float cell) {
+    const auto side = static_cast<size_t>(res);
+    std::vector<float> along(chain.size(), 0.0f);
+    for (size_t k = 1; k < chain.size(); ++k) {
+        const size_t a = chain[k - 1];
+        const size_t b = chain[k];
+        const bool diagonal = a % side != b % side && a / side != b / side;
+        along[k] = along[k - 1] + cell * (diagonal ? 1.4142f : 1.0f);
+    }
+    return along;
+}
+
+// Reparte aguas arriba los saltos del lecho del troncal (el retroceso de un
+// umbral que el río ya ha cortado). Un salto de 2 m en una celda deja en la
+// lámina de un río de 90 m un escalón con la forma del disco de tallado. Solo
+// talla: la pendiente del eje queda acotada por kTrunkMaxSlope.
+void ramp_trunk_bed(Heightfield& hf, const std::vector<size_t>& chain) {
+    const std::vector<float> along = chain_distance(chain, hf.resolution(), hf.cell_size());
+    for (size_t k = chain.size(); k-- > 1;) {
+        const float top =
+            hf.data()[chain[k]] + kTrunkMaxSlope * (along[k] - along[k - 1]);
+        hf.data()[chain[k - 1]] = std::min(hf.data()[chain[k - 1]], top);
+    }
+}
+
+// Anchura de cauce lleno del troncal con la pendiente de un tramo largo
+// centrado en la celda. Con la de 20 m, cada rellano del lecho abría el cauce
+// al doble de su ancho y el río era un rosario de pozas circulares.
+void smooth_trunk_width(std::vector<float>& channel_w, const std::vector<size_t>& chain,
+                        const std::vector<float>& bed, const std::vector<float>& flow, int res,
+                        float cell) {
+    const auto n = static_cast<std::ptrdiff_t>(chain.size());
+    const auto half = std::min(static_cast<std::ptrdiff_t>(kTrunkSlopeReachM * 0.5f / cell),
+                               (n - 1) / 2);
+    if (half < 1) {
+        return;
+    }
+    const std::vector<float> along = chain_distance(chain, res, cell);
+    for (std::ptrdiff_t k = 0; k < n; ++k) {
+        const std::ptrdiff_t mid = std::clamp(k, half, n - 1 - half);
+        const auto up = static_cast<size_t>(mid - half);
+        const auto down = static_cast<size_t>(mid + half);
+        const float slope = std::max(0.0f, bed[chain[up]] - bed[chain[down]])
+                          / (along[down] - along[up]);
+        const size_t i = chain[static_cast<size_t>(k)];
+        channel_w[i] = hydraulics::bankfull_width_m(
+            hydraulics::bankfull_discharge_m3s(flow[i] * cell * cell), slope);
+    }
+}
+
 } // namespace
 
 Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
@@ -432,6 +553,9 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
     // diques, surcos) los trae simulados el motor del mundo: la ondulación
     // los taparía y llenaría de pozas el lecho.
     const bool graded = recipe_for(cfg.world).graded_rivers;
+    // Río alóctono encajonado en roca: llega con el caudal de una cuenca
+    // exterior y cruza el recorte por el fondo de su cañón.
+    const bool incised_trunk = recipe_for(cfg.world).exterior_inflow && !graded;
     if (!graded) {
         std::vector<float> flatness(hf.data().size(), 0.0f);
         const float inv_cell = 1.0f / hf.cell_size();
@@ -520,7 +644,8 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
         }
         downstream[i] = best;
         if (best != kNone) {
-            out.flow[best] += out.flow[i];
+            out.flow[best] = incised_trunk ? accumulated_flow(out.flow[best], out.flow[i])
+                                           : out.flow[best] + out.flow[i];
         }
     }
 
@@ -725,41 +850,12 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
         }
     }
 
-    // Río en equilibrio: una poza del cauce por la que pasa el río troncal
-    // no es un lago, es río (su lámina es la de aguas medias, no la del
-    // vertedero de la poza). Se devuelve al río toda componente de lago que
-    // atraviese el troncal.
-    if (graded) {
-        const float trunk_flow =
-            0.5f * *std::max_element(out.flow.begin(), out.flow.end());
-        std::vector<size_t> stack;
-        for (size_t start = 0; start < out.lake.size(); ++start) {
-            if (!out.lake[start] || out.flow[start] < trunk_flow) {
-                continue;
-            }
-            stack.assign(1, start);
-            out.lake[start] = 0;
-            out.water_level[start] = kNoWater;
-            while (!stack.empty()) {
-                const size_t i = stack.back();
-                stack.pop_back();
-                const int x = static_cast<int>(i % static_cast<size_t>(res));
-                const int z = static_cast<int>(i / static_cast<size_t>(res));
-                for (int n = 0; n < 8; ++n) {
-                    const int nx = x + kDx[n];
-                    const int nz = z + kDz[n];
-                    if (nx < 0 || nz < 0 || nx >= res || nz >= res) {
-                        continue;
-                    }
-                    const size_t ni = idx(nx, nz);
-                    if (out.lake[ni]) {
-                        out.lake[ni] = 0;
-                        out.water_level[ni] = kNoWater;
-                        stack.push_back(ni);
-                    }
-                }
-            }
-        }
+    // Río grande que cruza el recorte: sus pozas son río. En el cañón, además,
+    // la lámina del lago quedaba metros por encima de la del río de al lado, con
+    // un muro de agua a lo largo del eje; la monotonía del lecho corta después
+    // los umbrales que las cerraban.
+    if (graded || incised_trunk) {
+        return_trunk_lakes_to_river(out, res);
     }
 
     // ---- Agua v2: efluentes de lagos + perfil monótono ----
@@ -774,13 +870,20 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
         connect_lake_effluents(hf, out, downstream, threshold, cfg.sea_level,
                                from_lake);
     }
+    // Caudal desde el que una celda es del río alóctono (sin él, ninguna).
+    const float trunk_flow = incised_trunk
+        ? kTrunkFlowFrac * *std::max_element(out.flow.begin(), out.flow.end())
+        : std::numeric_limits<float>::infinity();
     // Río aluvial en equilibrio (llanura de pendiente ~1e-4): su lecho ya es
     // el perfil de equilibrio y sus pozas son remansos, no bultos que cortar.
     // Tallar la monotonía hundiría todo el cauce aguas abajo hasta la cota de
     // la poza más honda, porque esa pendiente no recupera un metro en 10 km.
     if (!graded) {
-        enforce_monotone_beds(hf, out, order, downstream, threshold, cfg.sea_level);
+        enforce_monotone_beds(hf, out, order, downstream, threshold, cfg.sea_level, trunk_flow);
     }
+    const std::vector<size_t> trunk = incised_trunk
+        ? trunk_chain(out.flow, order, downstream) : std::vector<size_t>{};
+    ramp_trunk_bed(hf, trunk);
 
     const std::vector<float> bed0(hf.data()); // lecho tras la incisión
 
@@ -835,6 +938,10 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
             channel_w[i] =
                 hydraulics::bankfull_width_m(bankfull_q(i), reach_slope(i));
         }
+    }
+
+    if (incised_trunk) {
+        smooth_trunk_width(channel_w, trunk, bed0, out.flow, res, cell);
     }
 
     // Los ríos nacen gradualmente: cauce y lámina crecen desde cero durante
@@ -911,6 +1018,11 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
     // Río en equilibrio: celdas que la lámina de cada celda pintada puede
     // inundar a su alrededor (una anchura de cauce lleno de su tramo).
     std::vector<float> flood_reach(graded ? filled.size() : 0, 0.0f);
+
+    // Río alóctono: cota de la lámina del eje en cada celda de su sección
+    // (−inf fuera de ella).
+    std::vector<float> section_level(incised_trunk ? filled.size() : 0,
+                                     -std::numeric_limits<float>::infinity());
 
     // 3) Anchura del cauce y llanura aluvial respecto al lecho de la incisión.
     for (int z = 1; z < res - 1; ++z) {
@@ -1004,6 +1116,9 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
                             out.water_level[ni] = std::isnan(out.water_level[ni])
                                 ? candidate
                                 : std::min(out.water_level[ni], candidate);
+                            if (out.flow[i] >= trunk_flow) {
+                                section_level[ni] = out.water_level[ni];
+                            }
                             // Socavón garantizado: toda celda con lámina tiene
                             // cauce debajo — sin agua "pasando por encima".
                             hf.data()[ni] =
@@ -1079,7 +1194,7 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
     // decimales en las costuras (frontera de zona de rápidos, confluencias):
     // segunda pasada de monotonía, que solo talla.
     if (!graded) {
-        enforce_monotone_beds(hf, out, order, downstream, threshold, cfg.sea_level);
+        enforce_monotone_beds(hf, out, order, downstream, threshold, cfg.sea_level, trunk_flow);
     }
 
     // ---- Agua v2: confluencias, deltas e islotes ----
@@ -1205,8 +1320,15 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
             // a lo ancho del cauce y el calado es el de la sección (con tope,
             // la lámina copiaba el lecho y quedaba inclinada de orilla a
             // orilla, metros por debajo de la barra en el lado hondo).
-            const float upper = graded ? std::numeric_limits<float>::infinity()
-                                       : std::max(hf.data()[i] + max_sheet, cfg.sea_level);
+            float upper = graded ? std::numeric_limits<float>::infinity()
+                                 : std::max(hf.data()[i] + max_sheet, cfg.sea_level);
+            // Tampoco el alóctono, por lo mismo: su cauce lleva más calado que
+            // max_sheet. Su techo es la cota de la lámina en el eje, encajada
+            // bajo el lecho sin tallar: ninguna pasada posterior puede dejar el
+            // agua por encima de su cañón (el «río elevado»).
+            if (incised_trunk) {
+                upper = std::max(upper, section_level[i]);
+            }
             out.water_level[i] = std::max(
                 std::clamp(out.water_level[i], hf.data()[i] + min_sheet, upper),
                 cfg.sea_level);

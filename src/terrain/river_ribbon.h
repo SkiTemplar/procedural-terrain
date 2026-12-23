@@ -26,12 +26,16 @@ inline constexpr int kRibbonSmoothPasses = 10;
 inline constexpr float kRibbonMaxShift = 0.9f;     // celdas
 inline constexpr float kRibbonFillFrac = 0.62f;    // de la anchura de cauce lleno
 inline constexpr float kRibbonMinHalfM = 0.9f;
-inline constexpr int kRibbonSearchSteps = 4;       // tramos del eje a cada lado
+inline constexpr int kRibbonSearchCells = 2;       // tramos de eje alrededor del nodo
+// El cauce de un río alóctono (hydrology.h, kTrunkFlowFrac) no lleva cinta: el
+// agua ocupa la sección entera. Desnivel sobre la lámina del eje hasta el que
+// una celda es de la sección y no de un afluente que baja a ella.
+inline constexpr float kTrunkSectionRiseM = 0.5f;
 
 struct RiverRibbon {
     // Por muestra del heightfield. half_width_m: > 0 cinta de río con su
-    // semiancho; 0 = lámina sin cinta (lago, remanso, charca suelta: se pinta
-    // entera). lateral_m: desvío con signo respecto al eje suavizado
+    // semiancho; 0 = lámina sin cinta (lago, remanso, río alóctono, charca
+    // suelta: se pinta entera). lateral_m: desvío con signo respecto al eje suavizado
     // (positivo a la izquierda de la corriente).
     std::vector<float> lateral_m;
     std::vector<float> half_width_m;

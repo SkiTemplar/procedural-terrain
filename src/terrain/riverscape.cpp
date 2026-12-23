@@ -142,11 +142,14 @@ void connect_lake_effluents(Heightfield& hf, Hydrology& out,
 void enforce_monotone_beds(Heightfield& hf, const Hydrology& out,
                            const std::vector<std::size_t>& order,
                            const std::vector<std::size_t>& downstream,
-                           float river_threshold, float sea_level) {
+                           float river_threshold, float sea_level, float trunk_flow) {
     // De cumbre a mar: cada celda de río empuja a su receptora como máximo a
     // su propia cota − ε. El perfil cóncavo real ya lo pone la incisión SPL;
     // esto solo elimina contrapendientes.
     constexpr float kMinDrop = 0.02f;
+    // 2 cm por celda es un 0.8 %: más que la pendiente de un río grande, y cada
+    // celda la heredaba de la anterior hasta hundir el cauce 20 m en la salida.
+    constexpr float kTrunkMinDrop = 0.0005f;
     for (const std::size_t i : order) {
         if (out.flow[i] < river_threshold || out.lake[i]) {
             continue;
@@ -158,7 +161,7 @@ void enforce_monotone_beds(Heightfield& hf, const Hydrology& out,
         if (d == kNoDownstream || out.lake[d] || out.flow[d] < river_threshold) {
             continue;
         }
-        const float max_bed = hf.data()[i] - kMinDrop;
+        const float max_bed = hf.data()[i] - (out.flow[i] >= trunk_flow ? kTrunkMinDrop : kMinDrop);
         if (hf.data()[d] > max_bed && max_bed > sea_level - 2.0f) {
             hf.data()[d] = max_bed;
         }

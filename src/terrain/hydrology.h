@@ -34,6 +34,9 @@ struct Hydrology {
     DepositStats deposits;
 };
 
+// Río troncal: celdas con al menos esta fracción del caudal máximo del mapa.
+inline constexpr float kTrunkFlowFrac = 0.5f;
+
 // 0) Perturba las llanuras con ruido suave → el D8 serpentea (sinuosidad).
 // 1) Rellena depresiones (priority-flood) para que todo drene al borde.
 //    Donde el relleno supera el suelo original nace un lago.
