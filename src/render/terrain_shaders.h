@@ -27,7 +27,7 @@ uniform vec3 u_camera_pos;
 uniform float u_veg_fade_start;
 uniform float u_terrain_half;
 )glsl" PT_GLSL_STRATA_LOOKUP R"glsl(
-out vec3 v_world_pos;
+out vec3 v_rel_pos; // posición respecto a la cámara
 flat out vec3 v_color;
 out vec3 v_color_smooth;
 out vec3 v_layers;
@@ -52,7 +52,7 @@ float canopy_far(vec3 p) {
 
 void main() {
     v_canopy_far = canopy_far(a_pos);
-    v_world_pos = a_pos;
+    v_rel_pos = a_pos - u_camera_pos;
     v_color = a_color;
     v_color_smooth = a_color;
     v_layers = a_layers;
@@ -66,7 +66,11 @@ void main() {
 
 // Cuerpo del fragment del terreno, compartido con la vegetación (kVegFrag).
 #define PT_GLSL_TERRAIN_FRAG_BODY R"glsl(
-in vec3 v_world_pos;
+// La posición llega respecto a la cámara: a miles de metros del origen un
+// float32 avanza a saltos de 0.1-0.2 mm, lo que mide un píxel cercano, y la
+// normal sacada de sus derivadas salía con una trama de tela.
+in vec3 v_rel_pos;
+vec3 v_world_pos; // se reconstruye al entrar en main
 flat in vec3 v_color;
 #ifdef PT_VEG
 #define v_color_smooth v_color
@@ -109,15 +113,25 @@ float hash12(vec2 p) {
     return fract(p.x * p.y);
 }
 
-float vnoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = hash12(i);
-    float b = hash12(i + vec2(1.0, 0.0));
-    float c = hash12(i + vec2(0.0, 1.0));
-    float d = hash12(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+// Réplica exacta de terrain::hash01 / terrain::value_noise (mesher.cpp): la
+// aritmética uint de GLSL es módulo 2^32 igual que la de C++, así que el warp
+// de material del shader coincide con el de la malla.
+float hash01_int(ivec2 c) {
+    uint h = uint(c.x) * 374761393u + uint(c.y) * 668265263u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    return float(h & 0xFFFFFFu) / 16777216.0;
+}
+
+float value_noise(vec2 p) {
+    vec2 fl = floor(p);
+    ivec2 i = ivec2(fl);
+    vec2 t = p - fl;
+    t = t * t * (3.0 - 2.0 * t);
+    float a = hash01_int(i);
+    float b = hash01_int(i + ivec2(1, 0));
+    float c = hash01_int(i + ivec2(0, 1));
+    float d = hash01_int(i + ivec2(1, 1));
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
 }
 
 // Copa más próxima en un mosaico de copas de lado 1: xy = pendiente hacia
@@ -142,27 +156,6 @@ vec4 crown_dome(vec2 p) {
 }
 
 )glsl" PT_GLSL_FOREST_FLOOR R"glsl(
-// Réplica exacta de terrain::hash01 / terrain::value_noise (mesher.cpp): la
-// aritmética uint de GLSL es módulo 2^32 igual que la de C++, así que el warp
-// de material del shader coincide con el de la malla.
-float hash01_int(ivec2 c) {
-    uint h = uint(c.x) * 374761393u + uint(c.y) * 668265263u;
-    h = (h ^ (h >> 13u)) * 1274126177u;
-    return float(h & 0xFFFFFFu) / 16777216.0;
-}
-
-float value_noise(vec2 p) {
-    vec2 fl = floor(p);
-    ivec2 i = ivec2(fl);
-    vec2 t = p - fl;
-    t = t * t * (3.0 - 2.0 * t);
-    float a = hash01_int(i);
-    float b = hash01_int(i + ivec2(1, 0));
-    float c = hash01_int(i + ivec2(0, 1));
-    float d = hash01_int(i + ivec2(1, 1));
-    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
-}
-
 // Espejo de terrain::material_warp (chunked_terrain.cpp), mismas constantes.
 vec2 material_warp(vec2 w) {
     const float f = )glsl" PT_GLSL_STR(PT_MATERIAL_WARP_FREQ) R"glsl(;
@@ -266,7 +259,7 @@ UvGrad antitile_uv(UvGrad g) {
 // Peso de la segunda lectura con contraste: amplias zonas con peso 0 o 1 y
 // transiciones cortas, en lugar de un 50 % casi constante.
 float antitile_weight(vec2 uv, int layer) {
-    float n = vnoise(uv * kAntitileNoiseFreq + vec2(float(layer) * 7.13));
+    float n = value_noise(uv * kAntitileNoiseFreq + vec2(float(layer) * 7.13));
     return smoothstep(0.30, 0.70, n);
 }
 
@@ -425,12 +418,13 @@ void main() {
     // interpolado entre vértices (v_color_smooth).
     // Con u_smooth_blend == 0 (vegetación) o u_smooth_shading == 0 (toggle debug),
     // se mantiene el sombreado flat por triángulo (derivadas dFdx/dFdy) y v_color.
-    float dist_cam = length(v_world_pos - u_camera_pos);
+    v_world_pos = v_rel_pos + u_camera_pos;
+    float dist_cam = length(v_rel_pos);
 
     // Gradientes de pantalla en flujo uniforme: sirven a la normal plana, al
     // normal map y a todas las lecturas textureGrad del detalle.
-    vec3 dpdx = dFdx(v_world_pos);
-    vec3 dpdy = dFdy(v_world_pos);
+    vec3 dpdx = dFdx(v_rel_pos);
+    vec3 dpdy = dFdy(v_rel_pos);
     vec3 n_flat = normalize(cross(dpdx, dpdy));
 
     ivec2 norm_size = textureSize(u_terrain_normal_map, 0);
@@ -461,10 +455,11 @@ void main() {
     // al suelo, sin cielo ni sol: una raya negra a lo largo de la cresta.
     normal = normalize(vec3(normal.x, max(normal.y, min(n_flat.y, 0.25)), normal.z));
     vec3 albedo = mix(v_color, v_color_smooth, blend);
+    float sand = 1.0; // arena suelta en el píxel (1 fuera del erg)
 #ifndef PT_VEG
     if (u_layers_enabled != 0) {
         float footprint = max(length(dpdx), length(dpdy)); // m por píxel
-        albedo = ground_layers(albedo, v_world_pos, normal, footprint);
+        albedo = ground_layers(albedo, v_world_pos, normal, footprint, sand);
     }
     // Dosel lejano: donde los árboles ya no se dibujan, el suelo toma el color
     // de las copas que tiene encima (la misma población que de cerca, a 8 m por
@@ -510,23 +505,23 @@ void main() {
     // Hojarasca bajo las copas (nunca en el zócalo ni bajo el agua).
     if (u_smooth_blend > 0.5 && underwater < 0.5 && dist_cam < 400.0) {
         float cover = texture(u_canopy, v_world_pos.xz / (2.0 * u_terrain_half) + 0.5).a;
-        albedo = forest_floor(albedo, v_world_pos, cover, n_flat.y, dist_cam);
+        albedo = forest_floor(albedo, v_world_pos, cover, n_map.y, dist_cam);
     }
 #endif
 
     // Rizaduras eólicas a corta distancia en el erg (perpendiculares al viento,
     // λ ≈ 0.55 m): solo sobre barlovento y crestas tendidas; las caras de
-    // avalancha se alisan por gravedad.
+    // avalancha se alisan por gravedad y el reg no tiene arena que rizar.
     if (u_sand_ripples > 0.5 && u_smooth_blend > 0.5 && dist_cam < 110.0) {
         float rfade = (1.0 - smoothstep(18.0, 110.0, dist_cam))
-                    * smoothstep(0.84, 0.94, normal.y);
+                    * smoothstep(0.84, 0.94, normal.y) * sand;
         if (rfade > 0.0) {
             vec2 wdir = length(u_wind_dir.xz) > 1e-3 ? normalize(u_wind_dir.xz) : vec2(1.0, 0.0);
             vec2 wperp = vec2(-wdir.y, wdir.x);
             float along = dot(v_world_pos.xz, wdir);
             float across = dot(v_world_pos.xz, wperp);
-            float warp = 2.4 * vnoise(vec2(along * 0.18, across * 0.32))
-                       + 0.9 * vnoise(vec2(along * 0.65, across * 0.85));
+            float warp = 2.4 * value_noise(vec2(along * 0.18, across * 0.32))
+                       + 0.9 * value_noise(vec2(along * 0.65, across * 0.85));
             float phase = along * 10.5 + warp;
             float slope_r = cos(phase) * 0.065 * rfade;
             normal = normalize(normal + vec3(wdir.x * slope_r, 0.0, wdir.y * slope_r));
@@ -541,11 +536,11 @@ void main() {
             mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
             vec2 q = rot * p;
             float e = 0.14;
-            float h0 = 0.55 * vnoise(p * 2.1) + 0.45 * vnoise(q * 5.3 + vec2(13.7, -5.2));
-            float hx = 0.55 * vnoise((p + vec2(e, 0.0)) * 2.1)
-                     + 0.45 * vnoise((rot * (p + vec2(e, 0.0))) * 5.3 + vec2(13.7, -5.2));
-            float hz = 0.55 * vnoise((p + vec2(0.0, e)) * 2.1)
-                     + 0.45 * vnoise((rot * (p + vec2(0.0, e))) * 5.3 + vec2(13.7, -5.2));
+            float h0 = 0.55 * value_noise(p * 2.1) + 0.45 * value_noise(q * 5.3 + vec2(13.7, -5.2));
+            float hx = 0.55 * value_noise((p + vec2(e, 0.0)) * 2.1)
+                     + 0.45 * value_noise((rot * (p + vec2(e, 0.0))) * 5.3 + vec2(13.7, -5.2));
+            float hz = 0.55 * value_noise((p + vec2(0.0, e)) * 2.1)
+                     + 0.45 * value_noise((rot * (p + vec2(0.0, e))) * 5.3 + vec2(13.7, -5.2));
             vec2 g = vec2(hx - h0, hz - h0) * (0.030 * mfade / e);
             normal = normalize(normal - vec3(g.x, 0.0, g.y));
             albedo *= 1.0 + (h0 - 0.5) * 0.10 * mfade;
@@ -555,9 +550,10 @@ void main() {
     float rock = 0.0;
 #ifndef PT_VEG
     // Roca desnuda: ladera empinada sin verde ni nieve. Ni la arena suelta ni
-    // el regolito se agrietan.
+    // el regolito se agrietan. La pendiente es la de la ladera (n_map): con la
+    // de la cara, cada triángulo recibía otra dosis y la roca salía facetada.
     rock = blend * (1.0 - u_airless) * (1.0 - u_sand_ripples) * (1.0 - underwater)
-               * (1.0 - smoothstep(0.70, 0.86, n_flat.y))
+               * (1.0 - smoothstep(0.70, 0.86, n_map.y))
                * (1.0 - smoothstep(0.02, 0.07, albedo.g - max(albedo.r, albedo.b)))
                * (1.0 - smoothstep(0.58, 0.72, dot(albedo, vec3(0.2126, 0.7152, 0.0722))));
     if (rock > 0.01) {
@@ -647,8 +643,8 @@ void main() {
     // de ahí ni se calcula (8 hashes por píxel que no se ven).
     float tex_fade = exp(-dist_cam * 0.0035) * blend;
     if (tex_fade > 0.02) {
-        float tex = 0.55 * vnoise(v_world_pos.xz * 0.65)
-                  + 0.45 * vnoise(v_world_pos.xz * 0.11);
+        float tex = 0.55 * value_noise(v_world_pos.xz * 0.65)
+                  + 0.45 * value_noise(v_world_pos.xz * 0.11);
         lit *= 1.0 + (tex - 0.5) * 0.10 * tex_fade;
     }
 
@@ -680,7 +676,7 @@ uniform mat4 u_view;
 uniform mat4 u_proj;
 uniform vec3 u_camera_pos;
 
-out vec3 v_world_pos;
+out vec3 v_rel_pos; // posición respecto a la cámara
 flat out vec3 v_color;
 )glsl" PT_GLSL_VEG_FAR_FADE PT_GLSL_UNDERSTORY_FADE PT_GLSL_VEG_WIND R"glsl(
 
@@ -691,8 +687,9 @@ void main() {
     float s = sin(i_tint_yaw.w);
     vec3 p = a_pos * (i_pos_scale.w * veg_far_fade(i_pos_scale.xyz) * understory_fade(i_pos_scale.xyz));
     p = vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
-    p += wind_sway(p, i_pos_scale.xyz) + i_pos_scale.xyz;
-    v_world_pos = p;
+    p += wind_sway(p, i_pos_scale.xyz);
+    v_rel_pos = p + (i_pos_scale.xyz - u_camera_pos);
+    p += i_pos_scale.xyz;
     // Sin color suave, ladera de referencia, luz precomputada ni dosel
     // lejano: kVegFrag los toma constantes.
     v_color = a_color * i_tint_yaw.rgb;
@@ -719,7 +716,7 @@ uniform float u_time;
 uniform float u_grass_fade_start; // m: empieza a encoger
 uniform float u_grass_fade_end;   // m: altura cero (fin del césped)
 
-out vec3 v_world_pos;
+out vec3 v_rel_pos; // posición respecto a la cámara
 out vec2 v_uv;
 flat out vec3 v_tint;
 
@@ -747,8 +744,9 @@ void main() {
 
     // El fade encoge el card hasta cero con la distancia: sin "pop" al
     // reconstruir el disco (el borde ya está a tamaño ~0).
-    vec3 world = root + (local + wind) * fade;
-    v_world_pos = world;
+    vec3 blade = (local + wind) * fade;
+    vec3 world = root + blade;
+    v_rel_pos = blade + (root - u_camera_pos);
     v_uv = a_uv.xy;
     v_tint = i_tint_yaw.rgb;
     gl_Position = u_proj * u_view * vec4(world, 1.0);
@@ -757,7 +755,7 @@ void main() {
 
 constexpr const char* kGrassFrag = R"glsl(
 #version 460 core
-in vec3 v_world_pos;
+in vec3 v_rel_pos;
 in vec2 v_uv;
 flat in vec3 v_tint;
 
@@ -768,7 +766,25 @@ out vec4 frag_color;
 )glsl" PT_GLSL_SHADOW_COMMON R"glsl(
 float hash(float n) { return fract(sin(n) * 43758.5453); }
 
+// Borde de brizna con cobertura por muestra: un discard corta el píxel entero
+// y el MSAA no puede suavizarlo.
+void cut_blade(float inside, float width) {
+    if (gl_NumSamples <= 1) {
+        if (inside < 0.0) discard;
+        return;
+    }
+    float cover = clamp(inside / max(width, 1e-4) + 0.5, 0.0, 1.0);
+    int lit_samples = int(round(cover * float(gl_NumSamples)));
+    if (lit_samples == 0) discard;
+    gl_SampleMask[0] = (1 << lit_samples) - 1;
+}
+
 void main() {
+    vec3 v_world_pos = v_rel_pos + u_camera_pos;
+    // Derivadas antes de cualquier discard: después quedan indefinidas y el
+    // contorno de la brizna salía con píxeles oscuros.
+    vec3 normal = normalize(cross(dFdx(v_rel_pos), dFdy(v_rel_pos)));
+    vec2 uv_width = fwidth(v_uv);
     // Briznas procedurales dentro del card: u se reparte en columnas; cada
     // columna es una brizna que afina hacia arriba y tiene su propia altura.
     // Fuera de la brizna se DESCARTA el fragmento → césped denso sin geometría.
@@ -784,16 +800,13 @@ void main() {
     // Estilo low-poly: cada brizna es un triángulo ancho que acaba en punta.
     float top = 0.5 + 0.5 * hash(cell + 9.1);       // altura de cada brizna
     float half_w = 0.32 * (1.0 - v_uv.y / top);
-    if (abs(fx - center) > half_w || v_uv.y > top) {
-        discard;
-    }
+    cut_blade(half_w - abs(fx - center), uv_width.x * cols + 0.32 * uv_width.y / top);
 
     vec3 root_c = vec3(0.19, 0.34, 0.13);
     vec3 tip_c = vec3(0.42, 0.58, 0.26);
     vec3 col = mix(root_c, tip_c,
                    clamp(v_uv.y / max(top, 0.05), 0.0, 1.0)) * v_tint;
 
-    vec3 normal = normalize(cross(dFdx(v_world_pos), dFdy(v_world_pos)));
     float diffuse = max(abs(dot(normal, u_sun_dir)), 0.0); // hoja fina: 2 caras
     // Solo receptora de la CSM (no proyecta): normal offset hacia arriba,
     // la brizna es fina y de doble cara.

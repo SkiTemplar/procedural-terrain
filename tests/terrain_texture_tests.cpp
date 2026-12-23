@@ -288,4 +288,38 @@ TEST(Shaders, WarpDeMaterialUsaElHashDeLaMalla) {
               std::string_view::npos);
 }
 
+// A miles de metros del origen el float32 no resuelve la diferencia entre dos
+// píxeles cercanos: la normal se deriva de la posición relativa a la cámara.
+TEST(Shaders, NormalDePantallaDesdePosicionRelativaALaCamara) {
+    for (const std::string_view frag : {std::string_view{render::kTerrainFrag},
+                                        std::string_view{render::kVegFrag},
+                                        std::string_view{render::kGrassFrag}}) {
+        EXPECT_EQ(frag.find("dFdx(v_world_pos"), std::string_view::npos);
+        EXPECT_NE(frag.find("dFdx(v_rel_pos"), std::string_view::npos);
+    }
+}
+
+// La dosis de roca no puede depender de la normal de cada triángulo: la ladera
+// se vería facetada.
+TEST(Shaders, LaMascaraDeRocaNoUsaLaNormalDeCara) {
+    const std::string_view frag{render::kTerrainFrag};
+    const auto begin = frag.find("rock = blend");
+    ASSERT_NE(begin, std::string_view::npos);
+    const auto mask = frag.substr(begin, frag.find(';', begin) - begin);
+    EXPECT_EQ(mask.find("n_flat"), std::string_view::npos);
+    EXPECT_NE(mask.find("n_map"), std::string_view::npos);
+}
+
+// Tras un discard las derivadas quedan indefinidas en el borde de la brizna.
+TEST(Shaders, ElCespedDerivaAntesDeDescartar) {
+    const std::string_view frag{render::kGrassFrag};
+    const auto body = frag.find("void main()");
+    ASSERT_NE(body, std::string_view::npos);
+    const auto cut = frag.find("cut_blade(", body);
+    ASSERT_NE(cut, std::string_view::npos);
+    EXPECT_LT(frag.find("dFdx(", body), cut);
+    EXPECT_EQ(frag.find("dFdx(", cut), std::string_view::npos);
+    EXPECT_EQ(frag.find("fwidth(", cut), std::string_view::npos);
+}
+
 } // namespace

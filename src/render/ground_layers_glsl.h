@@ -63,7 +63,9 @@ vec3 snow_albedo(vec3 p, vec3 normal) {
     return c * mix(vec3(0.88, 0.93, 1.01), vec3(1.04, 1.01, 0.95), smoothstep(-0.6, 0.6, sunny));
 }
 
-vec3 ground_layers(vec3 albedo, vec3 p, vec3 normal, float footprint) {
+// `sand`: arena del erg en el píxel (1 en los mundos sin arena propia).
+vec3 ground_layers(vec3 albedo, vec3 p, vec3 normal, float footprint, out float sand) {
+    sand = 1.0;
     if (u_has_strata != 0) {
         vec3 here = texture(u_strata_color, vec2(strata_coord(p, u_terrain_half), 0.5)).rgb;
         albedo *= mix(vec3(1.0), clamp(here / max(v_strata, vec3(0.03)), 0.4, 2.5),
@@ -71,7 +73,8 @@ vec3 ground_layers(vec3 albedo, vec3 p, vec3 normal, float footprint) {
     }
     float patches = 0.95 + 0.10 * value_noise(p.xz * 0.034);
     if (u_has_world_sand != 0) {
-        albedo = mix(albedo, u_world_sand * patches, layer_edge(v_layers.y, p, footprint));
+        sand = layer_edge(v_layers.y, p, footprint);
+        albedo = mix(albedo, u_world_sand * patches, sand);
     }
     if (u_has_snow != 0) {
         albedo = mix(albedo, snow_albedo(p, normal) * patches,
