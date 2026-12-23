@@ -8,8 +8,9 @@ namespace render {
 struct FinishSettings {
     bool bloom = true; // HDR: resplandor de lo que supera el blanco
     bool grade = true; // gradación de color propia de cada mundo
+    bool ground_fog = true; // bruma baja en valles, ríos y selva
 
-    [[nodiscard]] bool any() const { return bloom || grade; }
+    [[nodiscard]] bool any() const { return bloom || grade || ground_fog; }
 };
 
 } // namespace render

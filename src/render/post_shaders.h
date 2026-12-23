@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render/tonemap_glsl.h"
+#include "render/valley_fog_shaders.h"
 
 // Shaders del acabado de imagen (render/post_process.h): todos son un
 // triángulo a pantalla completa.
@@ -16,14 +17,20 @@ void main() {
 }
 )glsl";
 
-// Resuelve el MSAA de la escena HDR. Media ponderada por 1/(1 + máximo)
+// Resuelve el MSAA de la escena HDR y le aplica la bruma baja. Media ponderada por 1/(1 + máximo)
 // (Karis 2013): promediar radiancia sin comprimir deja dentado el borde de una
 // hoja oscura contra el cielo, porque una sola muestra brillante manda.
 constexpr const char* kResolveFrag = R"glsl(
 #version 460 core
 layout(binding = 0) uniform sampler2DMS u_scene;
+layout(binding = 1) uniform sampler2DMS u_depth;
+layout(binding = 2) uniform sampler2D u_half_depth;
+layout(binding = 3) uniform sampler2D u_fog;
 uniform int u_samples;
+uniform int u_fog_enabled;
+uniform vec2 u_depth_linear; // proj[2][2], proj[3][2]
 out vec4 frag_color;
+)glsl" PT_GLSL_HALF_UPSAMPLE R"glsl(
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec4 sum = vec4(0.0);
@@ -32,7 +39,14 @@ void main() {
         float w = 1.0 / (1.0 + max(c.r, max(c.g, c.b)));
         sum += vec4(c * w, w);
     }
-    frag_color = vec4(sum.rgb / sum.a, 1.0);
+    vec3 color = sum.rgb / sum.a;
+    if (u_fog_enabled != 0) {
+        float ndc = texelFetch(u_depth, p, 0).r * 2.0 - 1.0;
+        float depth = u_depth_linear.y / min(ndc + u_depth_linear.x, -1e-7);
+        vec4 fog = sample_half(u_fog, u_half_depth, gl_FragCoord.xy, depth);
+        color = color * fog.a + fog.rgb;
+    }
+    frag_color = vec4(color, 1.0);
 }
 )glsl";
 

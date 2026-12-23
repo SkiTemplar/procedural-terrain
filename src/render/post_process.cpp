@@ -20,6 +20,14 @@ constexpr float kBloomKnee = 0.35f;
 constexpr float kBloomStrength = 0.14f;
 // Peso de cada nivel sobre el siguiente más fino al ampliar.
 constexpr float kBloomSpread = 0.85f;
+// Extinción de la bruma baja en el fondo de un valle saturado (1/m): 700 m de
+// visibilidad meteorológica, neblina y no niebla cerrada.
+constexpr float kGroundFogDensity = 3.9f / 700.0f * 0.4f;
+
+// Coeficientes para pasar la profundidad del búfer a metros de vista.
+glm::vec2 depth_linear(const glm::mat4& proj) {
+    return {proj[2][2], proj[3][2]};
+}
 
 void bind_texture(GLuint unit, GLenum target, GLuint texture) {
     glActiveTexture(GL_TEXTURE0 + unit);
@@ -39,7 +47,9 @@ PostProcess::PostProcess()
     : resolve_(kPostVert, kResolveFrag),
       bloom_down_(kPostVert, kBloomDownFrag),
       bloom_up_(kPostVert, kBloomUpFrag),
-      final_(kPostVert, kFinalFrag) {
+      final_(kPostVert, kFinalFrag),
+      half_depth_shader_(kPostVert, kHalfDepthFrag),
+      fog_shader_(kPostVert, kValleyFogFrag) {
     glGenVertexArrays(1, &vao_);
 }
 
@@ -79,6 +89,8 @@ void PostProcess::release() {
     glDeleteTextures(1, &scene_depth_);
     scene_fbo_ = scene_color_ = scene_depth_ = 0;
     release(hdr_);
+    release(half_depth_);
+    release(fog_);
     for (Target& t : bloom_) {
         release(t);
     }
@@ -109,6 +121,8 @@ void PostProcess::resize(int width, int height, int samples) {
     require_complete("escena HDR");
 
     hdr_ = make_target(width, height, GL_RGBA16F);
+    half_depth_ = make_target((width + 1) / 2, (height + 1) / 2, GL_R32F);
+    fog_ = make_target((width + 1) / 2, (height + 1) / 2, GL_RGBA16F);
     int w = width / 2;
     int h = height / 2;
     for (int i = 0; i < kBloomLevels && std::min(w, h) >= kBloomMinSize; ++i) {
@@ -162,12 +176,42 @@ void PostProcess::render_bloom() const {
     glDisable(GL_BLEND);
 }
 
-void PostProcess::finish(const FinishSettings& settings, const ColorGrade& world_grade) {
+// Deja en fog_ la luz y la transmitancia de la bruma, a media resolución.
+void PostProcess::render_ground_fog(const FinishView& view) const {
+    half_depth_shader_.use();
+    half_depth_shader_.set_vec2("u_depth_linear", depth_linear(view.proj));
+    bind_texture(0, GL_TEXTURE_2D_MULTISAMPLE, scene_depth_);
+    draw_to(half_depth_);
+
+    fog_shader_.use();
+    view.set_sky(fog_shader_);
+    fog_shader_.set_vec3("u_camera_pos", view.camera_pos);
+    fog_shader_.set_vec3("u_cam_forward", view.camera_forward);
+    fog_shader_.set_mat4("u_inv_vp",
+                         glm::inverse(view.proj * glm::mat4(glm::mat3(view.view))));
+    fog_shader_.set_float("u_domain_half", view.domain_half_m);
+    fog_shader_.set_float("u_ground_fog", kGroundFogDensity * view.ground_fog);
+    bind_texture(0, GL_TEXTURE_2D, half_depth_.texture);
+    bind_texture(1, GL_TEXTURE_2D, view.fog_field);
+    draw_to(fog_);
+}
+
+void PostProcess::finish(const FinishSettings& settings, const FinishView& view) {
     glDisable(GL_DEPTH_TEST);
     glBindVertexArray(vao_);
 
+    const bool fog = settings.ground_fog && view.fog_field != 0 && view.ground_fog > 0.0f;
+    if (fog) {
+        render_ground_fog(view);
+    }
+
     resolve_.use();
     resolve_.set_int("u_samples", samples_);
+    resolve_.set_int("u_fog_enabled", fog ? 1 : 0);
+    resolve_.set_vec2("u_depth_linear", depth_linear(view.proj));
+    bind_texture(1, GL_TEXTURE_2D_MULTISAMPLE, scene_depth_);
+    bind_texture(2, GL_TEXTURE_2D, half_depth_.texture);
+    bind_texture(3, GL_TEXTURE_2D, fog_.texture);
     bind_texture(0, GL_TEXTURE_2D_MULTISAMPLE, scene_color_);
     draw_to(hdr_);
 
@@ -178,7 +222,7 @@ void PostProcess::finish(const FinishSettings& settings, const ColorGrade& world
 
     final_.use();
     final_.set_float("u_bloom_strength", bloom ? kBloomStrength : 0.0f);
-    const ColorGrade grade = settings.grade ? world_grade : ColorGrade{};
+    const ColorGrade grade = settings.grade ? view.grade : ColorGrade{};
     final_.set_float("u_exposure", grade.exposure);
     final_.set_float("u_grade_saturation", grade.saturation);
     final_.set_float("u_grade_contrast", grade.contrast);
@@ -191,7 +235,10 @@ void PostProcess::finish(const FinishSettings& settings, const ColorGrade& world
                output_viewport_[3]);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
+    bind_texture(3, GL_TEXTURE_2D, 0);
+    bind_texture(2, GL_TEXTURE_2D, 0);
     bind_texture(1, GL_TEXTURE_2D, 0);
+    bind_texture(1, GL_TEXTURE_2D_MULTISAMPLE, 0);
     bind_texture(0, GL_TEXTURE_2D_MULTISAMPLE, 0);
     bind_texture(0, GL_TEXTURE_2D, 0);
     glBindVertexArray(0);

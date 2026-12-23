@@ -49,6 +49,17 @@ struct SeabedTexture {
     void rebuild(const terrain::TerrainData& data);
 };
 
+// Campo de la bruma baja (terrain/valley_fog.h) en una textura RG32F. id = 0
+// en los mundos sin bruma.
+struct FogFieldTexture {
+    GLuint id = 0;
+
+    explicit FogFieldTexture(const terrain::TerrainData& data);
+    FogFieldTexture(const FogFieldTexture&) = delete;
+    FogFieldTexture& operator=(const FogFieldTexture&) = delete;
+    ~FogFieldTexture() { glDeleteTextures(1, &id); }
+};
+
 // En heap y no-movible: ChunkedTerrain y DetailSampler guardan punteros a data.
 // Recibe la TerrainData YA generada (el generate corre en un hilo de trabajo);
 // aquí solo queda el trabajo con GL, que debe vivir en el hilo principal.
@@ -64,6 +75,7 @@ struct World {
     veg::GrassField grass;
     fauna::FaunaRenderer fauna;
     SeabedTexture seabed;
+    FogFieldTexture fog_field;
     glm::vec3 open_sea{0.0f}; // terrain::open_sea_halfplane
 
     explicit World(terrain::TerrainData&& ready);

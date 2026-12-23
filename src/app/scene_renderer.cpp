@@ -171,8 +171,23 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
     post_.begin_scene();
     draw_scene(world, camera, aspect, state, time_s, max_rebuilds);
     timer_.begin(render::GpuPass::Finish);
-    post_.finish(state.finish, world ? render::grade_for(world->data.config.world)
-                                     : render::ColorGrade{});
+    render::FinishView view;
+    view.view = camera.view();
+    view.proj = camera.proj(aspect);
+    view.camera_pos = camera.position;
+    view.camera_forward = camera.forward();
+    if (world) {
+        view.grade = render::grade_for(world->data.config.world);
+        view.fog_field = world->fog_field.id;
+        view.domain_half_m = world->data.config.size_m * 0.5f;
+        view.ground_fog = sky_of(world).valley_fog;
+    }
+    view.set_sky = [&](const render::Shader& shader) {
+        shader.set_vec3("u_sun_dir", state.sun_dir());
+        shader.set_float("u_airless", airless_of(world));
+        set_sky_uniforms(shader, sky_of(world), state);
+    };
+    post_.finish(state.finish, view);
     timer_.end();
 }
 

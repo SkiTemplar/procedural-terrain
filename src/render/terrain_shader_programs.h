@@ -26,6 +26,8 @@ inline constexpr std::array kTerrainShaderPrograms{
     TerrainShaderProgram{"acabado_reducir", kPostVert, kBloomDownFrag},
     TerrainShaderProgram{"acabado_ampliar", kPostVert, kBloomUpFrag},
     TerrainShaderProgram{"acabado_final", kPostVert, kFinalFrag},
+    TerrainShaderProgram{"acabado_profundidad", kPostVert, kHalfDepthFrag},
+    TerrainShaderProgram{"acabado_bruma", kPostVert, kValleyFogFrag},
 };
 
 } // namespace render

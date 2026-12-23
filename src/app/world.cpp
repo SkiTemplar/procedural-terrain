@@ -2,6 +2,7 @@
 
 #include "terrain/coast.h"
 #include "terrain/shore_waves.h"
+#include "terrain/valley_fog.h"
 #include "terrain/world_recipe.h"
 
 #include <algorithm>
@@ -66,6 +67,28 @@ void SeabedTexture::rebuild(const terrain::TerrainData& data) {
     glBindTexture(GL_TEXTURE_2D, 0);
 }
 
+FogFieldTexture::FogFieldTexture(const terrain::TerrainData& data) {
+    const terrain::ValleyFogField field = terrain::compute_valley_fog(data);
+    if (field.res == 0) {
+        return;
+    }
+    std::vector<float> texels(field.amount.size() * 2);
+    for (size_t i = 0; i < field.amount.size(); ++i) {
+        texels[i * 2] = field.floor_m[i];
+        texels[i * 2 + 1] = field.amount[i];
+    }
+    glGenTextures(1, &id);
+    glBindTexture(GL_TEXTURE_2D, id);
+    glTexStorage2D(GL_TEXTURE_2D, 1, GL_RG32F, field.res, field.res);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, field.res, field.res, GL_RG, GL_FLOAT,
+                    texels.data());
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
 World::World(terrain::TerrainData&& ready)
     : data(std::move(ready)),
       sampler(data),
@@ -76,7 +99,8 @@ World::World(terrain::TerrainData&& ready)
       plinth(terrain::build_domain_plinth(data)),
       vegetation(data, sampler),
       grass(data, sampler),
-      fauna(data) {
+      fauna(data),
+      fog_field(data) {
     seabed.rebuild(data);
     const terrain::WorldRecipe recipe = terrain::recipe_for(data.config.world);
     if (recipe.has_ocean && recipe.sim_margin > 0.0f) {
