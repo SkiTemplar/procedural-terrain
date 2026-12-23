@@ -63,6 +63,11 @@ struct RockfallParams {
     int max_runout_cells = 250;    // ~600 m a 4096²
     float swash_m = 3.0f;          // franja de batida: el oleaje se lo lleva
     int relax_iterations = 24;     // relajación final del derrubio
+    // Reptación posterior del derrubio suelto (difusión κ·t, m²). Cada pie de
+    // caída levanta su cono y la relajación no los toca, porque ya están en
+    // reposo; con el tiempo el canchal repta y los conos se funden en un manto
+    // continuo. 0 = sin reptación.
+    float creep_dose_m2 = 0.0f;
 };
 
 struct RockfallStats {

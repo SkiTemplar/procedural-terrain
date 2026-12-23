@@ -2,6 +2,7 @@
 
 #include "terrain/generator.h"
 #include "terrain/impacts.h"
+#include "terrain/rockfall.h"
 
 #include <string>
 #include <vector>
@@ -31,6 +32,10 @@ inline constexpr double kMarsFluvialEndGa = 3.5;
 // cada punto (data.surface_albedo). Va justo tras el LEM, antes de la
 // erosión térmica.
 void apply_mars_late_impacts(TerrainData& data, const TerrainConfig& cfg);
+
+// Desprendimientos de las paredes del cañón: los de siempre más la reptación
+// del canchal con la misma difusividad que degrada los cráteres.
+[[nodiscard]] RockfallParams mars_rockfall_params() noexcept;
 
 // Arena eólica atrapada en las depresiones (fondos de cráter y de cañón) con
 // el autómata de las dunas, sobre el relieve ya relajado: rellena

@@ -24,7 +24,6 @@
 
 #include "terrain/lake_fill.h"
 #include "terrain/macro_priors.h"
-#include "terrain/rockfall.h"
 #include "terrain/world_recipe.h"
 #include "terrain/worlds/dunes.h"
 
@@ -64,6 +63,9 @@ constexpr float kMaxDiameterM = 8000.0f;
 // ritman la degradación de los cráteres noeicos (Craddock y Howard 2002).
 constexpr float kDiffusivityM2PerMyr = 0.8f;
 constexpr float kEraseRatio = 0.6f;
+// Tiempo (Myr) que el canchal lleva reptando desde los últimos
+// desprendimientos.
+constexpr float kTalusAgeMyr = 50.0f;
 // Épocas de degradación (de igual flujo de impactos cada una).
 constexpr int kEarlyEpochs = 12;
 constexpr int kLateEpochs = 6;
@@ -395,6 +397,12 @@ void apply_mars_late_impacts(TerrainData& data, const TerrainConfig& cfg) {
     run_period(s, mars_history(cfg).late, late_epoch_ages());
     data.albedo_res = std::min(res, kAlbedoMaxRes);
     data.surface_albedo = dust_albedo(exposure, res, data.albedo_res);
+}
+
+RockfallParams mars_rockfall_params() noexcept {
+    RockfallParams p;
+    p.creep_dose_m2 = kDiffusivityM2PerMyr * kTalusAgeMyr;
+    return p;
 }
 
 void deposit_mars_sand(TerrainData& data, const TerrainConfig& cfg) {
