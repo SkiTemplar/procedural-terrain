@@ -53,6 +53,6 @@ float rock_relief(vec3 pos, float dist, float amount, inout vec3 normal) {
     }
     grad -= normal * dot(grad, normal);
     normal = normalize(normal - amount * grad);
-    return 1.0 + amount * 0.30 * clamp(height, -0.8, 0.8);
+    return 1.0 + amount * 0.16 * clamp(height, -0.8, 0.8);
 }
 )glsl"

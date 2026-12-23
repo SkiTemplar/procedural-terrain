@@ -166,8 +166,10 @@ float face_hash01(std::uint32_t h) {
 // cobertura varía despacio) salía en confeti de caras blancas sueltas.
 constexpr float kPickNoise = 0.45f;
 constexpr float kPickNoiseFreq = 0.055f; // 1/m
-constexpr float kPickJitter = 0.06f;
-constexpr float kPickSoft = 0.05f;
+// Con el color interpolado entre nodos (estilo suave), una transición de menos
+// de un nodo dibuja la rejilla en dientes de sierra: el contacto ocupa varios.
+constexpr float kPickJitter = 0.02f;
+constexpr float kPickSoft = 0.15f;
 
 // Matiz de la nieve según la cara mire al sol (sunny en [-1, 1]): la solana
 // crema cálida, la umbría azulada (la ilumina el cielo, no el sol). Exagera el

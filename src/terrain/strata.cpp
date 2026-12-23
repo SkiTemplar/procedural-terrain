@@ -14,7 +14,7 @@ namespace {
 // Semiancho (m) del contacto entre capas en el color: un plano de
 // estratificación es neto, pero la faceta del terreno lo cruza en diagonal y
 // la cara entera tomaría el color de un solo vértice.
-constexpr float kContactBlendM = 2.0f;
+constexpr float kContactBlendM = 3.0f;
 
 } // namespace
 
@@ -80,7 +80,10 @@ glm::vec3 strata_color(const Stratigraphy& strata, float y, float wx, float wz,
     }
     const float depth = strata.top_at(wx, wz, size_m) - y;
     const auto color = [&](float d) { return strata.layers[strata.layer_at_depth(d)].color; };
-    return 0.5f * color(depth) + 0.25f * (color(depth - kContactBlendM) + color(depth + kContactBlendM));
+    // Binomial de cinco lecturas (±2 semianchos).
+    const auto pair = [&](float d) { return color(depth - d) + color(depth + d); };
+    return 0.375f * color(depth) + 0.25f * pair(kContactBlendM)
+         + 0.0625f * pair(2.0f * kContactBlendM);
 }
 
 } // namespace terrain
