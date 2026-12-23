@@ -413,12 +413,48 @@ float estuary_marine(float wave_e) {
          * (1.0 - smoothstep(0.8, 3.0, v_world_pos.y - u_sea_level));
 }
 
+// CAÍDA DE AGUA. Un tramo con whitewater cuya lámina cae a más de ~50° es agua
+// aireada, no una cinta de río: la hidrología marca la mitad de las celdas de
+// una cascada como rápido (0.5) y la otra como escalón (1), así que decide la
+// pendiente de la lámina A LO LARGO DE LA CORRIENTE: la de la cara, porque la
+// normal suave llega acotada a 0.35 (mesher: kMaxSurfaceSlope), y proyectada
+// en la velocidad, porque el borde de la cinta cae de lado a la orilla y no es
+// caída. Los rápidos tendidos siguen siendo vetas sueltas.
+const vec2 kFallTan = vec2(0.35, 0.95);  // tangente de la lámina: río → caída
+const float kFallSpeed = 9.0;          // m/s, velocidad límite del agua aireada
+const vec2 kFallStreak = vec2(1.6, 0.13);  // 1/m: hilos estrechos y alargados
+const vec2 kFallCover = vec2(0.38, 1.0);   // espuma entre hilos y en ellos
+const float kFallMeanCover = 0.78;         // media, cuando el hilo no se resuelve
+float fall_amount(vec3 face_n) {
+    vec2 flow = v_river.xz / max(length(v_river.xz), 1e-3);
+    float tan_s = dot(face_n.xz, flow) / max(face_n.y, 1e-2);
+    float steep = smoothstep(0.05, 0.5, v_ww) * smoothstep(kFallTan.x, kFallTan.y, tan_s);
+    // Un escalón declarado es caída aunque un triángulo suelto quede tendido:
+    // sin esto la cortina enseñaba la triangulación.
+    return max(steep, smoothstep(0.6, 0.95, v_ww));
+}
+
+// Hilos de la caída en coordenadas de la cortina (a lo ancho, cota): dos capas
+// que bajan a distinta velocidad. En planta el ruido se estiraba por la pared
+// y no caía. fp = huella del píxel sobre la cortina (m).
+float fall_foam(float fp) {
+    vec2 across = normalize(vec2(-v_surf_n.z, v_surf_n.x) + vec2(1e-5, 0.0));
+    float u = v_half > 0.0 ? v_lateral : dot(v_world_pos.xz, across);
+    float y = v_world_pos.y + kFallSpeed * u_time;
+    float thick = w_vnoise(vec2(u, y) * kFallStreak);
+    float fine = w_vnoise(vec2(u * 2.3 + 4.7, y + 0.35 * kFallSpeed * u_time) * kFallStreak);
+    float strand = smoothstep(0.30, 0.62, 0.6 * thick + 0.4 * fine);
+    float cover = mix(kFallCover.x, kFallCover.y, strand);
+    return mix(cover, kFallMeanCover, smoothstep(0.3, 1.2, fp));
+}
+
 // Vetas de espuma de rápidos y cascadas (whitewater de la hidrología, 0.5 =
 // rápidos, 1 = caída) arrastradas por la corriente con el mismo flow map.
 // Los rápidos (0.5) solo dejan vetas sueltas; la espuma plena queda para los
 // escalones del lecho (1 = caída). A distancia el ruido se sustituye por una
 // media baja: antes cada cauce de montaña era una raya blanca discontinua.
-float river_foam(vec2 vel, float footprint) {
+float river_foam(vec2 vel, float footprint, float fall) {
+    float fall_fp = max(footprint, fwidth(v_world_pos.y));
     if (v_ww <= 0.05) {
         return 0.0;
     }
@@ -430,7 +466,8 @@ float river_foam(vec2 vel, float footprint) {
     float streak = smoothstep(0.45, 0.80, mix(f0, f1, ph.z));
     streak = mix(streak, 0.25, smoothstep(0.4, 2.0, footprint));
     float step_k = smoothstep(0.6, 0.95, v_ww);
-    return clamp(mix(0.30, 0.95, step_k) * streak * smoothstep(0.05, 0.5, v_ww), 0.0, 1.0);
+    float foam = clamp(mix(0.30, 0.95, step_k) * streak * smoothstep(0.05, 0.5, v_ww), 0.0, 1.0);
+    return fall > 0.0 ? mix(foam, fall_foam(fall_fp), fall) : foam;
 }
 )glsl" R"glsl(
 struct Optics {
@@ -617,21 +654,25 @@ Optics shade_inland(vec2 wd, float footprint, vec3 view_dir, vec3 face_n) {
     float marine = estuary_marine(energy);
     float phase_aw = fwidth(texture(u_seabed, domain_uv()).b / u_wave_period);
     WaterSurf surf = inland_surface(v_world_pos.xz, wd, footprint);
+    float fall = fall_amount(face_n);
     // PARED DE AGUA: en el borde de la cinta del río los triángulos que caen
     // a la orilla son casi verticales; se desvanecen salvo en cascadas y
     // rápidos declarados (whitewater), donde la cortina es real.
     float wall_k = (1.0 - smoothstep(0.30, 0.60, face_n.y))
-                 * (1.0 - smoothstep(0.40, 0.75, v_ww));
+                 * (1.0 - smoothstep(0.40, 0.75, v_ww)) * (1.0 - fall);
     // Una película de pocos cm rota por el lecho no forma un espejo continuo;
     // cauce lejano (huella > 0.5 m): una cinta de un píxel con el Fresnel
     // rasante del cielo se leía como raya blanca: pesa el color del agua.
     float film_k = 1.0 - exp(-depth * 4.0);
     float far_river = smoothstep(0.5, 3.0, footprint);
     float optical = depth * mix(kInlandOpticalScale, 1.0, marine);
+    // El agua aireada de una caída no es un espejo: ni cielo ni destello.
+    float white = river_foam(v_river.xz, footprint, fall);
+    float mirror_k = film_k * (1.0 - fall * white);
     Optics o = water_optics(surf, view_dir, optical, marine, 0.0, false,
-                            film_k * (1.0 - 0.2 * far_river),
-                            film_k * (1.0 - wall_k) * (1.0 - 0.3 * far_river));
-    o = add_foam(o, max(river_foam(v_river.xz, footprint),
+                            mirror_k * (1.0 - 0.2 * far_river),
+                            mirror_k * (1.0 - wall_k) * (1.0 - 0.3 * far_river));
+    o = add_foam(o, max(white,
                         mouth_foam(depth, energy, wd, footprint, phase_aw)));
     // FLECO de orilla: en el agua de pocos cm el borde se deshilacha con
     // ruido fino en vez de cortar al escalón de la celda. Junto con la pared
