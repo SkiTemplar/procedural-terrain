@@ -28,5 +28,6 @@
 #define PT_DETAIL_NORMAL_UNIT 2
 #define PT_MATERIAL_GRID_UNIT 3
 #define PT_TERRAIN_NORMAL_MAP_UNIT 4
-// Dosel lejano (veg::VegRenderer::bind_canopy): solo lo lee kTerrainVert.
+// Dosel lejano (veg::VegRenderer::bind_canopy): lo lee el terreno, por
+// vértice (peso del relevo) y por píxel (copas pintadas).
 #define PT_CANOPY_UNIT 5

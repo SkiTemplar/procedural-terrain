@@ -20,61 +20,34 @@ layout (location = 3) in vec2 a_light; // x = sombra arrojada, y = AO de cielo
 uniform mat4 u_view;
 uniform mat4 u_proj;
 uniform vec3 u_camera_pos;
-uniform float u_terrain_half;
-// Distancia horizontal (m) en que los árboles instanciados encogen hasta
-// desaparecer (kVegVert); en la misma franja entra el dosel lejano.
+// Distancias (m, en 3D) entre las que los árboles instanciados desaparecen
+// uno a uno (PT_GLSL_VEG_FAR_FADE); el dosel lejano entra antes.
 uniform float u_veg_fade_start;
-uniform float u_veg_fade_end;
-layout(binding = )glsl" PT_GLSL_STR(PT_CANOPY_UNIT) R"glsl() uniform sampler2D u_canopy;
 
 out vec3 v_world_pos;
 flat out vec3 v_color;
 out vec3 v_color_smooth;
 flat out vec3 v_normal_ref; // normal de la ladera a la escala de la faceta
 out vec2 v_light;
-out vec4 v_canopy; // rgb follaje del dosel, a = peso de mezcla (interpolado)
+out float v_canopy_far; // peso del dosel lejano por distancia (interpolado)
 invariant gl_Position; // la misma profundidad que kDepthTerrainVert
 
-// Sombreado propio del dosel visto desde lejos: copas con cara de sombra y
-// huecos sombreados entre ellas devuelven menos luz que un plano del mismo
-// albedo. La cobertura satura antes del 100 % (las copas se solapan).
-const float kCanopySelfShade = 0.76;
-// Dosel cerrado: copas apretadas a distinta altura se sombrean más entre sí
-// que las de un bosque claro.
-const float kCanopyClosedShade = 0.58;
-// Dosel apilado (selva): con varias capas de copa solapadas la luz que
-// vuelve cae otra vez; medido contra los árboles dibujados de cerca.
-const float kCanopyStackedShade = 0.70;
-const vec2 kCanopyStackedLayers = vec2(1.0, 2.5);
 // Sotobosque a media distancia: el suelo entre copas está en su sombra y
 // toma la mitad del tono del dosel; sin esto la pradera clara entre árboles
 // sueltos convertía el bosque en un moteado de alto contraste.
 const float kUnderstoryShade = 0.5;
+// El dosel pintado está entero (fracción de u_veg_fade_start) antes de que
+// falte el primer árbol: si entra a la vez, asoma un anillo de suelo claro.
+const float kCanopyLeadIn = 0.75;
 
-vec4 far_canopy(vec3 p) {
-    float d = length(p - u_camera_pos); // en 3D, como far_fade de kVegVert
-    float far_k = max(smoothstep(u_veg_fade_start, u_veg_fade_end, d),
-                      kUnderstoryShade * smoothstep(150.0, 700.0, d));
-    if (far_k <= 0.0) return vec4(0.0);
-    vec2 uv = p.xz / (2.0 * u_terrain_half) + 0.5;
-    // Mip a la escala de la faceta (~d/60 m; texel de 8 m): con el mip de la
-    // distancia (0.5 a 2.5 km) el vértice provocante muestreaba copas sueltas
-    // y cada cara de un bosque claro tomaba cobertura 0 o 1 (confeti verde
-    // oscuro/claro). Al nivel de la faceta las caras vecinas casi coinciden y
-    // el monte se lee en masas, sin perder el color plano por cara.
-    float lod = clamp(log2(d / 480.0) + 1.0, 0.0, 6.0);
-    vec4 c = textureLod(u_canopy, uv, lod);
-    // Interpolado entre vértices (estilo cartoon): sin grano por faceta, el
-    // bosque lejano es una masa continua.
-    float cover = min(c.a, 1.0);
-    float self_shade = mix(kCanopySelfShade, kCanopyClosedShade, smoothstep(0.5, 1.0, cover))
-                     * mix(1.0, kCanopyStackedShade,
-                           smoothstep(kCanopyStackedLayers.x, kCanopyStackedLayers.y, c.a));
-    return vec4(c.rgb * self_shade, smoothstep(0.04, 0.60, cover) * far_k);
+float canopy_far(vec3 p) {
+    float d = length(p - u_camera_pos);
+    return max(smoothstep(kCanopyLeadIn * u_veg_fade_start, u_veg_fade_start, d),
+               kUnderstoryShade * smoothstep(150.0, 700.0, d));
 }
 
 void main() {
-    v_canopy = far_canopy(a_pos);
+    v_canopy_far = canopy_far(a_pos);
     v_world_pos = a_pos;
     v_color = a_color;
     v_color_smooth = a_color;
@@ -92,12 +65,11 @@ flat in vec3 v_color;
 #define v_color_smooth v_color
 #define v_normal_ref vec3(0.0)
 #define v_light vec2(1.0)
-#define v_canopy vec4(0.0)
 #else
 in vec3 v_color_smooth;
 flat in vec3 v_normal_ref;   // ladera a escala de faceta; 0 = sin exagerar
 in vec2 v_light;             // x = sombra arrojada (1=al sol), y = AO de cielo
-in vec4 v_canopy;            // dosel lejano (solo terreno; la vegetación da 0)
+in float v_canopy_far;       // dosel lejano: peso por distancia
 #endif
 
 uniform vec3 u_camera_pos;
@@ -141,6 +113,27 @@ float vnoise(vec2 p) {
     float c = hash12(i + vec2(0.0, 1.0));
     float d = hash12(i + vec2(1.0, 1.0));
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// Copa más próxima en un mosaico de copas de lado 1: xy = pendiente hacia
+// fuera del domo, z = altura (1 en la cima, 0 en el hueco), w = azar por copa.
+vec4 crown_dome(vec2 p) {
+    vec2 base = floor(p) - 1.0;
+    float best = 9.0;
+    vec2 to_center = vec2(0.0);
+    vec2 id = vec2(0.0);
+    for (int k = 0; k < 9; ++k) {
+        vec2 cell = base + vec2(k % 3, k / 3);
+        float h = hash12(cell);
+        vec2 d = p - (cell + vec2(h, fract(h * 57.31)));
+        float d2 = dot(d, d);
+        if (d2 < best) {
+            best = d2;
+            to_center = d;
+            id = cell;
+        }
+    }
+    return vec4(to_center * 1.4, 1.0 - min(best * 2.0, 1.0), fract(hash12(id) * 311.7));
 }
 
 )glsl" PT_GLSL_FOREST_FLOOR R"glsl(
@@ -193,15 +186,30 @@ vec2 material_warp(vec2 w) {
 // EXAGERABA (×2.4-2.6): en las caras de 20-80 m de media distancia cada
 // triángulo saltaba de luz a sombra y la montaña parecía papel arrugado. En
 // el low-poly de juego la faceta se lee cerca; lejos manda la silueta.
-// Grano del dosel lejano: tamaño de copa y de rodal (m), contraste de valor
-// de cada uno, deriva de matiz por rodal y distancias entre las que el grano
-// de copa se funde.
-const float kCanopyCrownM = 7.0;
-const float kCanopyStandM = 70.0;
-const float kCanopyCrownContrast = 0.45;
-const float kCanopyStandContrast = 0.45;
-const float kCanopyStandHue = 0.14;
-const vec2 kCanopyGrainFadeM = vec2(2500.0, 7000.0);
+// Dosel lejano: tamaño de copa (m), variación de valor entre copas, sombra del
+// hueco entre ellas, inclinación de su borde y distancias en que el grano se
+// funde (una copa ya no llena un píxel).
+const float kCanopyCrownM = 11.0;
+const float kCanopyCrownVariety = 0.50;
+const float kCanopyGapShade = 0.45;
+const float kCanopyDomeTilt = 0.85;
+const vec2 kCanopyGrainFadeM = vec2(3000.0, 9000.0);
+// Sombreado propio del dosel visto desde lejos: copas con cara de sombra y
+// huecos sombreados entre ellas devuelven menos luz que un plano del mismo
+// albedo; las apretadas a distinta altura, menos aún, y con varias capas
+// solapadas (selva) la luz que vuelve cae otra vez. Medido contra los árboles
+// dibujados en el mismo encuadre.
+const float kCanopySelfShade = 0.64;
+const float kCanopyClosedShade = 0.55;
+const float kCanopyStackedShade = 0.76;
+const vec2 kCanopyStackedLayers = vec2(1.0, 2.5);
+// De lado las copas se tapan los huecos unas a otras y enseñan su cara
+// iluminada: ganancia en vista rasante y cenital.
+const vec2 kCanopyViewGain = vec2(1.62, 1.06);
+// Tono medio de las copas frente al de su hoja: en un dosel abierto manda la
+// luz que las atraviesa; en uno apilado, el ambiente azul entre capas.
+const vec3 kCanopyOpenTint = vec3(1.06, 1.04, 0.88);
+const vec3 kCanopyStackedTint = vec3(0.93, 1.0, 1.15);
 const float kFacetReliefNear = 1.0;
 const float kFacetReliefFar = 0.4;
 const vec2 kFacetReliefRampM = vec2(300.0, 2500.0);
@@ -462,25 +470,31 @@ void main() {
     // al suelo, sin cielo ni sol: una raya negra a lo largo de la cresta.
     normal = normalize(vec3(normal.x, max(normal.y, min(n_flat.y, 0.25)), normal.z));
     vec3 albedo = mix(v_color, v_color_smooth, blend);
-    // Dosel lejano: donde los árboles ya no se dibujan, la faceta toma el color
-    // medio de las copas que hay encima (misma población que de cerca).
-    // Solo sobre la superficie del terreno (u_smooth_blend > 0), nunca en el zócalo.
-    // El color medio interpolado dejaba el monte lejano como una mancha lisa
-    // junto a los árboles dibujados: se modula con el grano de las copas
-    // (claro de copa y hueco en sombra, que se funde cuando una copa ya no
-    // llena un píxel) y con el mosaico de rodales (valor y matiz).
-    vec3 canopy = v_canopy.rgb;
-    if (v_canopy.a > 0.0) {
-        float crown = smoothstep(0.30, 0.62, vnoise(v_world_pos.xz / kCanopyCrownM));
-        float stand = 0.6 * vnoise(v_world_pos.xz / kCanopyStandM + 31.7)
-                    + 0.4 * vnoise(v_world_pos.xz / (3.7 * kCanopyStandM) - 12.3) - 0.5;
+#ifndef PT_VEG
+    // Dosel lejano: donde los árboles ya no se dibujan, el suelo toma el color
+    // de las copas que tiene encima (la misma población que de cerca, a 8 m por
+    // texel) con su relieve: copas abombadas que reciben el sol por su lado y
+    // huecos en sombra. Solo sobre la superficie del terreno, nunca en el zócalo.
+    if (v_canopy_far > 0.0 && u_smooth_blend > 0.0) {
+        vec4 c = texture(u_canopy, v_world_pos.xz / (2.0 * u_terrain_half) + 0.5);
+        float weight = smoothstep(0.04, 0.60, c.a) * v_canopy_far * u_smooth_blend;
+        float cover = min(c.a, 1.0);
+        float stacked = smoothstep(kCanopyStackedLayers.x, kCanopyStackedLayers.y, c.a);
+        float value = mix(kCanopySelfShade, kCanopyClosedShade, smoothstep(0.5, 1.0, cover))
+                    * mix(1.0, kCanopyStackedShade, stacked);
+        float steep = clamp((u_camera_pos.y - v_world_pos.y) / max(dist_cam, 1.0), 0.0, 1.0);
+        value *= mix(kCanopyViewGain.x, kCanopyViewGain.y, steep);
         float grain = 1.0 - smoothstep(kCanopyGrainFadeM.x, kCanopyGrainFadeM.y, dist_cam);
-        float value = 1.0 + kCanopyCrownContrast * (crown - 0.6) * grain
-                    + kCanopyStandContrast * stand;
-        float hue = kCanopyStandHue * stand;
-        canopy *= value * vec3(1.0 + hue, 1.0, 1.0 - 1.5 * hue);
+        if (weight > 0.0 && grain > 0.0) {
+            vec4 crown = crown_dome(v_world_pos.xz / kCanopyCrownM);
+            value *= 1.0 + grain * (kCanopyCrownVariety * (crown.w - 0.5)
+                                    - kCanopyGapShade * (0.55 - crown.z));
+            normal = normalize(normal + vec3(crown.x, 0.0, crown.y)
+                                            * (kCanopyDomeTilt * grain * weight));
+        }
+        albedo = mix(albedo, c.rgb * mix(kCanopyOpenTint, kCanopyStackedTint, stacked) * value, weight);
     }
-    albedo = mix(albedo, canopy, v_canopy.a * u_smooth_blend);
+#endif
     // Lecho marino (iter. 10): color continuo por calado, el mismo degradado
     // que Palette::ground da a Material::Seabed (kSeaDepthRange = 25 m) sin el
     // moteado por vértice. Interpolado en las caras del LOD, ese moteado se
@@ -648,26 +662,17 @@ layout (location = 3) in vec4 i_tint_yaw;  // rgb tinte, w giro (rad)
 uniform mat4 u_view;
 uniform mat4 u_proj;
 uniform vec3 u_camera_pos;
-uniform float u_veg_fade_start;
-uniform float u_veg_fade_end;
 
 out vec3 v_world_pos;
 flat out vec3 v_color;
-)glsl" PT_GLSL_UNDERSTORY_FADE PT_GLSL_VEG_WIND R"glsl(
+)glsl" PT_GLSL_VEG_FAR_FADE PT_GLSL_UNDERSTORY_FADE PT_GLSL_VEG_WIND R"glsl(
 
 // Sin pliegue junto a la cámara (feedback 2026-10-30): el jugador atraviesa
-// árboles y rocas sin que encojan. Desvanecido lejano por instancia (no por celda de culling): el árbol encoge
-// hacia su base en la franja en que el terreno pasa al dosel lejano, así que
-// el borde del bosque dibujado no forma cuadrados.
-float far_fade(vec4 pos_scale) {
-    float d = length(pos_scale.xyz - u_camera_pos);
-    return 1.0 - smoothstep(u_veg_fade_start, u_veg_fade_end, d);
-}
-
+// árboles y rocas sin que encojan.
 void main() {
     float c = cos(i_tint_yaw.w);
     float s = sin(i_tint_yaw.w);
-    vec3 p = a_pos * (i_pos_scale.w * far_fade(i_pos_scale) * understory_fade(i_pos_scale.xyz));
+    vec3 p = a_pos * (i_pos_scale.w * veg_far_fade(i_pos_scale.xyz) * understory_fade(i_pos_scale.xyz));
     p = vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
     p += wind_sway(p, i_pos_scale.xyz) + i_pos_scale.xyz;
     v_world_pos = p;

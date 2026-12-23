@@ -106,6 +106,24 @@ void main() {
 }
 )glsl";
 
+// Desvanecido lejano de la vegetación, común a kVegVert y kShadowVegVert (la
+// sombra se va con su árbol). Cada instancia encoge en un tramo corto propio,
+// repartido al azar por la franja: el bosque dibujado se aclara árbol a árbol
+// sobre el dosel pintado, sin un borde que se vea desde el aire. Requiere
+// u_camera_pos declarado antes.
+#define PT_GLSL_VEG_FAR_FADE R"glsl(
+uniform float u_veg_fade_start;
+uniform float u_veg_fade_end;
+const float kVegFadeSpan = 0.2; // tramo de cada instancia, en fracción de la franja
+float veg_far_fade(vec3 root) {
+    float d = length(root - u_camera_pos);
+    float x = (d - u_veg_fade_start) / (u_veg_fade_end - u_veg_fade_start);
+    if (x <= 0.0) return 1.0;
+    float own = fract(sin(dot(floor(root.xz * 4.0), vec2(0.129898, 0.78233))) * 43758.5453);
+    return 1.0 - smoothstep(0.0, kVegFadeSpan, x - own * (1.0 - kVegFadeSpan));
+}
+)glsl"
+
 // Desvanecido del sotobosque (matas, helechos, arbustos), común a kVegVert y
 // kShadowVegVert. Sus instancias van al final del buffer (índice >=
 // u_understory_first). Bajo dosel cerrado (capas de copa del dosel lejano en
@@ -157,16 +175,11 @@ layout (location = 2) in vec4 i_pos_scale; // xyz posición, w escala
 layout (location = 3) in vec4 i_tint_yaw;  // rgb tinte, w giro (rad)
 uniform mat4 u_light_vp;
 uniform vec3 u_camera_pos;
-uniform float u_veg_fade_start;
-uniform float u_veg_fade_end;
-)glsl" PT_GLSL_UNDERSTORY_FADE PT_GLSL_VEG_WIND R"glsl(
+)glsl" PT_GLSL_VEG_FAR_FADE PT_GLSL_UNDERSTORY_FADE PT_GLSL_VEG_WIND R"glsl(
 void main() {
     float c = cos(i_tint_yaw.w);
     float s = sin(i_tint_yaw.w);
-    // Mismo desvanecido lejano que kVegVert: la sombra encoge con su árbol.
-    float d = length(i_pos_scale.xyz - u_camera_pos);
-    float fade = (1.0 - smoothstep(u_veg_fade_start, u_veg_fade_end, d))
-               * understory_fade(i_pos_scale.xyz);
+    float fade = veg_far_fade(i_pos_scale.xyz) * understory_fade(i_pos_scale.xyz);
     vec3 p = a_pos * (i_pos_scale.w * fade);
     p = vec3(c * p.x - s * p.z, p.y, s * p.x + c * p.z);
     p += wind_sway(p, i_pos_scale.xyz) + i_pos_scale.xyz;

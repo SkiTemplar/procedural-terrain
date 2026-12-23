@@ -161,6 +161,9 @@ struct Session {
         world = std::make_unique<World>(obtain_world(cfg, args.cache));
         // El sol de la escena es el del mundo (la luz horneada usa el mismo).
         state.sun_altitude_deg = terrain::recipe_for(cfg.world).sun_altitude_deg;
+        if (args.veg_distance_m > 0.0f) {
+            state.veg_draw_distance = args.veg_distance_m;
+        }
         renderer = std::make_unique<SceneRenderer>();
         target = std::make_unique<OffscreenTarget>(args.width, args.height, args.samples);
         glEnable(GL_DEPTH_TEST);
@@ -373,6 +376,8 @@ void parse_option(OffscreenArgs& a, const std::string& key, const std::string& v
         a.ffmpeg = v;
     } else if (key == "--cache") {
         a.cache = v;
+    } else if (key == "--veg-distance") {
+        a.veg_distance_m = static_cast<float>(parse_int(v, "--veg-distance"));
     } else if (key == "--preset") {
         a.preset = v;
     } else {
@@ -408,7 +413,8 @@ std::optional<OffscreenArgs> parse_offscreen_args(int argc, char** argv) {
         }
         parse_option(a, argv[i], argv[i + 1]);
     }
-    if (a.width < 16 || a.height < 16 || a.fps < 1 || a.samples < 1 || a.bench_frames < 1) {
+    if (a.width < 16 || a.height < 16 || a.fps < 1 || a.samples < 1 || a.bench_frames < 1
+        || a.veg_distance_m < 0.0f) {
         throw std::invalid_argument("tamano, fps, muestras o frames fuera de rango");
     }
     return a;
