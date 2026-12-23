@@ -5,11 +5,15 @@
 #include "terrain/river_ribbon.h"
 #include "terrain/shore_waves.h"
 
+#include <glm/common.hpp>
+#include <glm/geometric.hpp>
+#include <glm/vec2.hpp>
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -182,5 +186,117 @@ TEST(CintaRio, LagosYCeldasSecasNoLlevanCinta) {
     // La cinta nunca pasa del semiancho tallado (una celda como mínimo).
     for (const float w : ribbon.half_width_m) {
         EXPECT_LE(w, std::max(data.height.cell_size(), 1.0f) * 0.95f + 1e-4f);
+    }
+}
+
+namespace {
+
+using GridPath = std::vector<glm::ivec2>;
+
+constexpr int kBendRes = 64;
+
+// Agua en un disco de dos celdas alrededor de cada celda del camino y caudal
+// que crece un paso de celda, como lo acumula el D8.
+void add_river(terrain::TerrainData& data, const GridPath& path, float first_flow) {
+    auto& hydro = data.hydrology;
+    float flow = first_flow;
+    for (const glm::ivec2 p : path) {
+        for (int dz = -2; dz <= 2; ++dz) {
+            for (int dx = -2; dx <= 2; ++dx) {
+                hydro.water_level[static_cast<std::size_t>(p.y + dz) * kBendRes
+                                  + static_cast<std::size_t>(p.x + dx)] = 8.0f;
+            }
+        }
+        hydro.flow[static_cast<std::size_t>(p.y) * kBendRes + static_cast<std::size_t>(p.x)] =
+            flow;
+        flow += 1.0f;
+    }
+}
+
+// Cauce con curvas en ángulo recto (la celda de antes de la esquina toca a la
+// de después en diagonal) y un afluente que entra en mitad de un tramo.
+GridPath bent_path() {
+    GridPath path;
+    for (int x = 10; x <= 24; ++x) path.push_back({x, 20});
+    for (int z = 21; z <= 32; ++z) path.push_back({24, z});
+    for (int x = 25; x <= 40; ++x) path.push_back({x, 32});
+    for (int z = 31; z >= 18; --z) path.push_back({40, z});
+    for (int x = 41; x <= 54; ++x) path.push_back({x, 18});
+    return path;
+}
+
+GridPath tributary_path() {
+    GridPath path;
+    for (int z = 48; z >= 33; --z) path.push_back({32, z});
+    return path;
+}
+
+terrain::TerrainData bent_river() {
+    terrain::TerrainData data;
+    data.height = terrain::Heightfield(kBendRes, 2.5f * static_cast<float>(kBendRes - 1));
+    data.config.sea_level = -50.0f;
+    data.config.river_flow_threshold = 25600.0f; // 100 celdas a 64²
+    const auto n = static_cast<std::size_t>(kBendRes) * kBendRes;
+    std::fill(data.height.data().begin(), data.height.data().end(), 7.0f);
+    data.hydrology.water_level.assign(n, std::numeric_limits<float>::quiet_NaN());
+    data.hydrology.flow.assign(n, 1.0f);
+    data.hydrology.lake.assign(n, 0);
+    data.hydrology.whitewater.assign(n, 0);
+    add_river(data, tributary_path(), 200.0f);
+    add_river(data, bent_path(), 5000.0f);
+    return data;
+}
+
+// Eje suavizado del cauce, con la cadena correcta por construcción (en celdas).
+std::vector<glm::vec2> smoothed(const GridPath& path) {
+    std::vector<glm::vec2> p(path.begin(), path.end());
+    for (int pass = 0; pass < terrain::kRibbonSmoothPasses; ++pass) {
+        std::vector<glm::vec2> next = p;
+        for (std::size_t k = 1; k + 1 < p.size(); ++k) {
+            const glm::vec2 origin(path[k]);
+            const glm::vec2 shift = 0.25f * p[k - 1] + 0.5f * p[k] + 0.25f * p[k + 1] - origin;
+            const float len = glm::length(shift);
+            const float keep = len > terrain::kRibbonMaxShift ? terrain::kRibbonMaxShift / len
+                                                              : 1.0f;
+            next[k] = origin + keep * shift;
+        }
+        p = std::move(next);
+    }
+    return p;
+}
+
+float lateral_at(const terrain::RiverRibbon& ribbon, glm::vec2 p) {
+    const int x = static_cast<int>(p.x);
+    const int z = static_cast<int>(p.y);
+    const auto at = [&](int cx, int cz) {
+        return ribbon.lateral_m[static_cast<std::size_t>(cz) * kBendRes
+                                + static_cast<std::size_t>(cx)];
+    };
+    const glm::vec2 f = p - glm::vec2(x, z);
+    return glm::mix(glm::mix(at(x, z), at(x + 1, z), f.x),
+                    glm::mix(at(x, z + 1), at(x + 1, z + 1), f.x), f.y);
+}
+
+} // namespace
+
+// En una curva cerrada la cinta se cortaba: el eje atajaba la esquina y la
+// celda saltada, sin donante, medía su desvío contra otro tramo.
+TEST(CintaRio, ElEjeNoSeCortaEnCurvasCerradasNiConfluencias) {
+    const terrain::TerrainData data = bent_river();
+    const terrain::RiverRibbon ribbon = terrain::compute_river_ribbon(data);
+    constexpr float kMaxLateralM = 1.5f;
+    const std::vector<glm::vec2> axis = smoothed(bent_path());
+    for (std::size_t k = 0; k < axis.size(); ++k) {
+        EXPECT_LT(std::abs(lateral_at(ribbon, axis[k])), kMaxLateralM)
+            << "eje en (" << axis[k].x << ", " << axis[k].y << ")";
+    }
+    // El afluente se mide en sus celdas, no en su eje: vale el desplazamiento
+    // que el suavizado admite.
+    const float max_shift_m = terrain::kRibbonMaxShift * data.height.cell_size();
+    for (const glm::ivec2 p : tributary_path()) {
+        const std::size_t i = static_cast<std::size_t>(p.y) * kBendRes
+                            + static_cast<std::size_t>(p.x);
+        EXPECT_GT(ribbon.half_width_m[i], 0.0f) << "afluente sin cinta en z = " << p.y;
+        EXPECT_LE(std::abs(ribbon.lateral_m[i]), max_shift_m) << "afluente en z = " << p.y;
     }
 }
