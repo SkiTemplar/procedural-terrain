@@ -3,7 +3,7 @@
 // Trozo GLSL del MAR (T3): oleaje multiescala, tren de costa que se refracta y
 // rompe por calado, espuma de rompiente, lavado (swash) y reflejo de la isla.
 // Se inserta en kWaterFrag (render/water_shaders.h) tras WaterSurf,
-// kMicroAlpha, w_hash12 y w_vnoise, y antes de inland_surface (el remanso del
+// kMicroAlpha, w_corner_hash y w_vnoise, y antes de inland_surface (el remanso del
 // estuario hereda sea_waves).
 //
 // JERARQUÍA DE ESCALAS. La superficie es una suma de trenes sinusoidales
@@ -72,37 +72,89 @@ float footprint_along(vec2 d) {
     return max(abs(dot(g_pixel_xz.xy, d)), abs(dot(g_pixel_xz.zw, d))) + 1e-3;
 }
 
+// GRUPOS DE OLAS. Un tren sinusoidal puro es coherente en todo el mar, y dos
+// trenes cruzados de λ parecida dibujan una malla regular: el destello del sol
+// la enseñaba como la trama de un tejido. Un mar real tiene espectro continuo
+// en frecuencia y dirección, así que sus crestas solo conservan la fase unas
+// pocas longitudes de onda. Cada tren del mar de viento lleva por eso su
+// propio ruido, que mueve su fase y su amplitud, con celdas proporcionales a su
+// λ en los ejes de su dirección (ninguna retícula común) y avanzando a la
+// velocidad de grupo, la mitad de la de fase en aguas profundas.
+const float kPacketAlong = 2.2;  // celda en la dirección de avance (λ)
+const float kPacketAcross = 1.6; // celda a lo largo de la cresta (λ)
+const float kPacketPhase = 5.5;  // rad: recorrido del ruido de fase
+
+// Ruido de valor con derivadas; q en celdas. Devuelve (n en 0..1, ∂n/∂q).
+vec3 wave_packet(vec2 q) {
+    vec2 i = floor(q);
+    vec2 f = q - i;
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    vec2 du = 6.0 * f * (1.0 - f);
+    vec4 h = w_corner_hash(i) * (1.0 / 288.0);
+    vec2 row = mix(h.xz, h.yw, u.x);
+    return vec3(mix(row.x, row.y, u.y),
+                du.x * mix(h.y - h.x, h.w - h.z, u.y), du.y * (row.y - row.x));
+}
+
+// Tren i del mar de viento: suma su pendiente resuelta y su varianza a acc.
+// p en los ejes del viento; ak = pendiente a·k sin modular.
+void wind_train(int i, vec2 p, float spread, float ak, inout vec3 acc, vec4 fw) {
+    float ang = kSeaAngle[i] * spread;
+    vec2 d = vec2(cos(ang), sin(ang));
+    float lambda = kSeaLambda[i];
+    float k = 6.2831853 / lambda;
+    float omega = sqrt(9.81 * k);
+    vec2 cell = 1.0 / (lambda * vec2(kPacketAlong, kPacketAcross));
+    vec2 r = vec2(dot(p, d), d.x * p.y - d.y * p.x);
+    vec2 q = vec2(r.x - 0.5 * omega / k * u_time, r.y) * cell;
+    vec3 pk = wave_packet(q + kSeaPhase[i] * vec2(7.3, 3.1));
+    float ph = k * r.x - omega * u_time + kSeaPhase[i] + kPacketPhase * pk.x;
+    // Vector de onda local: k·d + ∇fase, en unidades de k.
+    vec2 dk = kPacketPhase / k * pk.yz * cell;
+    vec2 dir = d * (1.0 + dk.x) + vec2(-d.y, d.x) * dk.y;
+    // El filtro mide la huella con la longitud de onda LOCAL: donde el ruido
+    // de fase comprime las crestas, el tren se retira antes.
+    float fp = max(abs(dot(fw.xy, dir)), abs(dot(fw.zw, dir))) + 1e-3;
+    float resolved = 1.0 - smoothstep(0.12, 0.30, fp / lambda);
+    ak *= kSeaSteep[i];
+    acc.z += 0.5 * ak * ak * (1.0 - resolved * resolved);
+    acc.xy += (ak * (0.35 + 1.30 * pk.x) * resolved * cos(ph)) * dir;
+}
+
 // Pendiente (x, z) resuelta y varianza de pendiente no resuelta del oleaje
 // direccional. swell_k escala el mar de fondo (0 donde lo sustituye el tren
 // de costa) y sea_k el mar de viento (costa abrigada: menos).
 vec3 sea_directional(vec2 p, vec2 wd, float swell_k, float sea_k) {
     vec2 perp = vec2(-wd.y, wd.x);
     float spread = 1.0 - 0.45 * u_wind_focus;
-    float gust = wind_gusts(p, wd);
-    // Grupos de olas: los trenes pares e impares del mar de viento crecen y
-    // menguan en manchas distintas (~40 m), así dos trenes cruzados no
-    // dibujan una malla regular de crestas sobre todo el mar.
-    vec2 groups = vec2(w_vnoise(p * 0.025 + 1.9), w_vnoise(p * 0.025 - 6.3)) * 1.1 + 0.45;
-    // Alabeo de la fase de los trenes cortos a dos escalas (~60 m y ~15 m):
-    // sin él, la suma de doce senos deja ver su periodo común.
-    vec2 warp = 5.0 * vec2(w_vnoise(p * 0.017) - 0.5, w_vnoise(p * 0.017 + 4.3) - 0.5)
-              + 1.6 * vec2(w_vnoise(p * 0.07 + 2.2) - 0.5, w_vnoise(p * 0.07 - 3.7) - 0.5);
-    vec2 slope = vec2(0.0);
-    float var = 0.0;
-    for (int i = 0; i < kSeaWaves; ++i) {
-        bool swell = i < kSwellWaves;
-        float ang = kSeaAngle[i] * spread * (swell ? 0.5 : 1.0);
-        vec2 d = wd * cos(ang) + perp * sin(ang);
+    float ak = sea_k * wind_gusts(p, wd);
+    vec3 acc = vec3(0.0); // pendiente en los ejes del viento, varianza
+    vec2 pw = vec2(dot(p, wd), dot(p, perp));
+    vec4 fw = vec4(dot(g_pixel_xz.xy, wd), dot(g_pixel_xz.xy, perp),
+                   dot(g_pixel_xz.zw, wd), dot(g_pixel_xz.zw, perp));
+    for (int i = 0; i < kSwellWaves; ++i) {
+        float ang = kSeaAngle[i] * spread * 0.5;
+        vec2 d = vec2(cos(ang), sin(ang));
         float k = 6.2831853 / kSeaLambda[i];
-        float group = (i & 1) == 0 ? groups.x : groups.y;
-        float ak = kSeaSteep[i] * (swell ? swell_k : sea_k * gust * group);
-        float resolved = 1.0 - smoothstep(0.12, 0.30, footprint_along(d) / kSeaLambda[i]);
-        vec2 q = swell ? p : p + warp;
-        float ph = k * dot(q, d) - sqrt(9.81 * k) * u_time + kSeaPhase[i];
-        slope += (ak * resolved * cos(ph)) * d;
-        var += 0.5 * ak * ak * (1.0 - resolved * resolved);
+        float a = kSeaSteep[i] * swell_k;
+        float fp = max(abs(dot(fw.xy, d)), abs(dot(fw.zw, d))) + 1e-3;
+        float resolved = 1.0 - smoothstep(0.12, 0.30, fp / kSeaLambda[i]);
+        acc.z += 0.5 * a * a * (1.0 - resolved * resolved);
+        acc.xy += (a * resolved * cos(k * dot(pw, d) - sqrt(9.81 * k) * u_time + kSeaPhase[i])) * d;
     }
-    return vec3(slope, var);
+    // Llamadas explícitas en vez de un bucle: con el índice literal el
+    // controlador pliega las tablas en compilación; el bucle costaba 1.3-2.3 ms
+    // más a 1920×1080.
+    wind_train(3, pw, spread, ak, acc, fw);
+    wind_train(4, pw, spread, ak, acc, fw);
+    wind_train(5, pw, spread, ak, acc, fw);
+    wind_train(6, pw, spread, ak, acc, fw);
+    wind_train(7, pw, spread, ak, acc, fw);
+    wind_train(8, pw, spread, ak, acc, fw);
+    wind_train(9, pw, spread, ak, acc, fw);
+    wind_train(10, pw, spread, ak, acc, fw);
+    wind_train(11, pw, spread, ak, acc, fw);
+    return vec3(acc.x * wd + acc.y * perp, acc.z);
 }
 
 // Tren de costa en el píxel.

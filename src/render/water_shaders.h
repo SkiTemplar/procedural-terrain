@@ -128,29 +128,55 @@ float w_vnoise(vec2 p) {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-// Ruido de valor con derivadas analíticas: (valor, d/dx, d/dz).
-vec3 w_vnoise_d(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    vec2 du = 6.0 * f * (1.0 - f);
-    float a = w_hash12(i);
-    float b = w_hash12(i + vec2(1.0, 0.0));
-    float c = w_hash12(i + vec2(0.0, 1.0));
-    float d = w_hash12(i + vec2(1.0, 1.0));
-    float k1 = b - a;
-    float k2 = c - a;
-    float k3 = a - b - c + d;
-    return vec3(a + k1 * u.x + k2 * u.y + k3 * u.x * u.y,
-                du.x * (k1 + k3 * u.y),
-                du.y * (k2 + k3 * u.x));
+// Hash de los cuatro nudos de una celda, enteros en [0, 288], por permutación
+// polinómica (34x² + 10x) mod 289 (Gustavson y McEwan 2022): exacto en float32
+// con cualquier índice de celda. w_hash12 pierde los bits de fract() lejos del
+// origen (a 5 km y con celdas de 0.3 m da unos pocos valores repetidos y el
+// rizado sale en damero): el ruido de celda pequeña usa este. Orden de los
+// nudos: (0,0), (1,0), (0,1), (1,1). Se repite cada 289 celdas.
+vec4 w_mod289(vec4 x) {
+    return x - floor(x * (1.0 / 289.0)) * 289.0;
+}
+vec4 w_corner_hash(vec2 cell) {
+    vec4 c = w_mod289(vec4(cell, cell + 1.0));
+    vec4 h = (34.0 * c.xzxz + 10.0) * c.xzxz;
+    h.xy = h.xy - floor(h.xy * (1.0 / 289.0)) * 289.0;
+    h = h.xyxy + c.yyww;
+    return w_mod289((34.0 * h + 10.0) * h);
 }
 
-// Pendiente del rizado (dos octavas, ~0.8 m y ~0.3 m).
+// Gradiente analítico (d/dx, d/dz) de un ruido de gradiente. La derivada del
+// ruido de valor se anula en todas las líneas de la retícula y el destello del
+// sol la enseñaba como bloques rectangulares; aquí el gradiente de cada nudo
+// es aleatorio y la pendiente no tiene ceros alineados.
+vec2 w_gnoise_grad(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = p - i;
+    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+    vec4 h = w_corner_hash(i) * (1.0 / 41.0);
+    vec4 gx = fract(h) * 2.0 - 1.0;                        // 41 niveles
+    vec4 gz = (floor(h) + 0.5) * (1.0 / 3.5) - 1.0;        // 7 niveles
+    // Contribución de cada nudo: gradiente · desplazamiento.
+    vec4 n = gx * vec4(f.x, f.x - 1.0, f.x, f.x - 1.0)
+           + gz * vec4(f.y, f.y, f.y - 1.0, f.y - 1.0);
+    vec4 w = vec4((1.0 - u.x) * (1.0 - u.y), u.x * (1.0 - u.y),
+                  (1.0 - u.x) * u.y, u.x * u.y);
+    return vec2(dot(gx, w) + du.x * mix(n.y - n.x, n.w - n.z, u.y),
+                dot(gz, w) + du.y * mix(n.z - n.x, n.w - n.y, u.x));
+}
+
+// Pendiente del rizado (dos octavas, ~0.8 m y ~0.3 m), cada una girada un
+// ángulo distinto para que sus retículas no coincidan entre sí ni con los ejes
+// del mundo. kRippleRms iguala la pendiente eficaz a la del ruido de valor
+// con la que se ajustaron las amplitudes (0.385 / 0.510).
+const mat2 kRippleRot1 = mat2(0.8290, 0.5592, -0.5592, 0.8290);  // 34°
+const mat2 kRippleRot2 = mat2(0.2924, -0.9563, 0.9563, 0.2924);  // -73°
+const float kRippleRms = 0.755;
 vec2 ripple_slope(vec2 p) {
-    vec3 n1 = w_vnoise_d(p * 1.3);
-    vec3 n2 = w_vnoise_d(p * 3.1 + vec2(17.3, -9.1));
-    return n1.yz * (1.3 * 0.030) + n2.yz * (3.1 * 0.012);
+    vec2 n1 = w_gnoise_grad(kRippleRot1 * p * 1.3) * kRippleRot1;
+    vec2 n2 = w_gnoise_grad(kRippleRot2 * p * 3.1 + vec2(17.3, -9.1)) * kRippleRot2;
+    return kRippleRms * (n1 * (1.3 * 0.030) + n2 * (3.1 * 0.012));
 }
 
 // FLOW MAP de dos fases (Vlachos 2010): el patrón se desplaza con la
