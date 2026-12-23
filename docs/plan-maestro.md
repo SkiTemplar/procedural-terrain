@@ -279,7 +279,8 @@ Referencia de modo: MEDIUM ~3 K · HIGH ~8 K · ULTRA ~15 K por turno de planifi
 - Volcán: hierba y matorral según la edad de la colada.
 - Torrentes (`terrain/torrent_section.h`): lecho y lámina perpendiculares a la corriente, cauce encajado entre sus dos orillas, sin tramos secos y con el afluente pegado capturado por el río mayor. Auditoría a 4096 en isla, cordillera, fiordos y volcán: agua flotando 9501 → 259 celdas; ríos a seco 119 → 0; lagos inclinados 4 → 0 (medido antes de dos retoques finales, repetido a 2048 después de ellos).
 - Auditoría de generación (`tests/world_audit.h`): `AuditoriaMontana` corre a 512 en cada batería; con `PT_AUDIT_CACHES` o `PT_AUDIT_SEEDS` se auditan mundos completos u otras semillas. Los cauces secos a la salida de los lagos de la selva son correctos: el lago está en el freático, bajo su vertedero.
-- Caché de mundos en versión 11 (la 10 cambió cañón, dunas y Marte).
+- Ríos: el hilo central del cauce queda abierto también en llano (las celdas laterales tapaban el agua a trozos), el calado es continuo, la anchura alterna pozas y rápidos (Leopold 1964), la orilla es irregular y la espuma va en hilos a lo largo de la corriente. El río del cañón refleja la roca de la pared. `PT_AUDIT_VIEWS=8` imprime tomas repartidas por los ríos de un mundo para `--shots`.
+- Caché de mundos en versión 12 (la 10 cambió cañón, dunas y Marte; la 11, los torrentes).
 - Coste en la selva a 1080p, MSAA 4× y GPU sin otra carga, `af721e4` → final (mediana): oblicua 9,8 → 10,6 ms; a ras de suelo 11,7 → 12,4 ms; contraluz 8,9 → 9,1 ms; río al sol 12,4 → 13,0 ms. Objetivo: 16,7 ms.
 
 **Pendiente del repaso:**

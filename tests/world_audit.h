@@ -29,6 +29,10 @@ struct Report {
 
 [[nodiscard]] Report run(const terrain::TerrainData& data);
 // Vuelca cota, lámina y caudal alrededor de un punto (m).
+// Imprime `count` tomas para --shots repartidas por los ríos (de arroyo a río
+// grande): cámara unos metros aguas arriba del eje, mirando aguas abajo.
+void views(const terrain::TerrainData& data, int count);
+
 void dump(const terrain::TerrainData& data, float x_m, float z_m, int radius);
 void print(const std::string& world, const Report& report);
 

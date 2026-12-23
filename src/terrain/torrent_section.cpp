@@ -29,6 +29,7 @@ constexpr int kLevelPasses = 2;      // difusión de la cota a lo largo del eje
 constexpr float kMinDepthM = 0.35f;
 constexpr float kMaxDepthM = 2.0f;
 constexpr float kMaxSheetM = 2.5f;   // calado máximo, como en compute_hydrology
+constexpr float kCoreCells = 1.5f;  // radio del hilo central (celdas)
 constexpr float kEdgeDepthM = 0.15f; // calado en la orilla de la sección
 constexpr float kBankM = 0.30f;      // resalte de la orilla sobre la lámina
 constexpr float kWallTan = 5.0f;     // pared de garganta en roca (~79°)
@@ -117,6 +118,9 @@ void smooth_axis(Axis& a, float cell_m) {
         const float len = glm::length(shift);
         return len > max_shift ? origin[k] + shift * (max_shift / len) : q;
     });
+    // El calado cambiaba de celda a celda y cada umbral se veía como una raya
+    // clara de orilla a orilla.
+    smooth_chain(a, a.depth, kAxisPasses, [](std::size_t, float q) { return q; });
     smooth_chain(a, a.level, kLevelPasses, [](std::size_t, float q) { return q; });
     // Los nodos van de cumbre a mar: una pasada deja la lámina monótona.
     for (std::size_t k = 0; k < a.cell.size(); ++k) {
@@ -521,6 +525,40 @@ void restore_banks(Heightfield& hf, Hydrology& out, const std::vector<std::size_
     });
 }
 
+// Celdas de la garganta del río alóctono (dos celdas más que su semiancho): su
+// lámina es una sola, de pared a pared, y ningún afluente la retoca.
+std::vector<std::uint8_t> trunk_gorge(const Hydrology& out, const TorrentParams& p, int res,
+                                      float cell) {
+    std::vector<std::uint8_t> gorge(out.flow.size(), 0);
+    if (!std::isfinite(p.trunk_flow)) {
+        return gorge;
+    }
+    for (std::size_t i = 0; i < gorge.size(); ++i) {
+        if (out.flow[i] < p.trunk_flow) {
+            continue;
+        }
+        const int reach = static_cast<int>(std::ceil(0.5f * p.width_m[i] / cell)) + 2;
+        const int cx = static_cast<int>(i % static_cast<std::size_t>(res));
+        const int cz = static_cast<int>(i / static_cast<std::size_t>(res));
+        for (int z = std::max(cz - reach, 0); z <= std::min(cz + reach, res - 1); ++z) {
+            for (int x = std::max(cx - reach, 0); x <= std::min(cx + reach, res - 1); ++x) {
+                gorge[static_cast<std::size_t>(z) * static_cast<std::size_t>(res)
+                      + static_cast<std::size_t>(x)] = 1;
+            }
+        }
+    }
+    return gorge;
+}
+
+// ¿Hay agua más baja que `level` en alguna de las 8 vecinas?
+bool beside_lower_water(const Hydrology& out, std::size_t i, int res, float level) {
+    const auto w = static_cast<std::ptrdiff_t>(res);
+    const std::array<std::ptrdiff_t, 8> around{-w - 1, -w, -w + 1, -1, 1, w - 1, w, w + 1};
+    return std::ranges::any_of(around, [&](std::ptrdiff_t o) {
+        return out.water_level[i + static_cast<std::size_t>(o)] < level; // NaN: falso
+    });
+}
+
 } // namespace
 
 void rewet_dry_reaches(Heightfield& hf, Hydrology& out, const std::vector<std::size_t>& order,
@@ -558,11 +596,17 @@ void shape_torrent_sections(Heightfield& hf, Hydrology& out,
     entrench(axis, hf, p);
     const std::vector<Foot> feet = nearest_feet(axis, hf, out, p.width_m);
 
+    const std::vector<std::uint8_t> gorge = trunk_gorge(out, p, hf.resolution(), cell);
+
     auto& bed = hf.data();
     for (std::size_t i = 0; i < bed.size(); ++i) {
         const Foot& f = feet[i];
         const float wet_edge = f.half_w + 0.5f * cell;
-        if (f.torrent <= 0.0f || f.dist > wet_edge + static_cast<float>(kWallCells) * cell
+        // El hilo central del cauce va siempre abierto, también en llano: el
+        // tallado seguía el D8 y, en diagonal, las celdas de los lados quedaban
+        // más altas que la lámina y la tapaban a trozos.
+        const bool core = gorge[i] == 0 && f.dist <= std::min(wet_edge, kCoreCells * cell);
+        if ((f.torrent <= 0.0f && !core) || f.dist > wet_edge + static_cast<float>(kWallCells) * cell
             || out.lake[i] || out.flow[i] >= p.trunk_flow
             || p.uncarved[i] <= p.sea_level
             || out.water_level[i] <= p.sea_level + kBankM) { // boca: manda el mar
@@ -582,6 +626,18 @@ void shape_torrent_sections(Heightfield& hf, Hydrology& out,
             if (level > bed[i]) {
                 out.water_level[i] = level;
                 out.whitewater[i] = std::max(out.whitewater[i], f.whitewater);
+            }
+            if (core) {
+                if (std::isnan(out.water_level[i])) {
+                    if (beside_lower_water(out, i, hf.resolution(), f.level - kSpillM)) {
+                        continue; // boca de un afluente: ahí manda el río mayor
+                    }
+                    out.water_level[i] = f.level;
+                    out.whitewater[i] = f.whitewater;
+                }
+                const float u = std::min(f.dist / wet_edge, 1.0f);
+                bed[i] = std::min(bed[i], out.water_level[i]
+                                              - std::max(f.depth * (1.0f - u * u), kEdgeDepthM));
             }
             continue;
         }

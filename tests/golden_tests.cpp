@@ -55,9 +55,9 @@ terrain::TerrainConfig golden_config() {
 // Recalibrado (solo altura, 2026-12-22): dunas costeras sobre la trasplaya
 // (terrain/foredune.h). El material no cambia: la duna va después de clasificar.
 // Recalibrado (altura y material, 2026-12-23): sección, encaje y continuidad de
-// los torrentes (terrain/torrent_section.h).
-constexpr std::uint64_t kGoldenHeight = 0x117bcdd593374229ull;
-constexpr std::uint64_t kGoldenMaterial = 0xfb5ae44fc483ae52ull;
+// los torrentes (terrain/torrent_section.h) y cauce abierto en los tramos llanos.
+constexpr std::uint64_t kGoldenHeight = 0x61e34221a780ac59ull;
+constexpr std::uint64_t kGoldenMaterial = 0xa0fa28a2ab04619full;
 
 } // namespace
 

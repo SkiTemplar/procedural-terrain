@@ -486,6 +486,18 @@ float fall_foam(float fp) {
 // Los rápidos (0.5) solo dejan vetas sueltas; la espuma plena queda para los
 // escalones del lecho (1 = caída). A distancia el ruido se sustituye por una
 // media baja: antes cada cauce de montaña era una raya blanca discontinua.
+const vec2 kPoolCover = vec2(0.10, 0.70);  // escalón declarado con agua tendida
+const float kPoolMeanCover = 0.32;
+// Hilos de espuma tendidos en la corriente: media de un ruido fino a lo largo de
+// la velocidad. Con ruido isótropo la espuma salía en manchas redondas.
+float flow_strands(vec2 p, vec2 dir) {
+    float sum = 0.0;
+    // Paso menor que el grano del ruido: con uno mayor salían puntos en fila.
+    for (int i = -4; i <= 4; ++i) {
+        sum += w_vnoise((p + dir * (0.32 * float(i))) * 1.9);
+    }
+    return 0.5 + 1.9 * (sum / 9.0 - 0.5); // la media pierde contraste
+}
 const float kTorrentMeanCover = 0.45; // espuma media de un torrente lejano
 float river_foam(vec2 vel, float footprint, vec2 fall) {
     float fall_fp = max(footprint, fwidth(v_world_pos.y));
@@ -494,14 +506,14 @@ float river_foam(vec2 vel, float footprint, vec2 fall) {
     }
     vec3 ph = flow_phases(v_world_pos.xz);
     vec2 adv = flow_advection(vel);
-    float f0 = w_vnoise((v_world_pos.xz - adv * (ph.x * kFlowPeriod)) * 0.9);
-    float f1 = w_vnoise((v_world_pos.xz - adv * (ph.y * kFlowPeriod)) * 0.9
-                        + vec2(7.3, -3.1));
-    float streak = smoothstep(0.45, 0.80, mix(f0, f1, ph.z));
+    vec2 dir = vel / max(length(vel), 1e-3);
+    float f0 = flow_strands(v_world_pos.xz - adv * (ph.x * kFlowPeriod), dir);
+    float f1 = flow_strands(v_world_pos.xz - adv * (ph.y * kFlowPeriod) + vec2(7.3, -3.1), dir);
+    float streak = smoothstep(0.46, 0.78, mix(f0, f1, ph.z));
     // La poza al pie de un salto también está declarada como escalón, pero es
     // agua tendida: a cota constante los hilos de la cortina latían a la vez en
     // toda ella. Ahí la espuma viaja con la corriente.
-    float pool = mix(mix(kFallCover.x, kFallCover.y, streak), kFallMeanCover,
+    float pool = mix(mix(kPoolCover.x, kPoolCover.y, streak), kPoolMeanCover,
                      smoothstep(0.4, 2.0, footprint));
     streak = mix(streak, 0.25, smoothstep(0.4, 2.0, footprint));
     float step_k = smoothstep(0.6, 0.95, v_ww);
@@ -536,8 +548,12 @@ const float kBankConePerM = 0.25 / 8.0;
 
 // Color difuso del suelo de la ribera: el de la llanura en los mundos de
 // tierra firme (un cañón no tiene prado) y, en los de mar, el medio por cota.
-vec3 bank_ground(float y, vec3 n) {
-    return dot(u_horizon_ground, vec3(1.0)) > 0.0 ? u_horizon_ground
+// Tierra adentro, una pared (rise = m del terreno sobre el agua) es roca desnuda
+// y no suelo de llanura: el cañón se reflejaba naranja.
+const vec3 kBankWallRock = vec3(0.50, 0.44, 0.33);
+vec3 bank_ground(float y, vec3 n, float rise) {
+    return dot(u_horizon_ground, vec3(1.0)) > 0.0
+                 ? mix(u_horizon_ground, kBankWallRock, smoothstep(4.0, 14.0, rise))
                                                   : reflected_land_albedo(y, n);
 }
 
@@ -563,7 +579,9 @@ vec4 bank_reflection(vec3 p, vec3 r, float soft) {
         float gap = (q.y - ground - kBankCrownM * closed) / t;
         float gain = max(1.0 - smoothstep(-soft, soft, gap) - cover, 0.0);
         if (gain > 0.0) {
-            sum += gain * mix(bank_ground(ground, n) * ground_light,
+            // El rayo rasante toca el pie de la pared: su altura está más allá.
+            float wall = max(ground, land_height(p.xz + r.xz * (1.35 * t + 8.0))) - p.y;
+            sum += gain * mix(bank_ground(ground, n, wall) * ground_light,
                               crown.rgb * (kBankCrownShade * crown_light),
                               smoothstep(0.05, 0.4, closed));
             reach += gain * t;
@@ -747,7 +765,11 @@ vec2 river_ribbon(float footprint) {
     if (v_half <= 0.0) {
         return vec2(1.0, 0.0);
     }
-    float hw = max(v_half, 0.75 * footprint);
+    // La orilla entra y sale con las piedras y las matas; cada margen, por su cuenta.
+    float ragged = 0.34 * (w_vnoise(v_world_pos.xz * 0.45) - 0.5)
+                 + 0.22 * (w_vnoise(v_world_pos.xz * 1.7 + 3.1) - 0.5);
+    float hw = max(v_half * (1.0 + ragged * (1.0 - smoothstep(0.4, 1.5, footprint))),
+                   0.75 * footprint);
     float edge = max(0.8 * footprint, 0.10);
     float r = abs(v_lateral);
     float cover = (1.0 - smoothstep(hw - 0.5 * edge, hw + 0.5 * edge, r)) * (v_half / hw);

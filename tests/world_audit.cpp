@@ -293,6 +293,47 @@ const Defect& Report::at(const std::string& name) const {
 
 Report run(const terrain::TerrainData& data) { return Audit(data).run(); }
 
+void views(const terrain::TerrainData& data, int count) {
+    const auto& hf = data.height;
+    const auto& hy = data.hydrology;
+    const int res = hf.resolution();
+    const float side = static_cast<float>(res) / 1024.0f;
+    const float min_flow = 2.0f * data.config.river_flow_threshold * side * side;
+    std::vector<std::size_t> axis;
+    for (std::size_t i = 0; i < hy.flow.size(); ++i) {
+        const int x = static_cast<int>(i % static_cast<std::size_t>(res));
+        const int z = static_cast<int>(i / static_cast<std::size_t>(res));
+        if (hy.flow[i] >= min_flow && !std::isnan(hy.water_level[i]) && hy.lake[i] == 0
+            && hy.water_level[i] > data.config.sea_level + 0.5f && std::min(x, z) > 60
+            && std::max(x, z) < res - 60) {
+            axis.push_back(i);
+        }
+    }
+    std::ranges::sort(axis, [&](std::size_t a, std::size_t b) { return hy.flow[a] < hy.flow[b]; });
+    for (int n = 0; n < count && !axis.empty(); ++n) {
+        const std::size_t i = axis[(axis.size() - 1) * static_cast<std::size_t>(2 * n + 1)
+                                   / static_cast<std::size_t>(2 * count)];
+        const int x = static_cast<int>(i % static_cast<std::size_t>(res));
+        const int z = static_cast<int>(i / static_cast<std::size_t>(res));
+        std::size_t to = i; // cauce de más caudal a unas 12 celdas: aguas abajo
+        for (int dz = -12; dz <= 12; ++dz) {
+            for (int dx = -12; dx <= 12; ++dx) {
+                const std::size_t j = static_cast<std::size_t>(z + dz) * static_cast<std::size_t>(res)
+                                    + static_cast<std::size_t>(x + dx);
+                if (std::max(std::abs(dx), std::abs(dz)) == 12 && hy.flow[j] > hy.flow[i]
+                    && (to == i || hy.flow[j] < hy.flow[to])) {
+                    to = j;
+                }
+            }
+        }
+        const float dx = hf.world_x(static_cast<int>(to % static_cast<std::size_t>(res))) - hf.world_x(x);
+        const float dz = hf.world_z(static_cast<int>(to / static_cast<std::size_t>(res))) - hf.world_z(z);
+        const float len = std::max(std::hypot(dx, dz), 1.0f);
+        std::printf("VISTA r%d %.0f %.0f %.0f -22 9\n", n, hf.world_x(x) - 12.0f * dx / len,
+                    hf.world_z(z) - 12.0f * dz / len, std::atan2(dz, dx) * 57.29578f);
+    }
+}
+
 void dump(const terrain::TerrainData& data, float x_m, float z_m, int radius) {
     const auto& hf = data.height;
     const int res = hf.resolution();

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <deque>
 #include <limits>
+#include <numeric>
 
 namespace terrain {
 
@@ -21,6 +22,8 @@ constexpr int kDz[8] = {-1, -1, -1, 0, 0, 1, 1, 1};
 constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
 // Tramo para la pendiente de la lámina (celdas a cada lado del eje).
 constexpr int kSlopeReachCells = 8;
+constexpr float kPoolSpacingWidths = 6.0f;
+constexpr float kPoolRiffleAmp = 0.30f;
 
 // Grafo del eje: celdas con lámina de río (no lago) y caudal de río. La
 // receptora es la vecina de MENOS caudal entre las que tienen más que la
@@ -146,6 +149,32 @@ float node_half_width(const TerrainData& data, const AxisGraph& g, std::size_t k
     const float w_bf = hydraulics::bankfull_width_m(q_bf, slope);
     const float carved = 0.95f * std::max(cell, 0.5f * w_bf);
     return std::min(std::max(kRibbonFillFrac * 0.5f * w_bf, kRibbonMinHalfM), carved);
+}
+
+// Pozas y rápidos: el cauce se ensancha y se estrecha cada 5-7 anchuras
+// (Leopold, Wolman y Miller 1964). Suma de dos ondas a lo largo del eje, con la
+// distancia medida desde el nacimiento de cada cadena.
+std::vector<float> pool_riffle(const TerrainData& data, const AxisGraph& g,
+                               const std::vector<float>& half) {
+    std::vector<std::uint32_t> by_flow(g.cell.size());
+    std::iota(by_flow.begin(), by_flow.end(), 0u);
+    std::ranges::stable_sort(by_flow, [&](std::uint32_t a, std::uint32_t b) {
+        return data.hydrology.flow[g.cell[a]] < data.hydrology.flow[g.cell[b]];
+    });
+    std::vector<float> phase(g.cell.size(), 0.0f); // recorrido en ciclos
+    std::vector<float> factor(g.cell.size(), 1.0f);
+    const float cell = data.height.cell_size();
+    for (const std::uint32_t k : by_flow) {
+        if (g.donor[k] != kNone) {
+            const float width = 2.0f * std::max(half[k], cell);
+            phase[k] = phase[g.donor[k]] + 1.2f * cell / (kPoolSpacingWidths * width);
+        } else {
+            phase[k] = static_cast<float>(g.cell[k] % 97u) / 97.0f;
+        }
+        const float t = 6.2831853f * phase[k];
+        factor[k] = 1.0f + kPoolRiffleAmp * (0.65f * std::sin(t) + 0.35f * std::sin(2.37f * t));
+    }
+    return factor;
 }
 
 // Distancia con signo al tramo a→b (positivo a la izquierda de a→b) y su
@@ -321,6 +350,10 @@ RiverRibbon compute_river_ribbon(const TerrainData& data) {
     std::vector<float> half(g.cell.size());
     for (std::size_t k = 0; k < g.cell.size(); ++k) {
         half[k] = node_half_width(data, g, k);
+    }
+    const std::vector<float> factor = pool_riffle(data, g, half);
+    for (std::size_t k = 0; k < half.size(); ++k) {
+        half[k] = std::min(half[k] * factor[k], std::max(half[k], 0.95f * hf.cell_size()));
     }
 
     const std::vector<std::uint8_t> trunk = trunk_section(data, g);

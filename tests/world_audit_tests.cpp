@@ -2,6 +2,7 @@
 // preset. Tarda minutos, así que solo corre a petición:
 //   PT_AUDIT_CACHES=<dir>/<prefijo>   audita <prefijo><mundo>.bin
 //   PT_AUDIT_WORLDS=a,b               limita los mundos (se pueden repartir)
+//   PT_AUDIT_VIEWS=8                 imprime tomas sobre los ríos
 //   PT_AUDIT_SEEDS=1,2,3              genera cada mundo a PT_AUDIT_RES (1024)
 #include "world_audit.h"
 
@@ -43,6 +44,9 @@ std::vector<std::string> worlds() {
 
 void audit_world(const std::string& name, const terrain::TerrainData& data) {
     audit::print(name, audit::run(data));
+    if (const std::string n = env("PT_AUDIT_VIEWS"); !n.empty()) {
+        audit::views(data, std::stoi(n));
+    }
     std::istringstream points(env("PT_AUDIT_DUMP")); // "x z x z ..." en metros
     for (float x = 0.0f, z = 0.0f; points >> x >> z;) {
         audit::dump(data, x, z, 7);
