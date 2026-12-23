@@ -29,13 +29,17 @@ public:
     // RGBA por texel (fila z, columna x): rgb = color medio ponderado por área
     // de copa, a = área de copas / área del texel en [0, kMaxCrownLayers]: hasta
     // 1 es la cobertura; por encima, las capas de copa solapadas (una selva
-    // apila varias; un bosque templado apenas llega a una).
+    // apila varias; un bosque templado apenas llega a una). Un texel sin copas
+    // lleva a = 0 y el color de las más cercanas: con negro, los mipmaps y el
+    // filtrado bilineal oscurecían el follaje tanto más cuanto más ralo.
     std::vector<glm::vec4> resolve() const;
 
     int resolution() const { return resolution_; }
     float size_m() const { return size_m_; }
 
 private:
+    void fill_empty_colors(std::vector<glm::vec4>& texels) const;
+
     float size_m_;
     int resolution_;
     std::vector<glm::vec4> sum_; // rgb·área, área
