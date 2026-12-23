@@ -66,22 +66,36 @@ void main() {
 )glsl";
 
 // Media de 4x4 guiada por la profundidad: borra el mosaico de giros de la
-// oclusión y el tramado de los rayos sin cruzar siluetas.
+// oclusión y el tramado de los rayos sin cruzar siluetas. La profundidad se
+// compara con la del plano que pasa por el píxel (1/z es lineal en pantalla):
+// con un umbral fijo, el suelo visto a ras se salía de él de una fila a la
+// siguiente, el mosaico no se cancelaba y quedaba un halo punteado.
 constexpr const char* kHalfBlurFrag = R"glsl(
 #version 460 core
 layout(binding = 0) uniform sampler2D u_src;
 layout(binding = 1) uniform sampler2D u_view_depth;
 out vec4 frag_color;
+float inv_depth(ivec2 p) {
+    ivec2 top = textureSize(u_view_depth, 0) - 1;
+    return 1.0 / max(texelFetch(u_view_depth, clamp(p, ivec2(0), top), 0).r, 1e-3);
+}
+float flattest(float a, float b) {
+    return abs(a) < abs(b) ? a : b;
+}
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     ivec2 top = textureSize(u_view_depth, 0) - 1;
-    float d = texelFetch(u_view_depth, p, 0).r;
+    float inv = inv_depth(p);
+    vec2 slope = vec2(
+        flattest(inv_depth(p + ivec2(1, 0)) - inv, inv - inv_depth(p - ivec2(1, 0))),
+        flattest(inv_depth(p + ivec2(0, 1)) - inv, inv - inv_depth(p - ivec2(0, 1))));
     vec4 sum = vec4(0.0);
     float total = 0.0;
     for (int y = -2; y < 2; ++y) {
         for (int x = -2; x < 2; ++x) {
             ivec2 q = clamp(p + ivec2(x, y), ivec2(0), top);
-            float dz = abs(texelFetch(u_view_depth, q, 0).r - d) / max(d, 1e-3);
+            float plane = inv + dot(slope, vec2(q - p));
+            float dz = abs(inv_depth(q) - plane) / inv;
             float w = 1.0 / (1e-3 + dz * dz * 100.0);
             sum += texelFetch(u_src, q, 0) * w;
             total += w;
