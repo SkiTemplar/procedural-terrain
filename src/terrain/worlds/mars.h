@@ -4,6 +4,7 @@
 #include "terrain/impacts.h"
 #include "terrain/rockfall.h"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -31,7 +32,8 @@ inline constexpr double kMarsFluvialEndGa = 3.5;
 // degradación difusiva, y el albedo del polvo según la edad de exposición de
 // cada punto (data.surface_albedo). Va justo tras el LEM, antes de la
 // erosión térmica.
-void apply_mars_late_impacts(TerrainData& data, const TerrainConfig& cfg);
+// Devuelve los cuencos de brecha (1) para clasificar materiales.
+std::vector<std::uint8_t> apply_mars_late_impacts(TerrainData& data, const TerrainConfig& cfg);
 
 // Desprendimientos de las paredes del cañón: los de siempre más la reptación
 // del canchal con la misma difusividad que degrada los cráteres.

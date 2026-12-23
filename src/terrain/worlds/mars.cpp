@@ -389,14 +389,54 @@ MarsHistory mars_history(const TerrainConfig& cfg) {
     return {std::vector<Impact>(all.begin(), split), std::vector<Impact>(split, all.end())};
 }
 
-void apply_mars_late_impacts(TerrainData& data, const TerrainConfig& cfg) {
+namespace {
+
+// Pendiente máxima del terreno donde el cuenco se apoya entero en su brecha:
+// sumada al reposo (tan 0,65) no llega a kBrecciaRockTan.
+constexpr float kCraterGroundTan = 0.30f;
+
+// Celdas dentro del cuenco de algún impacto (1). `before` es el relieve previo:
+// un impacto en la pared del cañón no convierte su roca en derrubio.
+std::vector<std::uint8_t> crater_breccia(const Heightfield& before,
+                                         std::span<const Impact> impacts) {
+    const int res = before.resolution();
+    const float cell = before.cell_size();
+    const float half = 0.5f * before.size();
+    const auto to_cell = [&](float w) {
+        return std::clamp(static_cast<int>(std::lround((w + half) / cell)), 0, res - 1);
+    };
+    std::vector<std::uint8_t> mask(before.data().size(), 0);
+    for (const Impact& imp : impacts) {
+        const float r = 0.5f * imp.diameter_m;
+        for (int z = to_cell(imp.z_m - r); z <= to_cell(imp.z_m + r); ++z) {
+            for (int x = to_cell(imp.x_m - r); x <= to_cell(imp.x_m + r); ++x) {
+                const std::size_t i = idx(x, z, res);
+                const float dx = before.world_x(x) - imp.x_m;
+                const float dz = before.world_z(z) - imp.z_m;
+                if (mask[i] != 0 || dx * dx + dz * dz > r * r) {
+                    continue;
+                }
+                const glm::vec3 n = before.normal_at(x, z);
+                mask[i] = std::hypot(n.x, n.z) <= kCraterGroundTan * n.y ? 1 : 0;
+            }
+        }
+    }
+    return mask;
+}
+
+} // namespace
+
+std::vector<std::uint8_t> apply_mars_late_impacts(TerrainData& data, const TerrainConfig& cfg) {
     Heightfield& hf = data.height;
     const int res = hf.resolution();
     std::vector<float> exposure(hf.data().size(), kSurfaceAgeGa);
     impacts::Surface s{res, hf.cell_size(), -0.5f * hf.size(), hf.data(), exposure, {}};
-    run_period(s, mars_history(cfg).late, late_epoch_ages());
+    const std::vector<Impact> late = mars_history(cfg).late;
+    std::vector<std::uint8_t> breccia = crater_breccia(hf, late);
+    run_period(s, late, late_epoch_ages());
     data.albedo_res = std::min(res, kAlbedoMaxRes);
     data.surface_albedo = dust_albedo(exposure, res, data.albedo_res);
+    return breccia;
 }
 
 RockfallParams mars_rockfall_params() noexcept {

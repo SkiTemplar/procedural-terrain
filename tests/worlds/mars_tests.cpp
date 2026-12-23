@@ -1,5 +1,6 @@
 ﻿// Contracts for the composed Martian world: chronological impacts, dry
 // surface, geological relief, and deterministic generation.
+#include "terrain/barren.h"
 #include "terrain/world_recipe.h"
 #include "terrain/worlds/mars.h"
 #include "terrain/preset.h"
@@ -7,8 +8,10 @@
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 namespace {
 terrain::TerrainConfig mars_config() {
@@ -133,6 +136,28 @@ TEST(MundoMars, ElBasaltoALaVistaTieneCuenco) {
     std::printf("  marte: %d crateres oscuros, %d sin cuenco\n", dark, flat);
     EXPECT_GT(dark, 5);
     EXPECT_LE(flat * 10, dark);
+}
+
+// La brecha de un cráter joven reposa a tan 0,65: no es roca de pared, pero un
+// escarpe que la supera con holgura sí.
+TEST(MundoMars, LaParedDeUnCraterJovenNoEsRoca) {
+    constexpr int kSide = 17;
+    const auto material_at = [](float tan_slope, bool covered) {
+        terrain::TerrainData data;
+        data.height = terrain::Heightfield(kSide, 64.0f);
+        for (int z = 0; z < kSide; ++z) {
+            for (int x = 0; x < kSide; ++x) {
+                data.height.at(x, z) = tan_slope * data.height.world_x(x);
+            }
+        }
+        const std::vector<std::uint8_t> breccia(static_cast<std::size_t>(kSide) * kSide,
+                                                covered ? 1 : 0);
+        terrain::classify_barren_materials(data, {}, breccia);
+        return data.material[static_cast<std::size_t>(kSide / 2) * kSide + kSide / 2];
+    };
+    EXPECT_EQ(material_at(0.85f, true), terrain::Material::Sand);
+    EXPECT_EQ(material_at(0.66f, false), terrain::Material::Rock);
+    EXPECT_EQ(material_at(1.2f, true), terrain::Material::Rock);
 }
 
 TEST(MundoMars, PipelineDeterminista) {

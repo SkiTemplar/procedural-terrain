@@ -29,7 +29,8 @@ Hydrology dry_hydrology(std::size_t cells) {
     return h;
 }
 
-void classify_barren_materials(TerrainData& data, const std::vector<float>& talus_m) {
+void classify_barren_materials(TerrainData& data, const std::vector<float>& talus_m,
+                               const std::vector<std::uint8_t>& breccia) {
     const Heightfield& hf = data.height;
     const int res = hf.resolution();
     const size_t cells = static_cast<size_t>(res) * static_cast<size_t>(res);
@@ -40,6 +41,7 @@ void classify_barren_materials(TerrainData& data, const std::vector<float>& talu
     // encima de cualquier cota.
     data.snow_line_m = data.max_height_m + 1.0e4f;
     data.treeline_m = data.max_height_m + 1.0e4f;
+    const bool has_breccia = breccia.size() == cells;
     const bool has_talus = talus_m.size() == cells;
     const bool has_sand = data.sand_m.size() == cells;
 
@@ -59,7 +61,7 @@ void classify_barren_materials(TerrainData& data, const std::vector<float>& talu
             }
             if (has_talus && talus_m[i] >= kTalusMinM && tan_slope < kTalusMaxTan) {
                 m = Material::Gravel;
-            } else if (tan_slope > kBareRockTan) {
+            } else if (tan_slope > (has_breccia && breccia[i] != 0 ? kBrecciaRockTan : kBareRockTan)) {
                 m = Material::Rock;
             }
             data.material[i] = m;

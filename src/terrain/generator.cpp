@@ -1443,6 +1443,7 @@ TerrainData generate(const TerrainConfig& cfg,
     };
 
     const WorldRecipe recipe = recipe_for(cfg.world);
+    std::vector<std::uint8_t> breccia; // mantos de los impactos posteriores
     if (recipe.relief == ReliefEngine::Impacts) {
         report("relieve (impactos)");
         build_moon_relief(data, cfg);
@@ -1451,7 +1452,7 @@ TerrainData generate(const TerrainConfig& cfg,
         build_base_relief(data, noise, cfg);
         if (recipe.late_history) {
             report("impactos posteriores");
-            apply_mars_late_impacts(data, cfg);
+            breccia = apply_mars_late_impacts(data, cfg);
         }
     }
     const std::vector<float> lem_relief =
@@ -1581,7 +1582,7 @@ TerrainData generate(const TerrainConfig& cfg,
             classify_erg_materials(data);
         }
     } else {
-        classify_barren_materials(data, talus_m);
+        classify_barren_materials(data, talus_m, breccia);
         data.dryness.assign(precip_cells, 1.0f);
     }
     data.wave_energy = std::move(coast.wave_energy);
