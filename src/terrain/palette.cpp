@@ -657,6 +657,10 @@ float Palette::snow_anchor() const {
                           sea_level_ + kSnowReliefFrac * (data_->max_height_m - sea_level_));
 }
 
+float Palette::snow_floor() const {
+    return snow_anchor() - kSnowBelowM - kSnowMaxLiftM;
+}
+
 // Nieve retenida en la cara: cerca y por encima de la línea de nieve, la
 // cara tendida y en umbría la conserva (menos radiación que la funda, menos
 // pendiente que la purgue); la solana empinada queda en roca. Es la misma
@@ -1029,7 +1033,7 @@ float Palette::snow_layer(Material m, const FaceCtx& f, float facet_m) const {
     // Más abajo ni la umbría, ni el ventisquero, ni el canal juntos alcanzan
     // la nieve: se ahorran las 13 lecturas del relieve.
     const bool in_reach =
-        f.mountain && f.y > snow_anchor() - kSnowBelowM - kSnowMaxLiftM;
+        f.mountain && f.y > snow_floor();
     if (cells <= 0.0f && !in_reach) {
         return 0.0f;
     }

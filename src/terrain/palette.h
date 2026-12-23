@@ -73,6 +73,8 @@ public:
     float snow_line() const { return snow_line_; }
     float snow_span() const { return snow_span_; }
     bool has_snow() const { return has_snow_; }
+    // Cota bajo la que solo queda la nieve de las celdas de Material::Snow.
+    float snow_floor() const;
     glm::vec3 world_sand() const { return world_sand_; }
     bool has_world_sand() const { return world_sand_.r + world_sand_.g + world_sand_.b > 0.0f; }
 

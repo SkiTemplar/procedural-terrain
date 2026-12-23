@@ -191,3 +191,38 @@ TEST(LechoDeGarganta, LaParedMojadaEsRocaYElCauceTendidoNo) {
     }
     EXPECT_LT(green(base_of(Material::LakeBed, 2.5f)), 0.02f);
 }
+
+// El descarte por teselas es solo una optimización: en una ladera que cruza la
+// línea de nieve da lo mismo que preguntar a la paleta en cada punto.
+TEST(NieveYVegetacion, ElDescartePorTeselasNoPierdeNieve) {
+    constexpr int kWide = 513; // 16 teselas de lado
+    constexpr float kWideM = 2048.0f;
+    terrain::TerrainData data;
+    data.config.world = terrain::WorldKind::MountainRange;
+    data.config.size_m = kWideM;
+    data.config.sea_level = 0.0f;
+    data.snow_line_m = 1000.0f;
+    data.max_height_m = 1600.0f;
+    data.height = terrain::Heightfield(kWide, kWideM);
+    data.material.assign(static_cast<std::size_t>(kWide) * kWide, Material::Grass);
+    for (int z = 0; z < kWide; ++z) {
+        for (int x = 0; x < kWide; ++x) {
+            data.height.at(x, z) = 750.0f + 0.7f * data.height.world_x(x);
+        }
+    }
+    // Un nevero aislado de la ecología, muy por debajo del resto.
+    data.material[static_cast<std::size_t>(kWide / 2) * kWide + 40] = Material::Snow;
+    const terrain::DetailSampler sampler(data);
+    const veg::SnowMask mask(data, sampler);
+    int snowy = 0;
+    int bare = 0;
+    for (float z = -60.0f; z <= 60.0f; z += 5.0f) {
+        for (float x = -1000.0f; x <= 1000.0f; x += 5.0f) {
+            const float snow = mask.at(x, z);
+            EXPECT_EQ(snow, mask.painted(x, z)) << x << ", " << z;
+            (snow > 0.0f ? snowy : bare) += 1;
+        }
+    }
+    EXPECT_GT(snowy, 1000);
+    EXPECT_GT(bare, 1000);
+}
