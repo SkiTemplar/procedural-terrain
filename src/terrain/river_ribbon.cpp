@@ -196,6 +196,70 @@ AxisHit nearest_segment(const AxisGraph& g, const std::vector<glm::vec2>& axis,
     return hit;
 }
 
+// Suma a la sección las celdas secas que la tocan: son vértices de su orilla,
+// y con cinta el agua se recortaría entre ellas y el cauce.
+void add_dry_bank(const TerrainData& data, std::vector<std::uint8_t>& section) {
+    const int res = data.height.resolution();
+    const std::vector<std::uint8_t> wet = section;
+    for (std::size_t i = 0; i < wet.size(); ++i) {
+        if (!wet[i]) {
+            continue;
+        }
+        const int x = static_cast<int>(i % static_cast<std::size_t>(res));
+        const int z = static_cast<int>(i / static_cast<std::size_t>(res));
+        for (int d = 0; d < 8; ++d) {
+            const int nx = x + kDx[d];
+            const int nz = z + kDz[d];
+            if (nx < 0 || nz < 0 || nx >= res || nz >= res) {
+                continue;
+            }
+            const std::size_t j = static_cast<std::size_t>(nz) * res + nx;
+            if (std::isnan(data.hydrology.water_level[j])) {
+                section[j] = 1;
+            }
+        }
+    }
+}
+
+// Cauce del río alóctono encajonado (WorldRecipe::exterior_inflow): el agua
+// ocupa la sección entera, de pared a pared, y se pinta sin cinta. Son las
+// celdas de río a menos de un semiancho de régimen del eje troncal y a su
+// misma cota: un afluente deja de estar en la sección en cuanto sube.
+std::vector<std::uint8_t> trunk_section(const TerrainData& data, const AxisGraph& g) {
+    const auto& hydro = data.hydrology;
+    std::vector<std::uint8_t> section(hydro.flow.size(), 0);
+    if (!recipe_for(data.config.world).exterior_inflow) {
+        return section;
+    }
+    const int res = data.height.resolution();
+    const float cell = data.height.cell_size();
+    const float trunk_flow =
+        kTrunkFlowFrac * *std::max_element(hydro.flow.begin(), hydro.flow.end());
+    for (const std::size_t i : g.cell) {
+        if (hydro.flow[i] < trunk_flow) {
+            continue;
+        }
+        const float q = hydraulics::bankfull_discharge_m3s(hydro.flow[i] * cell * cell);
+        const int radius =
+            static_cast<int>(std::ceil(0.5f * hydraulics::regime_width_m(q) / cell));
+        const int x = static_cast<int>(i % static_cast<std::size_t>(res));
+        const int z = static_cast<int>(i / static_cast<std::size_t>(res));
+        for (int nz = std::max(z - radius, 0); nz <= std::min(z + radius, res - 1); ++nz) {
+            for (int nx = std::max(x - radius, 0); nx <= std::min(x + radius, res - 1); ++nx) {
+                const std::size_t j = static_cast<std::size_t>(nz) * res + nx;
+                const int dx = nx - x;
+                const int dz = nz - z;
+                if (dx * dx + dz * dz <= radius * radius && river_water(data, j)
+                    && hydro.water_level[j] <= hydro.water_level[i] + kTrunkSectionRiseM) {
+                    section[j] = 1;
+                }
+            }
+        }
+    }
+    add_dry_bank(data, section);
+    return section;
+}
+
 // Nodo de eje más cercano de cada muestra de río (y de su anillo de orilla
 // seca, que también es vértice de la malla) por BFS: FIFO en orden de fila,
 // determinista.
@@ -259,11 +323,12 @@ RiverRibbon compute_river_ribbon(const TerrainData& data) {
         half[k] = node_half_width(data, g, k);
     }
 
+    const std::vector<std::uint8_t> trunk = trunk_section(data, g);
     const std::vector<std::uint32_t> source = nearest_nodes(data, g);
     for (std::size_t i = 0; i < n; ++i) {
         // Lagos y remanso a cota de mar se pintan enteros.
         const bool other_water = !std::isnan(data.hydrology.water_level[i]) && !river_water(data, i);
-        if (source[i] == kNone || other_water) {
+        if (source[i] == kNone || other_water || trunk[i]) {
             continue;
         }
         const int x = static_cast<int>(i % static_cast<std::size_t>(res));

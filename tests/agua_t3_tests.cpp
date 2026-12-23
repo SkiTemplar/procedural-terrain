@@ -3,6 +3,7 @@
 // sintéticos pequeños: cada test aísla una propiedad física o geométrica.
 #include "terrain/generator.h"
 #include "terrain/river_ribbon.h"
+#include "terrain/riverscape.h"
 #include "terrain/shore_waves.h"
 
 #include <glm/common.hpp>
@@ -299,4 +300,31 @@ TEST(CintaRio, ElEjeNoSeCortaEnCurvasCerradasNiConfluencias) {
         EXPECT_GT(ribbon.half_width_m[i], 0.0f) << "afluente sin cinta en z = " << p.y;
         EXPECT_LE(std::abs(ribbon.lateral_m[i]), max_shift_m) << "afluente en z = " << p.y;
     }
+}
+
+// Un río grande de pendiente suave (0.4 %) ya es monótono: la pasada no debe
+// tocarlo. Con la caída mínima de los arroyos lo hundía 1 cm más por celda.
+TEST(RioAloctono, LaMonotoniaNoHundeUnCauceDePendienteSuave) {
+    constexpr int kRes = 128;
+    constexpr float kDropPerCell = 0.01f;
+    terrain::Heightfield hf(kRes, 2.5f * static_cast<float>(kRes - 1));
+    const auto n = hf.data().size();
+    terrain::Hydrology hydro;
+    hydro.flow.assign(n, 1.0f);
+    hydro.lake.assign(n, 0);
+    std::vector<std::size_t> order;
+    std::vector<std::size_t> downstream(n, terrain::kNoDownstream);
+    const std::size_t row = static_cast<std::size_t>(kRes / 2) * kRes;
+    for (std::size_t x = 0; x < kRes; ++x) {
+        hf.data()[row + x] = 100.0f - kDropPerCell * static_cast<float>(x);
+        hydro.flow[row + x] = 1.0e8f;
+        order.push_back(row + x);
+        if (x + 1 < kRes) {
+            downstream[row + x] = row + x + 1;
+        }
+    }
+    const std::vector<float> before = hf.data();
+    terrain::enforce_monotone_beds(hf, hydro, order, downstream, 100.0f, 0.0f,
+                                   /*trunk_flow=*/1.0e7f);
+    EXPECT_EQ(hf.data(), before);
 }

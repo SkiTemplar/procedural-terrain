@@ -31,10 +31,12 @@ void connect_lake_effluents(Heightfield& hf, Hydrology& out,
 // Perfil longitudinal monótono: el lecho de un río nunca sube aguas abajo.
 // Los bultos residuales (amplificación, tallado) embalsaban la lámina y
 // cortaban el cauce en escalones. Solo talla, nunca eleva; respeta lagos.
+// Desde `trunk_flow` celdas de caudal (río alóctono) la caída mínima por celda
+// es casi nula: su pendiente natural es menor que la de un arroyo.
 void enforce_monotone_beds(Heightfield& hf, const Hydrology& out,
                            const std::vector<std::size_t>& order,
                            const std::vector<std::size_t>& downstream,
-                           float river_threshold, float sea_level);
+                           float river_threshold, float sea_level, float trunk_flow);
 
 // Cascadas y rápidos (Peytavie 2019): sobre el perfil z(s) suavizado de cada
 // río, los tramos con pendiente de knickpoint se colapsan en rellano + pared
