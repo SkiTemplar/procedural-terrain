@@ -8,9 +8,6 @@
 
 namespace terrain {
 
-// Color base por material (low-poly: color plano por triángulo + jitter).
-glm::vec3 material_color(Material m);
-
 // Lámina de agua interior (lagos + ríos). std::nullopt si no hay agua.
 // Vértice: color = (n.x, desvío lateral al eje del río, n.z) de la normal
 // suave de la lámina, normal = (v.x, calado, v.z), light = (whitewater,

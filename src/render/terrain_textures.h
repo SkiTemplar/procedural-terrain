@@ -59,6 +59,8 @@ private:
         GLint terrain_half = -1;
         GLint layer_size = -1;
         GLint layer_mean = -1;
+        GLint has_strata = -1;
+        GLint strata_depth = -1;
     };
 
     std::shared_ptr<const DetailTextureArrays> arrays_;
@@ -66,6 +68,9 @@ private:
     GLuint normal_map_ = 0;
     GLuint fallback_normal_map_ = 0;
     GLuint fallback_array_ = 0; // 1x1x1, solo sin assets
+    GLuint strata_color_ = 0;   // color por profundidad; 0 = mundo sin estratos
+    GLuint strata_top_ = 0;     // cota del techo de la serie
+    float strata_depth_m_ = 1.0f; // profundidad que cubre strata_color_
     float domain_half_ = 1.0f;
     UniformLocations uniforms_;
 

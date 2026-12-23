@@ -31,3 +31,7 @@
 // Dosel lejano (veg::VegRenderer::bind_canopy): lo lee el terreno, por
 // vértice (peso del relevo) y por píxel (copas pintadas).
 #define PT_CANOPY_UNIT 5
+// Serie estratificada: color por profundidad y cota del techo (la 7 es de las
+// sombras).
+#define PT_STRATA_COLOR_UNIT 8
+#define PT_STRATA_TOP_UNIT 9

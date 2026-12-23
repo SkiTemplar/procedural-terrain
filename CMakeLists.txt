@@ -67,6 +67,8 @@ add_library(terrain_gen STATIC
         src/terrain/glacial.cpp
         src/terrain/foredune.cpp
         src/terrain/valley_fog.cpp
+        src/terrain/palette.cpp
+        src/terrain/regolith_palette.cpp
 )
 target_include_directories(terrain_gen PUBLIC src)
 target_link_libraries(terrain_gen PUBLIC glm::glm nlohmann_json::nlohmann_json)
@@ -90,8 +92,6 @@ add_executable(ProceduralTerrain
         src/render/shadow_map.cpp
         src/render/post_process.cpp
         src/terrain/mesher.cpp
-        src/terrain/palette.cpp
-        src/terrain/regolith_palette.cpp
         src/terrain/chunked_terrain.cpp
         src/terrain/faceted_mesh.cpp
         src/veg/models.cpp
@@ -151,6 +151,7 @@ add_executable(terrain_tests
         tests/biome_tests.cpp
         tests/water_tests.cpp
         tests/agua_t3_tests.cpp
+        tests/ground_layers_tests.cpp
         tests/terrain_texture_tests.cpp
         tests/camera_path_tests.cpp
         tests/world_cache_tests.cpp

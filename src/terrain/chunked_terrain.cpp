@@ -1,5 +1,6 @@
 #include "terrain/chunked_terrain.h"
 
+#include "render/shader.h"
 #include "terrain/faceted_mesh.h"
 
 #include <algorithm>
@@ -101,6 +102,12 @@ void ChunkedTerrain::bind_detail_textures(const render::Shader& shader,
                                           bool enabled,
                                           float intensity) {
     detail_textures_.bind(shader, enabled, intensity);
+    shader.set_int("u_layers_enabled", 1);
+    shader.set_int("u_has_snow", palette_.has_snow() ? 1 : 0);
+    shader.set_float("u_snow_line", palette_.snow_line());
+    shader.set_float("u_snow_span", palette_.snow_span());
+    shader.set_int("u_has_world_sand", palette_.has_world_sand() ? 1 : 0);
+    shader.set_vec3("u_world_sand", palette_.world_sand());
 }
 
 int ChunkedTerrain::desired_level(const Chunk& chunk, const glm::vec3& camera_pos) const {

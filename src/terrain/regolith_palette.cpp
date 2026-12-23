@@ -1,6 +1,6 @@
 #include "terrain/regolith_palette.h"
 
-#include "terrain/mesher.h"
+#include "terrain/value_noise.h"
 #include "terrain/strata.h"
 #include "terrain/world_recipe.h"
 
@@ -89,6 +89,13 @@ glm::vec3 barren_ground(const TerrainData& data, Material m, float wx, float wz,
     const glm::vec3 rock = strata_color(data.strata, y, wx, wz, data.height.size())
                          * (1.0f + kMottleFine * fine);
     return m == Material::Rock ? rock : glm::mix(rock, regolith, kScreeRegolithMix);
+}
+
+float barren_strata_share(const TerrainData& data, Material m) {
+    if (m == Material::Sand || data.strata.empty()) {
+        return 0.0f;
+    }
+    return m == Material::Rock ? 1.0f : 1.0f - kScreeRegolithMix;
 }
 
 glm::vec3 barren_face(glm::vec3 base, std::uint32_t id) {

@@ -254,6 +254,38 @@ GLuint create_fallback_normal_map() {
     return texture;
 }
 
+GLuint upload_filtered_2d(GLenum internal_format, int width, int height, GLenum format,
+                          const float* texels, bool mipmapped) {
+    GLuint texture = 0;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(internal_format), width, height, 0,
+                 format, GL_FLOAT, texels);
+    if (mipmapped) {
+        glGenerateMipmap(GL_TEXTURE_2D);
+    }
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+                    mipmapped ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return texture;
+}
+
+// Tabla de color por profundidad bajo el techo de la serie. Con mipmaps: de
+// lejos, una capa más fina que el píxel se promedia en vez de parpadear.
+constexpr int kStrataTexels = 2048;
+
+GLuint upload_strata_color(const terrain::Stratigraphy& strata, float depth_m) {
+    std::vector<glm::vec3> colors(kStrataTexels);
+    for (int i = 0; i < kStrataTexels; ++i) {
+        const float d = (static_cast<float>(i) + 0.5f) / static_cast<float>(kStrataTexels);
+        colors[static_cast<std::size_t>(i)] = terrain::strata_color_at_depth(strata, d * depth_m);
+    }
+    return upload_filtered_2d(GL_RGB16F, kStrataTexels, 1, GL_RGB, &colors[0].x, true);
+}
+
 } // namespace
 
 DetailTextureArrays::~DetailTextureArrays() {
@@ -268,6 +300,19 @@ TerrainTextures::TerrainTextures(const terrain::TerrainData& data)
         const auto normal_data = compute_scharr_normal_map(data.height);
         normal_map_ = upload_terrain_normal_map(normal_data.data(),
                                                 data.height.resolution());
+    }
+    const auto& strata = data.strata;
+    if (!strata.empty() && strata.res >= 2
+        && strata.top_m.size() == static_cast<std::size_t>(strata.res) * strata.res) {
+        // La última capa se prolonga: basta con entrar en ella unos metros.
+        constexpr float kBottomMarginM = 20.0f;
+        strata_depth_m_ = kBottomMarginM;
+        for (std::size_t k = 0; k + 1 < strata.layers.size(); ++k) {
+            strata_depth_m_ += strata.layers[k].thickness_m;
+        }
+        strata_color_ = upload_strata_color(strata, strata_depth_m_);
+        strata_top_ = upload_filtered_2d(GL_R32F, strata.res, strata.res, GL_RED,
+                                         strata.top_m.data(), false);
     }
     if (!arrays_) {
         // Render solo-paleta: rejilla 1x1 y array neutro, nunca unidades vacías.
@@ -292,6 +337,9 @@ void TerrainTextures::release() {
     if (fallback_array_ != 0) glDeleteTextures(1, &fallback_array_);
     if (normal_map_ != 0) glDeleteTextures(1, &normal_map_);
     if (fallback_normal_map_ != 0) glDeleteTextures(1, &fallback_normal_map_);
+    if (strata_color_ != 0) glDeleteTextures(1, &strata_color_);
+    if (strata_top_ != 0) glDeleteTextures(1, &strata_top_);
+    strata_color_ = strata_top_ = 0;
     material_grid_ = fallback_array_ = normal_map_ = fallback_normal_map_ = 0;
 }
 
@@ -302,11 +350,15 @@ void TerrainTextures::cache_uniforms(const Shader& shader) {
     uniforms_.terrain_half = shader.uniform_location("u_terrain_half");
     uniforms_.layer_size = shader.uniform_location("u_layer_size");
     uniforms_.layer_mean = shader.uniform_location("u_layer_mean");
+    uniforms_.has_strata = shader.uniform_location("u_has_strata");
+    uniforms_.strata_depth = shader.uniform_location("u_strata_depth");
 
     // Los valores por capa y el dominio no cambian en la vida de este mundo:
     // se suben una vez por programa.
     const GLuint program = uniforms_.program;
     glProgramUniform1f(program, uniforms_.terrain_half, domain_half_);
+    glProgramUniform1i(program, uniforms_.has_strata, strata_color_ != 0 ? 1 : 0);
+    glProgramUniform1f(program, uniforms_.strata_depth, strata_depth_m_);
     if (arrays_) {
         const auto count = static_cast<GLsizei>(terrain::kMaterialCount);
         glProgramUniform1fv(program, uniforms_.layer_size, count,
@@ -340,6 +392,12 @@ void TerrainTextures::bind(const Shader& shader, bool enabled, float intensity) 
     glBindTexture(GL_TEXTURE_2D, material_grid_);
     glActiveTexture(GL_TEXTURE0 + PT_TERRAIN_NORMAL_MAP_UNIT);
     glBindTexture(GL_TEXTURE_2D, norm_map);
+    if (strata_color_ != 0) {
+        glActiveTexture(GL_TEXTURE0 + PT_STRATA_COLOR_UNIT);
+        glBindTexture(GL_TEXTURE_2D, strata_color_);
+        glActiveTexture(GL_TEXTURE0 + PT_STRATA_TOP_UNIT);
+        glBindTexture(GL_TEXTURE_2D, strata_top_);
+    }
     glActiveTexture(GL_TEXTURE0);
 }
 

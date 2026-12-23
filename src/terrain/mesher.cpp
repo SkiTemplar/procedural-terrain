@@ -1,5 +1,6 @@
 #include "terrain/mesher.h"
 
+#include "terrain/palette.h"
 #include "terrain/river_ribbon.h"
 #include "terrain/water_flow.h"
 #include "terrain/water_surface.h"
@@ -13,22 +14,6 @@
 #include <limits>
 
 namespace terrain {
-
-glm::vec3 material_color(Material m) {
-    switch (m) {
-        case Material::Seabed: return {0.55f, 0.53f, 0.38f};
-        case Material::Sand: return {0.86f, 0.79f, 0.58f};
-        case Material::Grass: return {0.42f, 0.62f, 0.28f};
-        case Material::Forest: return {0.24f, 0.45f, 0.20f};
-        case Material::Rock: return {0.49f, 0.46f, 0.43f};
-        case Material::Snow: return {0.93f, 0.94f, 0.96f};
-        case Material::RiverBed: return {0.56f, 0.53f, 0.43f};
-        case Material::LakeBed: return {0.42f, 0.42f, 0.32f};
-        case Material::Gravel: return {0.58f, 0.55f, 0.50f};
-        case Material::Marsh: return {0.45f, 0.49f, 0.30f};
-    }
-    return {1.0f, 0.0f, 1.0f};
-}
 
 namespace {
 

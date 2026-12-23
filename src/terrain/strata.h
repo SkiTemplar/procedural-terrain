@@ -56,6 +56,9 @@ struct OutcropFields {
 // Color de la roca a la cota `y` en (wx, wz): el de su capa, con un contacto
 // de transición de pocos metros para que la cara de un triángulo no salte de
 // color en mitad de una capa.
+// (strata_color_at_depth: el mismo color por profundidad bajo el techo; con él
+// se hornea la tabla que el fragment lee por píxel.)
+[[nodiscard]] glm::vec3 strata_color_at_depth(const Stratigraphy& strata, float depth_m);
 [[nodiscard]] glm::vec3 strata_color(const Stratigraphy& strata, float y, float wx,
                                      float wz, float size_m);
 

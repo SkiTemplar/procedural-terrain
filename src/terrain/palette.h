@@ -2,9 +2,14 @@
 
 #include "terrain/generator.h"
 
+#include <glm/glm.hpp>
+
 #include <cstdint>
 
 namespace terrain {
+
+// Color base por material, sin gradientes ni variación.
+glm::vec3 material_color(Material m);
 
 // Paleta del suelo (C4): color final por material con gradientes anclados a
 // los campos del mundo generado — nivel del mar, línea de nieve efectiva,
@@ -33,8 +38,31 @@ public:
     glm::vec3 face(glm::vec3 base, Material m, glm::vec3 n, float y, float cx, float cz,
                    std::uint32_t id, float facet_m = 0.0f) const;
 
+    // El suelo de un nodo separado en capas: el color de lo que hay debajo y
+    // las coberturas continuas de lo que lo tapa. El contacto (nieve o roca,
+    // arena o grava, una capa u otra) lo decide el fragment en cada píxel; con
+    // el color ya compuesto en el nodo, el contacto seguía los triángulos en
+    // dientes de sierra.
+    struct Layers {
+        glm::vec3 base{0.0f};
+        float snow = 0.0f;   // [0, 1]; el contacto cae en 0.5
+        float sand = 0.0f;   // [0, 1], solo en mundos con arena propia (erg)
+        float strata = 0.0f; // parte del color base que es roca estratificada
+    };
+    Layers layers(Material m, float forest_density, float climate, glm::vec3 n,
+                  const glm::vec3& p, float cx, float cz, std::uint32_t id,
+                  float facet_m) const;
+
+    // Datos de las capas que el fragment pinta (los mismos que usa ground()).
+    float snow_line() const { return snow_line_; }
+    float snow_span() const { return snow_span_; }
+    bool has_snow() const { return has_snow_; }
+    glm::vec3 world_sand() const { return world_sand_; }
+    bool has_world_sand() const { return world_sand_.r + world_sand_.g + world_sand_.b > 0.0f; }
+
 private:
     const TerrainData* data_;
+    bool has_snow_ = false; // el mundo puede tener nieve en el suelo
     bool barren_ = false; // mundo sin vida: paleta de regolito (regolith_palette.h)
     float sea_level_ = 0.0f;
     float snow_line_ = 0.0f; // nieve estacional de referencia
@@ -96,9 +124,19 @@ private:
     glm::vec3 mountain_rock(glm::vec3 c, const FaceCtx& f) const;
     glm::vec3 rock_weathering(glm::vec3 c, const FaceCtx& f) const;
     glm::vec3 grass_outcrop(glm::vec3 c, Material m, const FaceCtx& f) const;
+    // Suelo de hierba y de roca sin la nieve que retienen (la añade face()).
     glm::vec3 grass_face(glm::vec3 c, Material m, const FaceCtx& f) const;
     glm::vec3 rock_face(glm::vec3 c, Material m, const FaceCtx& f) const;
     glm::vec3 snow_face(glm::vec3 c, const FaceCtx& f) const;
+    FaceCtx face_ctx(Material m, glm::vec3 n, float y, float cx, float cz,
+                     std::uint32_t id, float facet_m) const;
+    float snow_bare(const FaceCtx& f) const;   // purga y barrido del viento [0,1]
+    glm::vec3 snow_wall(const FaceCtx& f) const; // roca que asoma en una calva
+    float outcrop_cover(Material m, const FaceCtx& f) const;
+    float strata_share(Material m, float forest_density, const FaceCtx& f) const;
+    // Fracción de celdas de material `m` alrededor de un punto (núcleo de
+    // tienda de 2.5 pasos): continua, sin el salto de la celda más próxima.
+    float material_cover(Material m, float wx, float wz, float step_m) const;
     glm::vec3 face_variation(glm::vec3 c, Material m, float cx, float cz,
                              std::uint32_t id) const;
 };

@@ -188,6 +188,7 @@ void stitch_edges(NodeGrid& g, const FacetRegion& r) {
 // Color y luz de un nodo: campos muestreados en su posición.
 struct FaceShade {
     glm::vec3 color;
+    glm::vec3 layers; // coberturas de nieve, arena y estratos (Palette::Layers)
     glm::vec2 light;
 };
 
@@ -198,10 +199,11 @@ FaceShade shade_face(const DetailSampler& sampler, const Palette& palette,
     const float cx = c.x + mw.x;
     const float cz = c.z + mw.y;
     const Material m = sampler.material_near(cx, cz);
-    const glm::vec3 base = palette.ground(m, sampler.forest_density_near(cx, cz),
-                                          sampler.climate_near(cx, cz), c.y, c.x, c.z,
-                                          cx, cz);
-    return {palette.face(base, m, n, c.y, cx, cz, id, facet_m),
+    const Palette::Layers l = palette.layers(m, sampler.forest_density_near(cx, cz),
+                                             sampler.climate_near(cx, cz), n, c, cx, cz, id,
+                                             facet_m);
+    return {l.base,
+            {l.snow, l.sand, l.strata},
             {sampler.shadow_at(c.x, c.z), sampler.sky_ao_at(c.x, c.z)}};
 }
 
@@ -239,9 +241,10 @@ FaceShade shade_node(const DetailSampler& sampler, const Palette& palette,
         const glm::vec3 s_p{p.x + o.x, p.y, p.z + o.y};
         const FaceShade s = shade_face(sampler, palette, s_p, n, id, facet_m);
         acc.color += s.color;
+        acc.layers += s.layers;
         acc.light += s.light;
     }
-    return {acc.color * 0.2f, acc.light * 0.2f};
+    return {acc.color * 0.2f, acc.layers * 0.2f, acc.light * 0.2f};
 }
 
 std::vector<FaceShade> shade_nodes(const DetailSampler& sampler, const Palette& palette,
@@ -259,9 +262,9 @@ std::vector<FaceShade> shade_nodes(const DetailSampler& sampler, const Palette& 
     return shades;
 }
 
-// Normal de referencia nula: el fragment no exagera la cara (sombreado suave).
+// La normal sale del normal map en el fragment: ese atributo lleva las capas.
 render::Vertex node_vertex(const glm::vec3& p, const FaceShade& s) {
-    return render::Vertex{p, s.color, glm::vec3{0.0f}, s.light};
+    return render::Vertex{p, s.color, s.layers, s.light};
 }
 
 // Faldón: quad vertical bajo la arista a→b, con el color de sus dos nodos

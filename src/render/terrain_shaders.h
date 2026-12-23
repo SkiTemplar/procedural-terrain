@@ -3,6 +3,7 @@
 #include "render/atmosphere_glsl.h"
 #include "render/clouds_glsl.h"
 #include "render/forest_floor_glsl.h"
+#include "render/ground_layers_glsl.h"
 #include "render/rock_relief_glsl.h"
 #include "render/shadow_shaders.h"
 #include "render/terrain_shader_constants.h"
@@ -15,7 +16,7 @@ constexpr const char* kTerrainVert = R"glsl(
 #version 460 core
 layout (location = 0) in vec3 a_pos;
 layout (location = 1) in vec3 a_color;
-layout (location = 2) in vec3 a_normal;
+layout (location = 2) in vec3 a_layers; // nieve, arena, estratos (Palette::Layers)
 layout (location = 3) in vec2 a_light; // x = sombra arrojada, y = AO de cielo
 
 uniform mat4 u_view;
@@ -24,11 +25,13 @@ uniform vec3 u_camera_pos;
 // Distancias (m, en 3D) entre las que los árboles instanciados desaparecen
 // uno a uno (PT_GLSL_VEG_FAR_FADE); el dosel lejano entra antes.
 uniform float u_veg_fade_start;
-
+uniform float u_terrain_half;
+)glsl" PT_GLSL_STRATA_LOOKUP R"glsl(
 out vec3 v_world_pos;
 flat out vec3 v_color;
 out vec3 v_color_smooth;
-flat out vec3 v_normal_ref; // normal de la ladera a la escala de la faceta
+out vec3 v_layers;
+out vec3 v_strata; // color de la serie en el nodo
 out vec2 v_light;
 out float v_canopy_far; // peso del dosel lejano por distancia (interpolado)
 invariant gl_Position; // la misma profundidad que kDepthTerrainVert
@@ -52,7 +55,10 @@ void main() {
     v_world_pos = a_pos;
     v_color = a_color;
     v_color_smooth = a_color;
-    v_normal_ref = a_normal;
+    v_layers = a_layers;
+    v_strata = (u_layers_enabled != 0 && u_has_strata != 0)
+        ? textureLod(u_strata_color, vec2(strata_coord(a_pos, u_terrain_half), 0.5), 0.0).rgb
+        : vec3(1.0);
     v_light = a_light;
     gl_Position = u_proj * u_view * vec4(a_pos, 1.0);
 }
@@ -64,11 +70,9 @@ in vec3 v_world_pos;
 flat in vec3 v_color;
 #ifdef PT_VEG
 #define v_color_smooth v_color
-#define v_normal_ref vec3(0.0)
 #define v_light vec2(1.0)
 #else
 in vec3 v_color_smooth;
-flat in vec3 v_normal_ref;   // ladera a escala de faceta; 0 = sin exagerar
 in vec2 v_light;             // x = sombra arrojada (1=al sol), y = AO de cielo
 in float v_canopy_far;       // dosel lejano: peso por distancia
 #endif
@@ -172,6 +176,7 @@ vec2 material_warp(vec2 w) {
     return vec2(nx, nz) * 2.0 * k;
 }
 
+)glsl" "#ifndef PT_VEG\n" PT_GLSL_GROUND_LAYERS "#endif\n" R"glsl(
 // Texturas PBR cercanas. Coste en lecturas de textura por fragmento:
 // - caso común (un material, planar): 4 texelFetch R8UI + 2 albedo + 2 normal
 //   = 8 (donde el peso antitiling es 0 o 1 solo se hace una de las dos
@@ -182,11 +187,6 @@ vec2 material_warp(vec2 w) {
 // Todas las lecturas condicionales usan textureGrad con gradientes de mundo
 // calculados en flujo uniforme al principio de main: dentro de ramas no
 // uniformes las derivadas implícitas de texture() están indefinidas.
-// Fracción de la desviación de cada faceta respecto a su ladera que se
-// conserva: 1 de cerca (faceta real, low-poly nítido) y 0.4 lejos. Antes se
-// EXAGERABA (×2.4-2.6): en las caras de 20-80 m de media distancia cada
-// triángulo saltaba de luz a sombra y la montaña parecía papel arrugado. En
-// el low-poly de juego la faceta se lee cerca; lejos manda la silueta.
 // Dosel lejano: tamaño de copa (m), variación de valor entre copas, sombra del
 // hueco entre ellas, inclinación de su borde y distancias en que el grano se
 // funde (una copa ya no llena un píxel).
@@ -211,9 +211,6 @@ const vec2 kCanopyViewGain = vec2(1.62, 1.06);
 // luz que las atraviesa; en uno apilado, el ambiente azul entre capas.
 const vec3 kCanopyOpenTint = vec3(1.06, 1.04, 0.88);
 const vec3 kCanopyStackedTint = vec3(0.93, 1.0, 1.15);
-const float kFacetReliefNear = 1.0;
-const float kFacetReliefFar = 0.4;
-const vec2 kFacetReliefRampM = vec2(300.0, 2500.0);
 // Asimetría del cielo hacia el lado del sol (en caras verticales).
 const float kLeafTransmission = 0.50;
 const float kSkySunSide = 0.25;
@@ -459,21 +456,16 @@ void main() {
     float underwater = smoothstep(0.05, 0.60, u_sea_level - v_world_pos.y);
     blend = max(blend, underwater);
     vec3 normal = normalize(mix(n_flat, n_map, blend));
-    // Relieve de faceta (dirección de arte low-poly): de la desviación de la
-    // cara respecto a la ladera que la rodea (v_normal_ref, calculada en CPU a
-    // la escala de la propia faceta) se conserva una fracción que cae con la
-    // distancia. Es constante por cara: el sombreado sigue siendo plano.
-    float has_ref = step(0.5, dot(v_normal_ref, v_normal_ref)) * (1.0 - blend);
-    float relief = mix(kFacetReliefNear, kFacetReliefFar,
-                       smoothstep(kFacetReliefRampM.x, kFacetReliefRampM.y, dist_cam));
-    vec3 facet = normalize(v_normal_ref + relief * (n_flat - v_normal_ref));
-    normal = normalize(mix(normal, facet, has_ref));
     // Iter. 10: la exageración no tumba una cara bajo la horizontal. En las
     // aristas (cara muy distinta de su ladera media) la normal acababa mirando
     // al suelo, sin cielo ni sol: una raya negra a lo largo de la cresta.
     normal = normalize(vec3(normal.x, max(normal.y, min(n_flat.y, 0.25)), normal.z));
     vec3 albedo = mix(v_color, v_color_smooth, blend);
 #ifndef PT_VEG
+    if (u_layers_enabled != 0) {
+        float footprint = max(length(dpdx), length(dpdy)); // m por píxel
+        albedo = ground_layers(albedo, v_world_pos, normal, footprint);
+    }
     // Dosel lejano: donde los árboles ya no se dibujan, el suelo toma el color
     // de las copas que tiene encima (la misma población que de cerca, a 8 m por
     // texel) con su relieve: copas abombadas que reciben el sol por su lado y

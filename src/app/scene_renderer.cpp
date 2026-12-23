@@ -299,6 +299,7 @@ void SceneRenderer::draw_scene(World* world, const render::Camera& camera, float
             terrain_shader_.set_float("u_smooth_blend", 0.0f);
             terrain_shader_.set_int("u_smooth_shading", 0);
             terrain_shader_.set_int("u_detail_enabled", 0);
+            terrain_shader_.set_int("u_layers_enabled", 0);
             terrain_shader_.set_int("u_csm_enabled", 0);
             terrain_shader_.set_float("u_sand_ripples", 0.0f);
             const GLboolean culled = glIsEnabled(GL_CULL_FACE);

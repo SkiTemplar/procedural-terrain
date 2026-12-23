@@ -1,9 +1,9 @@
 #include "terrain/palette.h"
 
 #include "terrain/biome_field.h"
-#include "terrain/mesher.h"
 #include "terrain/regolith_palette.h"
 #include "terrain/stand.h"
+#include "terrain/value_noise.h"
 #include "terrain/world_recipe.h"
 
 #include <algorithm>
@@ -44,6 +44,8 @@ constexpr float kSnowShedTanHi = 1.40f; // tanβ (~54°): pared sin nieve
 constexpr float kSummitShedTanLo = 1.60f; // tanβ (~58°) en la cumbre: hielo y escarcha
 constexpr float kSummitShedTanHi = 2.40f; // tanβ (~67°) en la cumbre
 constexpr float kSummitShedRampFrac = 0.35f; // fracción de snow_span_ hasta el límite de cumbre
+constexpr float kSnowReliefM = 36.0f;    // escala del relieve que purga o retiene la nieve
+constexpr float kSnowCoverStepM = 5.0f; // paso del núcleo que suaviza las celdas de nieve
 constexpr float kReliefSlopeM = 6.0f;  // semipaso de la pendiente a escala fija
 constexpr float kReliefCurvM = 30.0f;  // radio del anillo de concavidad
 constexpr float kConcavityFull = 0.08f; // concavidad que satura canal/arista
@@ -179,7 +181,29 @@ glm::vec3 snow_aspect_tint(float sunny) {
                     glm::smoothstep(-0.6f, 0.6f, sunny));
 }
 
+// Suelo firme sobre el que la nieve puede quedar retenida.
+bool retains_snow(Material m) {
+    return m == Material::Grass || m == Material::Forest || m == Material::Rock
+        || m == Material::Gravel;
+}
+
 } // namespace
+
+glm::vec3 material_color(Material m) {
+    switch (m) {
+        case Material::Seabed: return {0.55f, 0.53f, 0.38f};
+        case Material::Sand: return {0.86f, 0.79f, 0.58f};
+        case Material::Grass: return {0.42f, 0.62f, 0.28f};
+        case Material::Forest: return {0.24f, 0.45f, 0.20f};
+        case Material::Rock: return {0.49f, 0.46f, 0.43f};
+        case Material::Snow: return {0.93f, 0.94f, 0.96f};
+        case Material::RiverBed: return {0.56f, 0.53f, 0.43f};
+        case Material::LakeBed: return {0.42f, 0.42f, 0.32f};
+        case Material::Gravel: return {0.58f, 0.55f, 0.50f};
+        case Material::Marsh: return {0.45f, 0.49f, 0.30f};
+    }
+    return {1.0f, 0.0f, 1.0f};
+}
 
 Palette::Palette(const TerrainData& data)
     : data_(&data),
@@ -203,6 +227,8 @@ Palette::Palette(const TerrainData& data)
     volcanic_ = data.config.world == WorldKind::Volcano && !data.surface_age_yr.empty();
     crystalline_ = recipe_for(data.config.world).crystalline_basement;
     scree_fresh_ = crystalline_ ? kGneissScree : kScreeFresh;
+    has_snow_ = !barren_ && (data.max_height_m > snow_line_ - 2.0f * kSnowBelowM
+                             || recipe_for(data.config.world).relief_snowfields);
     const auto sand = recipe_for(data.config.world).sand_rgb;
     world_sand_ = {sand[0], sand[1], sand[2]};
     if (recipe_for(data.config.world).graded_rivers) {
@@ -688,7 +714,7 @@ glm::vec3 Palette::mountain_rock(glm::vec3 c, const FaceCtx& f) const {
 
 // Afloramiento en la pradera de montaña: paredes por encima de ~45° en
 // cualquier cota y, sobre el bosque, espolones y aristas de pendiente media.
-glm::vec3 Palette::grass_outcrop(glm::vec3 c, Material m, const FaceCtx& f) const {
+float Palette::outcrop_cover(Material m, const FaceCtx& f) const {
     const Relief& r = f.relief;
     const float y = f.y;
     const float alt_k = glm::smoothstep(0.6f * tree_line_, 1.0f * tree_line_, y - sea_level_);
@@ -698,13 +724,16 @@ glm::vec3 Palette::grass_outcrop(glm::vec3 c, Material m, const FaceCtx& f) cons
     // de roca que bajan por las caras empinadas y no un límite de cota.
     const float crag = alt_k * std::max(ridge * glm::smoothstep(0.55f, 0.85f, r.tan_slope),
                                         glm::smoothstep(0.85f, 1.10f, r.tan_slope));
-    const float k = pick(std::max(cliff, crag), f, 0x61u)
-                  * (m == Material::Forest ? 0.3f : 1.0f);
-    return k > 0.0f ? glm::mix(c, rock(y, 0.3f, f.cx, f.cz, f.cx, f.cz), k) : c;
+    return pick(std::max(cliff, crag), f, 0x61u) * (m == Material::Forest ? 0.3f : 1.0f);
+}
+
+glm::vec3 Palette::grass_outcrop(glm::vec3 c, Material m, const FaceCtx& f) const {
+    const float k = outcrop_cover(m, f);
+    return k > 0.0f ? glm::mix(c, rock(f.y, 0.3f, f.cx, f.cz, f.cx, f.cz), k) : c;
 }
 
 // Hierba y bosque: lluvia, orientación y pendiente de la cara; en montaña,
-// afloramientos de pared y arista y nieve retenida.
+// afloramientos de pared y arista.
 glm::vec3 Palette::grass_face(glm::vec3 c, Material m, const FaceCtx& f) const {
     // Lluvia relativa (media 1 en tierra): más agua → verde más hondo y
     // saturado; menos → hacia el pajizo del agostado.
@@ -716,12 +745,7 @@ glm::vec3 Palette::grass_face(glm::vec3 c, Material m, const FaceCtx& f) const {
     c *= glm::vec3{1.0f + 0.07f * f.sunny, 1.0f + 0.03f * f.sunny, 1.0f - 0.10f * f.sunny};
     // Suelo delgado en las caras empinadas: verde oliva apagado.
     c = glm::mix(c, c * glm::vec3{0.96f, 0.90f, 0.78f}, glm::smoothstep(0.12f, 0.45f, f.slope));
-    if (!f.mountain) {
-        return c;
-    }
-    c = grass_outcrop(c, m, f);
-    return glm::mix(c, snow(f.y) * snow_aspect_tint(f.sunny),
-                    pick(snow_cover(f), f, 0x17u));
+    return f.mountain ? grass_outcrop(c, m, f) : c;
 }
 
 // Meteorización de la roca de montaña (iter. 9: la cresta era un único gris
@@ -763,8 +787,8 @@ glm::vec3 Palette::rock_weathering(glm::vec3 c, const FaceCtx& f) const {
     return c * (1.0f - 0.18f * stain);
 }
 
-// Roca y canchal: lavado de las caras verticales, pátina de solana, forma de
-// la montaña (mountain_rock) y nieve retenida.
+// Roca y canchal: lavado de las caras verticales, pátina de solana y forma de
+// la montaña (mountain_rock).
 glm::vec3 Palette::rock_face(glm::vec3 c, Material m, const FaceCtx& f) const {
     // Las caras tendidas retienen derrubio y líquenes (más oscuras y
     // pardas); las verticales se lavan y quedan con la fractura clara.
@@ -781,14 +805,13 @@ glm::vec3 Palette::rock_face(glm::vec3 c, Material m, const FaceCtx& f) const {
     if (m == Material::Rock && f.mountain) {
         c = mountain_rock(c, f);
     }
-    return glm::mix(c, snow(f.y) * snow_aspect_tint(f.sunny),
-                    pick(snow_cover(f), f, 0x17u));
+    return c;
 }
 
 // Nieve: no se sostiene en las paredes ni en la arista que barre el viento;
 // asoma la roca de la pared y el límite serpentea en manchas (pick). El resto
 // toma el matiz de su cara.
-glm::vec3 Palette::snow_face(glm::vec3 c, const FaceCtx& f) const {
+float Palette::snow_bare(const FaceCtx& f) const {
     // Cerca de la cumbre la arista barrida conserva la costra de escarcha: el
     // barrido del viento pesa menos y la pendiente límite sube (snow_shed).
     const float alt_k = glm::clamp((f.y - snow_line_) / (kSummitShedRampFrac * snow_span_),
@@ -796,13 +819,19 @@ glm::vec3 Palette::snow_face(glm::vec3 c, const FaceCtx& f) const {
     const float ridge = glm::smoothstep(0.0f, kConcavityFull, -f.relief.concavity)
                       * (1.0f - 0.8f * alt_k);
     const float tan_j = f.relief.tan_slope;
-    const float bare = std::max(snow_shed(f.y, tan_j),
-                                ridge * glm::smoothstep(0.40f, 0.70f, tan_j)
-                                    * glm::smoothstep(-0.4f, 0.4f, f.relief.sunny));
-    // La roca que asoma es la de la pared, con sus estratos y su bandeado
-    // (con rock_base sola, cada calva era un gris liso sin ninguna cara).
-    const glm::vec3 wall = rock_weathering(rock(f.y, 0.3f, f.cx, f.cz, f.cx, f.cz) * 0.85f, f);
-    return glm::mix(c * snow_aspect_tint(f.sunny), wall, pick(bare, f, 0x29u));
+    return std::max(snow_shed(f.y, tan_j),
+                    ridge * glm::smoothstep(0.40f, 0.70f, tan_j)
+                        * glm::smoothstep(-0.4f, 0.4f, f.relief.sunny));
+}
+
+// La roca que asoma es la de la pared, con sus estratos y su bandeado
+// (con rock_base sola, cada calva era un gris liso sin ninguna cara).
+glm::vec3 Palette::snow_wall(const FaceCtx& f) const {
+    return rock_weathering(rock(f.y, 0.3f, f.cx, f.cz, f.cx, f.cz) * 0.85f, f);
+}
+
+glm::vec3 Palette::snow_face(glm::vec3 c, const FaceCtx& f) const {
+    return glm::mix(c * snow_aspect_tint(f.sunny), snow_wall(f), pick(snow_bare(f), f, 0x29u));
 }
 
 // Insolación de la cara relativa a la de un llano (1 = llano, >1 solana,
@@ -810,11 +839,8 @@ glm::vec3 Palette::snow_face(glm::vec3 c, const FaceCtx& f) const {
 // usa para el balance hídrico. El relieve a escala fija solo se mide donde
 // decide algo: montaña (sobre kReliefMinFrac del límite del bosque) o cara
 // empinada.
-glm::vec3 Palette::face(glm::vec3 base, Material m, glm::vec3 n, float y, float cx,
-                        float cz, std::uint32_t id, float facet_m) const {
-    if (barren_) {
-        return barren_face(base, id);
-    }
+Palette::FaceCtx Palette::face_ctx(Material m, glm::vec3 n, float y, float cx, float cz,
+                                   std::uint32_t id, float facet_m) const {
     FaceCtx f;
     f.slope = glm::clamp(1.0f - n.y, 0.0f, 1.0f);
     f.sunny = sunny_of(n);
@@ -823,9 +849,18 @@ glm::vec3 Palette::face(glm::vec3 base, Material m, glm::vec3 n, float y, float 
     f.cz = cz;
     f.id = id;
     f.mountain = y - sea_level_ > kReliefMinFrac * tree_line_ || f.slope > 0.25f;
-    if (f.mountain) {
+    if (f.mountain || m == Material::Snow) {
         f.relief = relief_at(cx, cz, facet_m);
     }
+    return f;
+}
+
+glm::vec3 Palette::face(glm::vec3 base, Material m, glm::vec3 n, float y, float cx,
+                        float cz, std::uint32_t id, float facet_m) const {
+    if (barren_) {
+        return barren_face(base, id);
+    }
+    const FaceCtx f = face_ctx(m, n, y, cx, cz, id, facet_m);
     glm::vec3 c = base;
     if (m == Material::Grass || m == Material::Forest) {
         c = grass_face(c, m, f);
@@ -834,7 +869,104 @@ glm::vec3 Palette::face(glm::vec3 base, Material m, glm::vec3 n, float y, float 
     } else if (m == Material::Snow) {
         c = snow_face(c, f);
     }
+    if (f.mountain && retains_snow(m)) {
+        c = glm::mix(c, snow(f.y) * snow_aspect_tint(f.sunny), pick(snow_cover(f), f, 0x17u));
+    }
     return glm::clamp(face_variation(c, m, cx, cz, id), glm::vec3{0.0f}, glm::vec3{1.0f});
+}
+
+float Palette::material_cover(Material m, float wx, float wz, float step_m) const {
+    const auto& hf = data_->height;
+    const int last = hf.resolution() - 1;
+    const float cell = hf.cell_size();
+    const float step = std::max(step_m, cell);
+    // Índices en múltiplos del paso: el núcleo es continuo en la posición.
+    const float fx = (wx + 0.5f * hf.size()) / step;
+    const float fz = (wz + 0.5f * hf.size()) / step;
+    const int x0 = static_cast<int>(std::floor(fx)) - 2;
+    const int z0 = static_cast<int>(std::floor(fz)) - 2;
+    constexpr float kRadius = 2.5f;
+    const auto tent = [](float d) { return std::max(1.0f - std::abs(d) / kRadius, 0.0f); };
+    const float to_cell = step / cell;
+    float acc = 0.0f;
+    float total = 0.0f;
+    for (int j = z0; j < z0 + 6; ++j) {
+        const float wj = tent(static_cast<float>(j) - fz);
+        const int cz = std::clamp(static_cast<int>(std::lround(static_cast<float>(j) * to_cell)), 0, last);
+        for (int i = x0; i < x0 + 6; ++i) {
+            const float w = wj * tent(static_cast<float>(i) - fx);
+            const int cx = std::clamp(static_cast<int>(std::lround(static_cast<float>(i) * to_cell)), 0, last);
+            total += w;
+            acc += data_->material[static_cast<size_t>(cz) * static_cast<size_t>(last + 1)
+                                   + static_cast<size_t>(cx)] == m ? w : 0.0f;
+        }
+    }
+    return acc / total;
+}
+
+// Parte del color de un nodo que viene de la serie estratificada: el fragment
+// sustituye esa parte por la capa que aflora en cada píxel.
+float Palette::strata_share(Material m, float forest_density, const FaceCtx& f) const {
+    if (data_->strata.empty()) {
+        return 0.0f;
+    }
+    if (m == Material::Rock || m == Material::Snow) {
+        return 1.0f;
+    }
+    if (m == Material::Gravel) {
+        return 1.0f - kScreeFreshMix;
+    }
+    if (m != Material::Grass && m != Material::Forest) {
+        return 0.0f;
+    }
+    GroundLook look = ground_look_at(*data_, f.cx, f.cz);
+    look.succession_yr *= herb_succession_frac_;
+    const float bare = bare_soil_fraction(look, dryness_at(f.cx, f.cz),
+                                          surface_age_at(f.cx, f.cz), forest_density);
+    return std::max(bare, f.mountain ? outcrop_cover(m, f) : 0.0f);
+}
+
+Palette::Layers Palette::layers(Material m, float forest_density, float climate, glm::vec3 n,
+                                const glm::vec3& p, float cx, float cz, std::uint32_t id,
+                                float facet_m) const {
+    if (barren_) {
+        return {barren_face(barren_ground(*data_, m, p.x, p.z, p.y), id), 0.0f, 0.0f,
+                barren_strata_share(*data_, m)};
+    }
+    const float step = 0.25f * facet_m;
+    Layers out;
+    const FaceCtx f = face_ctx(m, n, p.y, cx, cz, id, facet_m);
+    out.strata = strata_share(m, forest_density, f);
+    // La arena del erg tapa el reg: debajo de una celda de arena, grava.
+    const bool erg_sand = m == Material::Sand && has_world_sand();
+    const Material under = erg_sand ? Material::Gravel : m;
+    if (has_world_sand() && (erg_sand || m == Material::Gravel || retains_snow(m))) {
+        out.sand = material_cover(Material::Sand, cx, cz, step);
+    }
+    if (m == Material::Snow) {
+        out.base = snow_wall(f);
+    } else {
+        out.base = ground(under, forest_density, climate, p.y, p.x, p.z, cx, cz);
+    }
+    if (under == Material::Grass || under == Material::Forest) {
+        out.base = grass_face(out.base, under, f);
+    } else if (under == Material::Rock || under == Material::Gravel) {
+        out.base = rock_face(out.base, under, f);
+    }
+    out.base = glm::clamp(face_variation(out.base, under, cx, cz, id), glm::vec3{0.0f},
+                          glm::vec3{1.0f});
+    if (has_snow_ && (m == Material::Snow || retains_snow(m))) {
+        // La purga de una pared se decide a la escala del alud, no a la del
+        // rizado: con el relieve de ~12 m el contacto saltaba nodo a nodo.
+        FaceCtx slope = f;
+        if (f.mountain || m == Material::Snow) {
+            slope.relief = relief_at(cx, cz, std::max(facet_m, kSnowReliefM));
+        }
+        const float cells = material_cover(Material::Snow, cx, cz, std::max(step, kSnowCoverStepM));
+        const float held = f.mountain ? snow_cover(slope) : 0.0f;
+        out.snow = std::lerp(held, 1.0f - snow_bare(slope), cells);
+    }
+    return out;
 }
 
 // Variación de valor y matiz entre caras: sobre todo por manchas coherentes

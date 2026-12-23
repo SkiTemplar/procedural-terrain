@@ -75,10 +75,13 @@ OutcropFields outcrop_fields(const Stratigraphy& strata, const Heightfield& hf) 
 
 glm::vec3 strata_color(const Stratigraphy& strata, float y, float wx, float wz,
                        float size_m) {
+    return strata_color_at_depth(strata, strata.top_at(wx, wz, size_m) - y);
+}
+
+glm::vec3 strata_color_at_depth(const Stratigraphy& strata, float depth) {
     if (strata.empty()) {
         return glm::vec3{0.5f};
     }
-    const float depth = strata.top_at(wx, wz, size_m) - y;
     const auto color = [&](float d) { return strata.layers[strata.layer_at_depth(d)].color; };
     // Binomial de cinco lecturas (±2 semianchos).
     const auto pair = [&](float d) { return color(depth - d) + color(depth + d); };

@@ -1,0 +1,115 @@
+// Contacto entre materiales: la malla lleva coberturas continuas y el color de
+// lo que hay debajo; el borde lo dibuja el fragment. Si el contacto volviera al
+// color del nodo, reaparecerían los dientes de sierra con la forma de los
+// triángulos.
+
+#include "terrain/palette.h"
+#include "terrain/strata.h"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <vector>
+
+namespace {
+
+using terrain::Material;
+
+constexpr int kRes = 65;
+constexpr float kSizeM = 256.0f; // celdas de 4 m
+constexpr float kFacetM = 4.0f;
+
+// Llano a `height_m` con `left` en x < 0 y `right` en x >= 0.
+terrain::TerrainData two_materials(terrain::WorldKind world, float height_m, Material left,
+                                   Material right) {
+    terrain::TerrainData data;
+    data.config.world = world;
+    data.config.size_m = kSizeM;
+    data.config.sea_level = 0.0f;
+    data.snow_line_m = 1000.0f;
+    data.max_height_m = 1600.0f;
+    data.height = terrain::Heightfield(kRes, kSizeM);
+    const std::size_t n = static_cast<std::size_t>(kRes) * kRes;
+    data.hydrology.water_level.assign(n, std::numeric_limits<float>::quiet_NaN());
+    data.material.resize(n);
+    for (int z = 0; z < kRes; ++z) {
+        for (int x = 0; x < kRes; ++x) {
+            data.height.at(x, z) = height_m;
+            data.material[static_cast<std::size_t>(z) * kRes + static_cast<std::size_t>(x)] =
+                data.height.world_x(x) < 0.0f ? left : right;
+        }
+    }
+    return data;
+}
+
+// Capas a lo largo de x, cruzando el contacto, cada cuarto de celda.
+std::vector<terrain::Palette::Layers> across(const terrain::TerrainData& data) {
+    const terrain::Palette palette(data);
+    std::vector<terrain::Palette::Layers> out;
+    for (float x = -40.0f; x <= 40.0f; x += 1.0f) {
+        const int cx = std::clamp(static_cast<int>(std::lround((x + 0.5f * kSizeM) / 4.0f)), 0,
+                                  kRes - 1);
+        const Material m = data.material[static_cast<std::size_t>(kRes / 2) * kRes
+                                         + static_cast<std::size_t>(cx)];
+        const glm::vec3 p{x, data.height.at(cx, kRes / 2), 0.0f};
+        out.push_back(palette.layers(m, 0.0f, 0.3f, {0.0f, 1.0f, 0.0f}, p, x, 0.0f, 7u, kFacetM));
+    }
+    return out;
+}
+
+template <typename Field>
+float largest_step(const std::vector<terrain::Palette::Layers>& line, Field field) {
+    float step = 0.0f;
+    for (std::size_t i = 1; i < line.size(); ++i) {
+        step = std::max(step, std::abs(field(line[i]) - field(line[i - 1])));
+    }
+    return step;
+}
+
+} // namespace
+
+TEST(CapasDelSuelo, LaArenaDelErgLlegaComoCoberturaContinua) {
+    const auto data =
+        two_materials(terrain::WorldKind::Dunes, 100.0f, Material::Sand, Material::Gravel);
+    const auto line = across(data);
+    EXPECT_FLOAT_EQ(line.front().sand, 1.0f);
+    EXPECT_FLOAT_EQ(line.back().sand, 0.0f);
+    EXPECT_LT(largest_step(line, [](const auto& l) { return l.sand; }), 0.15f);
+    // El color del nodo es el del reg a los dos lados: el contacto no está en él.
+    EXPECT_LT(largest_step(line, [](const auto& l) { return l.base.r; }), 0.03f);
+}
+
+TEST(CapasDelSuelo, LaNieveNoSaltaEntreSuCeldaYLaRoca) {
+    const auto data =
+        two_materials(terrain::WorldKind::Fjord, 700.0f, Material::Snow, Material::Rock);
+    const auto line = across(data);
+    EXPECT_GT(line.front().snow, 0.9f);
+    EXPECT_LT(line.back().snow, 0.5f);
+    EXPECT_LT(largest_step(line, [](const auto& l) { return l.snow; }), 0.15f);
+    // Debajo de la nieve hay roca, no blanco.
+    EXPECT_LT(std::max({line.front().base.r, line.front().base.g, line.front().base.b}), 0.6f);
+}
+
+TEST(CapasDelSuelo, SinEstratosNiArenaPropiaNoHayEsasCapas) {
+    const auto data =
+        two_materials(terrain::WorldKind::Fjord, 50.0f, Material::Sand, Material::Rock);
+    for (const auto& l : across(data)) {
+        EXPECT_EQ(l.sand, 0.0f);
+        EXPECT_EQ(l.strata, 0.0f);
+    }
+}
+
+TEST(CapasDelSuelo, ElColorPorProfundidadEsElDeLaCapaQueAflora) {
+    terrain::Stratigraphy strata;
+    strata.layers = {{100.0f, 0.5f, 1.0f, {0.8f, 0.4f, 0.2f}},
+                     {100.0f, 0.5f, 1.0f, {0.3f, 0.3f, 0.3f}}};
+    strata.res = 2;
+    strata.top_m.assign(4, 500.0f);
+    EXPECT_FLOAT_EQ(terrain::strata_color_at_depth(strata, 50.0f).r, 0.8f);
+    EXPECT_FLOAT_EQ(terrain::strata_color_at_depth(strata, 150.0f).r, 0.3f);
+    // La tabla que lee el shader y el color por cota salen de la misma función.
+    EXPECT_EQ(terrain::strata_color(strata, 450.0f, 0.0f, 0.0f, kSizeM),
+              terrain::strata_color_at_depth(strata, 50.0f));
+}
