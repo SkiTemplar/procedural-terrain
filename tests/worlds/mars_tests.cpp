@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <string>
 
 namespace {
@@ -83,6 +84,55 @@ TEST(MundoMars, RelieveSecoSinVidaConArenaYAlbedoFinito) {
         ASSERT_GE(a, 0.08f);
         ASSERT_LE(a, 0.27f);
     }
+}
+
+TEST(MundoMars, ElBasaltoALaVistaTieneCuenco) {
+    // Llano a la celda del juego (~2.4 m) con solo los impactos posteriores:
+    // un cráter que aún enseña basalto oscuro debe conservar su cuenco.
+    auto cfg = mars_config();
+    cfg.resolution = 1024;
+    cfg.size_m = 2500.0f;
+    terrain::TerrainData data;
+    data.config = cfg;
+    data.height = terrain::Heightfield(cfg.resolution, cfg.size_m);
+    terrain::apply_mars_late_impacts(data, cfg);
+    const auto& hf = data.height;
+    const int res = hf.resolution();
+    ASSERT_EQ(data.albedo_res, res);
+    const float half = 0.5f * hf.size();
+    int dark = 0;
+    int flat = 0;
+    const auto late = terrain::mars_history(cfg).late;
+    // El color de un punto es del último impacto que lo cubrió con su cuenco o
+    // su manto de eyecta: los cráteres tapados después no cuentan.
+    const auto covered_later = [&](std::size_t k) {
+        return std::any_of(late.begin() + static_cast<std::ptrdiff_t>(k) + 1, late.end(),
+                           [&](const auto& o) {
+                               return std::hypot(o.x_m - late[k].x_m, o.z_m - late[k].z_m)
+                                    < o.diameter_m + 0.5f * late[k].diameter_m;
+                           });
+    };
+    for (std::size_t k = 0; k < late.size(); ++k) {
+        const auto& imp = late[k];
+        const float r = 0.5f * imp.diameter_m;
+        if (imp.diameter_m < 5.0f * hf.cell_size() || std::abs(imp.x_m) > half - 2.0f * r
+            || std::abs(imp.z_m) > half - 2.0f * r) {
+            continue;
+        }
+        const auto cx = static_cast<std::size_t>(std::lround((imp.x_m + half) / hf.cell_size()));
+        const auto cz = static_cast<std::size_t>(std::lround((imp.z_m + half) / hf.cell_size()));
+        if (data.surface_albedo[cz * static_cast<std::size_t>(res) + cx] > 0.17f || covered_later(k)) {
+            continue;
+        }
+        const float rim = 0.25f * (hf.sample(imp.x_m + r, imp.z_m) + hf.sample(imp.x_m - r, imp.z_m)
+                                   + hf.sample(imp.x_m, imp.z_m + r) + hf.sample(imp.x_m, imp.z_m - r));
+        ++dark;
+        // Un cuenco fresco mide 0.196·D; por debajo de 0.05·D ya no se ve.
+        flat += rim - hf.sample(imp.x_m, imp.z_m) < 0.05f * imp.diameter_m ? 1 : 0;
+    }
+    std::printf("  marte: %d crateres oscuros, %d sin cuenco\n", dark, flat);
+    EXPECT_GT(dark, 5);
+    EXPECT_LE(flat * 10, dark);
 }
 
 TEST(MundoMars, PipelineDeterminista) {
