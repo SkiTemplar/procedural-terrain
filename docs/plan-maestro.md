@@ -270,7 +270,24 @@ Referencia de modo: MEDIUM ~3 K · HIGH ~8 K · ULTRA ~15 K por turno de planifi
 
 **Roca (2026-12-23).** Fuera las bandas senoidales por cota donde no hay estratos simulados (cordillera, isla): eran un patrón pintado. La roca empinada lleva relieve fino continuo en el shader (`render/rock_relief_glsl.h`) y las umbrías reciben rebote del terreno y luz del horizonte.
 
-**Pendiente del repaso de mundos:** contactos entre materiales en dientes de sierra (nieve, arena y grava, capas de Marte), porque el color va por vértice y haría falta resolver el material por píxel; faldas del volcán demasiado lisas a ras de suelo; reflejo del sol en el mar de los fiordos con trama de rejilla.
+**Repaso de mundos (2026-12-23, `feat/terrenos`).** Corregido, con capturas antes/después y batería completa en verde:
+
+- Suelo: nieve, arena y estratos se resuelven por píxel (`render/ground_layers_glsl.h`); roca sin facetas ni trama. La siembra lee la misma nieve que se pinta (`veg/snow_mask.h`).
+- Agua: oleaje sin trama de rejilla, orilla sin banda blanca en las paredes, cascadas de agua blanca y reflejo de la ribera en ríos y lagos.
+- Cañón: el río alóctono es una lámina continua de pared a pared, con lecho de pendiente ≤ 1 % (tope impuesto, no emergente) y sin barras.
+- Dunas: barlovento sin escalones de losa. Marte: los cráteres jóvenes conservan el cuenco, su pared es brecha y no roca, y los canchales no dejan conos de una celda.
+- Volcán: hierba y matorral según la edad de la colada.
+- Caché de mundos en versión 10. Solo cambian cañón, dunas y Marte; los otros seis son idénticos byte a byte.
+- Coste en la selva a 1080p, MSAA 4× y GPU sin otra carga, `af721e4` → final (mediana): oblicua 9,8 → 10,6 ms; a ras de suelo 11,7 → 12,4 ms; contraluz 8,9 → 9,1 ms; río al sol 12,4 → 13,0 ms. Objetivo: 16,7 ms.
+
+**Pendiente del repaso:**
+
+- Torrentes de pared: el cauce se talla con una celda de ancho y la lámina se pliega sobre los escalones laterales (fiordos, `1600 -2895 40 25 6`). Exige tallar la garganta más ancha en `carve_cascades`, lo que cambia los mundos de montaña.
+- Dentado fino de las sombras en la cascada 2 (dunas).
+- Contacto entre hierba y roca, todavía por vértice.
+- Reflejo de las paredes de los fiordos en el mar: arena donde hay roca (`reflected_land_albedo`).
+- Marte: mancha de arena en forma de corazón en la meseta y motas sueltas en la pared del cañón.
+- Sin comprobar: agua en movimiento, y reflejo de ribera en lagos y ríos estrechos.
 
 **Criterios por fase** (se concretan al abrir cada una): preset en `presets/`, tests propios en `tests/world_recipe_tests.cpp` o fichero nuevo, dump de relieve y materiales revisado, capturas offscreen, golden de la isla intacto salvo cambio intencionado.
 
