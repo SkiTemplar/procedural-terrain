@@ -486,6 +486,7 @@ float fall_foam(float fp) {
 // Los rápidos (0.5) solo dejan vetas sueltas; la espuma plena queda para los
 // escalones del lecho (1 = caída). A distancia el ruido se sustituye por una
 // media baja: antes cada cauce de montaña era una raya blanca discontinua.
+const float kTorrentMeanCover = 0.45; // espuma media de un torrente lejano
 float river_foam(vec2 vel, float footprint, vec2 fall) {
     float fall_fp = max(footprint, fwidth(v_world_pos.y));
     if (v_ww <= 0.05) {
@@ -505,6 +506,12 @@ float river_foam(vec2 vel, float footprint, vec2 fall) {
     streak = mix(streak, 0.25, smoothstep(0.4, 2.0, footprint));
     float step_k = smoothstep(0.6, 0.95, v_ww);
     float foam = clamp(mix(0.30, 0.95, step_k) * streak * smoothstep(0.05, 0.5, v_ww), 0.0, 1.0);
+    // De lejos el torrente es una sola cosa: rápidos y saltos se alternan cada
+    // pocos metros y, sin promediar, el cauce salía a trazos blancos y oscuros.
+    float far_k = smoothstep(0.3, 1.5, footprint);
+    float reach_mean = kTorrentMeanCover * smoothstep(0.05, 0.45, v_ww);
+    foam = mix(foam, reach_mean, far_k);
+    fall.x *= 1.0 - far_k;
     return fall.x > 0.0 ? mix(foam, mix(pool, fall_foam(fall_fp), fall.y), fall.x) : foam;
 }
 )glsl" R"glsl(
