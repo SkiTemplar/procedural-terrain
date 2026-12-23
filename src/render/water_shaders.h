@@ -518,15 +518,27 @@ Optics shade_sea(vec2 wd, float footprint, vec3 view_dir) {
     return add_foam(o, foam);
 }
 
+// Pendiente de orilla (|∇calado|) entre la que se pasa de playa a pared.
+const vec2 kWallSlope = vec2(0.20, 0.40);
+// Normal vertical de la lámina entre la que deja de ser y es espejo de cielo.
+const vec2 kSheetMirrorNy = vec2(0.75, 0.95);
+const float kShoreSheetLiftM = 0.03; // m, terrain::kShoreSheetLiftM
+
 // Lámina de lavado sobre la playa (mesher: build_shore_sheet): solo donde la
 // ola sube o acaba de retirarse; lo demás se descarta.
-Optics shade_swash_sheet(vec2 wd, float footprint, vec3 view_dir) {
+Optics shade_swash_sheet(vec2 wd, float footprint, vec3 view_dir, vec3 face_n) {
     vec2 uv = domain_uv();
     vec4 b = texture(u_seabed, uv);
-    float elev = -b.r;
-    float fw = fwidth(elev);
     vec2 p = v_world_pos.xz;
     ShoreWave sw = shore_wave(p, uv, 0.0, b.g, u_travel_cap, wd);
+    // Dos cotas del mismo punto: la del calado filtrado, que casa sin costura
+    // con el plano del mar en la playa tendida, y la de la propia lámina, que
+    // en una pared es la única que acaba donde acaba el remonte (el texel de
+    // 4.9 m la promedia con el agua del pie).
+    float tex_elev = -b.r;
+    float sheet_elev = v_world_pos.y - u_sea_level - kShoreSheetLiftM;
+    float elev = mix(tex_elev, sheet_elev, smoothstep(kWallSlope.x, kWallSlope.y, sw.beach));
+    float fw = fwidth(elev);
     if (elev > sw.setup + sw.runup_max + 0.05) {
         discard;
     }
@@ -541,7 +553,10 @@ Optics shade_swash_sheet(vec2 wd, float footprint, vec3 view_dir) {
     Optics o = Optics(wet_sheen(view_dir, s.sheen), s.wet);
     if (s.covered > 0.0) {
         WaterSurf surf = sea_waves(p, wd, 0.25);
-        float film_k = 1.0 - exp(-s.film * 6.0);
+        // La película que escurre por una pared no es un espejo tendido: con
+        // la normal casi vertical del oleaje reflejaba el horizonte claro y la
+        // franja mojada se veía como un zócalo de hielo.
+        float film_k = (1.0 - exp(-s.film * 6.0)) * smoothstep(kSheetMirrorNy.x, kSheetMirrorNy.y, face_n.y);
         float turbid = kSwashTurbid * smoothstep(0.05, 0.25, b.g);
         Optics w = water_optics(surf, view_dir, s.film * kSeaOpticalScale, 1.0, turbid, false,
                                 film_k, film_k);
@@ -642,7 +657,7 @@ void main() {
     if (u_is_sea == 1) {
         o = shade_sea(wd, footprint, view_dir);
     } else if (u_is_sea == 2) {
-        o = shade_swash_sheet(wd, footprint, view_dir);
+        o = shade_swash_sheet(wd, footprint, view_dir, face_n);
     } else {
         o = shade_inland(wd, footprint, view_dir, face_n);
     }

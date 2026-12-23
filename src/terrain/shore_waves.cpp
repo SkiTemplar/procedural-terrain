@@ -90,6 +90,18 @@ void blur_travel(std::vector<float>& tau, const std::vector<float>& depth, int r
     }
 }
 
+// Rejilla res² interpolada en coordenadas de celda (x, z) dentro de ella.
+float bilinear(const std::vector<float>& grid, int res, float x, float z) {
+    const int x0 = std::clamp(static_cast<int>(x), 0, res - 2);
+    const int z0 = std::clamp(static_cast<int>(z), 0, res - 2);
+    const float tx = x - static_cast<float>(x0);
+    const float tz = z - static_cast<float>(z0);
+    const std::size_t i = static_cast<std::size_t>(z0) * res + x0;
+    const float near_z = grid[i] + (grid[i + 1] - grid[i]) * tx;
+    const float far_z = grid[i + res] + (grid[i + res + 1] - grid[i + res]) * tx;
+    return near_z + (far_z - near_z) * tz;
+}
+
 } // namespace
 
 float wave_celerity(float depth_m, float period_s) {
@@ -170,17 +182,19 @@ SeabedField compute_seabed_field(const TerrainData& data, int res) {
     const std::size_t n = static_cast<std::size_t>(res) * static_cast<std::size_t>(res);
     f.depth_m.resize(n);
     f.energy.resize(n);
+    // Centro del texel i en celdas del heightfield: (i + ½)/res del lado.
+    const float step = static_cast<float>(src_res - 1) / static_cast<float>(res);
     for (int z = 0; z < res; ++z) {
         for (int x = 0; x < res; ++x) {
-            const int sx = x * (src_res - 1) / (res - 1);
-            const int sz = z * (src_res - 1) / (res - 1);
-            const std::size_t si = static_cast<std::size_t>(sz) * src_res + sx;
+            const float fx = (static_cast<float>(x) + 0.5f) * step;
+            const float fz = (static_cast<float>(z) + 0.5f) * step;
             const std::size_t ti = static_cast<std::size_t>(z) * res + x;
-            f.depth_m[ti] = sea - hf.data()[si];
-            f.energy[ti] = data.wave_energy.empty() ? 0.0f : data.wave_energy[si];
+            f.depth_m[ti] = sea - bilinear(hf.data(), src_res, fx, fz);
+            f.energy[ti] = data.wave_energy.empty()
+                ? 0.0f : bilinear(data.wave_energy, src_res, fx, fz);
         }
     }
-    const float cell_m = hf.size() / static_cast<float>(res - 1);
+    const float cell_m = hf.size() / static_cast<float>(res);
     f.travel_s = wave_travel_time(f.depth_m, res, cell_m, kShoreWavePeriodS);
     return f;
 }

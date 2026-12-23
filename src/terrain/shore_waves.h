@@ -42,7 +42,11 @@ struct SeabedField {
 [[nodiscard]] std::vector<float> wave_travel_time(const std::vector<float>& depth_m, int res,
                                                   float cell_m, float period_s);
 
-// Muestrea el heightfield (vecino más cercano, como siempre) y calcula τ.
+// Muestrea el heightfield en el CENTRO de cada texel, (i + ½)/res del lado, con
+// interpolación bilineal, y calcula τ. Es la posición a la que la GPU asigna el
+// texel, así que el shader lee con uv = (p + lado/2)/lado sin corregir nada. En
+// una pared de fiordo, desplazar la muestra una celda son metros de cota: la
+// lámina de lavado creía sumergida una franja de 2 m de roca.
 [[nodiscard]] SeabedField compute_seabed_field(const TerrainData& data, int res);
 
 } // namespace terrain
