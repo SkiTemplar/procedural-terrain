@@ -115,6 +115,10 @@ inline constexpr SkyParams kFjordSky{
     .horizon_ground_rgb = {0.33f, 0.36f, 0.33f},
 };
 inline constexpr SkyParams kJungleSky{
+    // Bajo un dosel cerrado casi toda la luz llega difusa y teñida: hoja
+    // sobre hoja, la copa la reparte en verde y el suelo la devuelve cálida.
+    .ambient_sky_rgb = {0.66f, 0.82f, 0.86f},
+    .ambient_ground_rgb = {0.46f, 0.50f, 0.32f},
     .horizon_ground_rgb = {0.14f, 0.27f, 0.12f},
 };
 

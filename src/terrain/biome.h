@@ -209,6 +209,7 @@ struct GroundLook {
     float grass_cover = 1.0f;
     float succession_yr = 1000.0f;
     float gap_regrowth = 0.0f; // gap_regrowth() del bioma
+    float heath_cover = 0.0f;  // heath_cover() del bioma
 };
 
 [[nodiscard]] GroundLook ground_look(Biome b) noexcept;
@@ -244,5 +245,10 @@ inline constexpr float kAlluvialShrubFrac = 0.40f;
 // pradera (0); en la selva la caída de un árbol la tapan en pocos años
 // pioneras y brinzales, así que el claro es dosel bajo y denso, no césped.
 [[nodiscard]] float gap_regrowth(Biome b) noexcept;
+
+// Fracción [0, 1] del suelo abierto que tapan la landa y el helechal en el
+// corazón de sus corros (terrain::shrub_patch), en clima oceánico: tojo, brezo
+// y helecho común de las costas atlánticas.
+[[nodiscard]] float heath_cover(Biome b) noexcept;
 
 } // namespace terrain

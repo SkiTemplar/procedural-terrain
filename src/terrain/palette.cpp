@@ -26,6 +26,9 @@ constexpr float kSnowTintKeep = 0.35f;    // fracción del moteado que conserva 
 constexpr glm::vec3 kScreeFresh{0.66f, 0.64f, 0.60f}; // fractura fresca de canchal
 constexpr float kScreeFreshMix = 0.35f;
 constexpr float kScreeBrighten = 1.05f;
+// Cubierta de landa vista de lejos: helecho con tojo, y brezo.
+constexpr glm::vec3 kBrackenGround{0.40f, 0.44f, 0.18f};
+constexpr glm::vec3 kHeatherGround{0.43f, 0.31f, 0.31f};
 constexpr glm::vec3 kBankSilt{0.47f, 0.45f, 0.33f};  // limo de ribera húmedo
 constexpr glm::vec3 kWetGravel{0.34f, 0.33f, 0.29f}; // grava de cauce mojada
 // Lecho de limo y arcilla de una llanura aluvial vieja (orilla de corte,
@@ -184,6 +187,7 @@ Palette::Palette(const TerrainData& data)
       sea_level_(data.config.sea_level),
       snow_line_(data.snow_line_m > 0.0f ? data.snow_line_m
                                          : data.config.snow_line_m) {
+    heath_climate_ = 1.0f - glm::smoothstep(0.2f, 0.5f, niche_continental(data.config.annual_range_c));
     tree_line_ = std::max(data.treeline_m > 0.0f ? data.treeline_m
                                                  : data.config.treeline_m,
                           1.0f);
@@ -449,6 +453,16 @@ glm::vec3 Palette::ground(Material m, float forest_density, float climate,
         const float stand_density = forest_density
             * (1.0f - stand_gap(cx, cz, forest_density) * (1.0f - look.gap_regrowth));
         c = glm::mix(look.grass, look.floor, stand_density);
+        // Landa: donde la siembra pone tojo, brezo y helecho, el suelo abierto
+        // toma el color de esa cubierta. Abajo domina el helecho; hacia el
+        // límite del bosque, el brezo. Es propia del clima oceánico.
+        const float heath = look.heath_cover * heath_climate_ * (1.0f - stand_density)
+                          * glm::smoothstep(0.75f, 1.75f, shrub_patch(cx, cz));
+        if (heath > 0.0f) {
+            const float up = glm::clamp((y - sea_level_) / tree_line_, 0.0f, 1.0f);
+            c = glm::mix(c, glm::mix(kBrackenGround, kHeatherGround,
+                                     glm::smoothstep(0.35f, 0.85f, up)), heath);
+        }
         // Calvas agostadas donde el balance hídrico deja déficit (1 − ET/PET:
         // solanas de cresta, sombra de lluvia); en el clima hiperoceánico la
         // mediana es ~0.05, así que la escala arranca en 0.12. El bosque

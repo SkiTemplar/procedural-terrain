@@ -47,6 +47,7 @@ private:
     glm::vec3 scree_fresh_{0.66f, 0.64f, 0.60f}; // fractura fresca del canchal
     bool volcanic_ = false;  // el mundo trae edad de superficie (roca volcánica)
     glm::vec3 world_sand_{0.0f}; // arena seca de la receta ({0} = de playa)
+    float heath_climate_ = 0.0f; // [0, 1] oceanidad: la landa atlántica pide inviernos suaves
     float herb_succession_frac_ = 1.0f; // etapa herbácea sobre aluvión reciente
     bool alluvial_ = false;             // llanura aluvial (ríos en equilibrio)
 

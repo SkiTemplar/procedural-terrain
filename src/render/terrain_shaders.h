@@ -2,6 +2,7 @@
 
 #include "render/atmosphere_glsl.h"
 #include "render/clouds_glsl.h"
+#include "render/forest_floor_glsl.h"
 #include "render/shadow_shaders.h"
 #include "render/terrain_shader_constants.h"
 
@@ -50,7 +51,7 @@ const vec2 kCanopyStackedLayers = vec2(1.0, 2.5);
 const float kUnderstoryShade = 0.5;
 
 vec4 far_canopy(vec3 p) {
-    float d = length(p.xz - u_camera_pos.xz);
+    float d = length(p - u_camera_pos); // en 3D, como far_fade de kVegVert
     float far_k = max(smoothstep(u_veg_fade_start, u_veg_fade_end, d),
                       kUnderstoryShade * smoothstep(150.0, 700.0, d));
     if (far_k <= 0.0) return vec4(0.0);
@@ -114,6 +115,9 @@ uniform vec3 u_wind_dir;
 layout(binding = )glsl" PT_GLSL_STR(PT_DETAIL_ALBEDO_UNIT) R"glsl() uniform sampler2DArray u_detail_albedo;
 layout(binding = )glsl" PT_GLSL_STR(PT_DETAIL_NORMAL_UNIT) R"glsl() uniform sampler2DArray u_detail_normal;
 layout(binding = )glsl" PT_GLSL_STR(PT_MATERIAL_GRID_UNIT) R"glsl() uniform usampler2D u_material_grid;
+#ifndef PT_VEG
+layout(binding = )glsl" PT_GLSL_STR(PT_CANOPY_UNIT) R"glsl() uniform sampler2D u_canopy;
+#endif
 layout(binding = )glsl" PT_GLSL_STR(PT_TERRAIN_NORMAL_MAP_UNIT) R"glsl() uniform sampler2D u_terrain_normal_map;
 uniform float u_layer_size[10];
 uniform vec3 u_layer_mean[10];
@@ -138,6 +142,7 @@ float vnoise(vec2 p) {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+)glsl" PT_GLSL_FOREST_FLOOR R"glsl(
 // Réplica exacta de terrain::hash01 / terrain::value_noise (mesher.cpp): la
 // aritmética uint de GLSL es módulo 2^32 igual que la de C++, así que el warp
 // de material del shader coincide con el de la malla.
@@ -491,6 +496,14 @@ void main() {
     albedo *= detail_ratio;
     normal = detail_normal;
 
+#ifndef PT_VEG
+    // Hojarasca bajo las copas (nunca en el zócalo ni bajo el agua).
+    if (u_smooth_blend > 0.5 && underwater < 0.5 && dist_cam < 400.0) {
+        float cover = texture(u_canopy, v_world_pos.xz / (2.0 * u_terrain_half) + 0.5).a;
+        albedo = forest_floor(albedo, v_world_pos, cover, n_flat.y, dist_cam);
+    }
+#endif
+
     // Rizaduras eólicas a corta distancia en el erg (perpendiculares al viento,
     // λ ≈ 0.55 m): solo sobre barlovento y crestas tendidas; las caras de
     // avalancha se alisan por gravedad.
@@ -646,7 +659,7 @@ flat out vec3 v_color;
 // hacia su base en la franja en que el terreno pasa al dosel lejano, así que
 // el borde del bosque dibujado no forma cuadrados.
 float far_fade(vec4 pos_scale) {
-    float d = length(pos_scale.xz - u_camera_pos.xz);
+    float d = length(pos_scale.xyz - u_camera_pos);
     return 1.0 - smoothstep(u_veg_fade_start, u_veg_fade_end, d);
 }
 

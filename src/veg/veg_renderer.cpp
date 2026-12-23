@@ -42,14 +42,14 @@ constexpr float kClimberFullScale = 1.25f;
 constexpr float kFlagJitterRad = 0.25f;
 
 constexpr float kCellSize = 512.0f; // m: unidad de culling
-// Bandas de LOD por distancia 3D de la cámara a la caja de cada tesela,
-// elegidas por diferencia de imagen (media por bloques de 32 px) contra el
-// LOD0 en todas partes. Sin compensar, el LOD1 desde 300 m se leía más ralo
-// y oscuro: cubría el 77 % de la planta del LOD0. match_lod_appearance iguala
-// planta y color, y con eso el LOD1 desde 600 m no se distingue a simple
-// vista; desde 400 m el dosel ya se aplana. El LOD2 desde 1500 m.
-constexpr LodBands kTreeLods{600.0f, 1500.0f};
-constexpr LodBands kUnderstoryLods{250.0f, 500.0f};
+// Bandas de LOD por distancia 3D de la cámara a la caja de cada tesela.
+// match_lod_appearance iguala la planta y el color medio de cada nivel con los
+// del LOD0, así que el cambio solo quita detalle interior de la copa: a 350 m
+// un árbol de 15 m mide unos 45 píxeles a 1080p y a 900 m, menos de 20. Las
+// matas (1-3 m) bajan de nivel mucho antes. Medido en la selva: 40 % menos de
+// triángulos en vista oblicua y a ras de suelo que con 600/1500 y 250/500 m.
+constexpr LodBands kTreeLods{350.0f, 900.0f};
+constexpr LodBands kUnderstoryLods{80.0f, 200.0f};
 // Con recorte por oclusión, los tramos de teselas no cruzan bloques de 2x2
 // teselas (128 m): una celda entera en un comando tenía siempre una esquina
 // cerca y nunca quedaba tapada.
@@ -352,13 +352,6 @@ StandSite stand_site(float wx, float wz, float fd, float slope_tan, float height
     return s;
 }
 
-// La landa y el sotobosque crecen a corros de ~25 m, no salpicados: densidad
-// relativa [0.15, 1.85], media 1.
-float shrub_patch(float wx, float wz) {
-    const float n = terrain::value_noise(wx * 0.04f - 61.0f, wz * 0.04f + 19.0f);
-    return 0.15f + 1.70f * glm::smoothstep(0.30f, 0.70f, n);
-}
-
 // Lianas y epífitas del bioma sobre un árbol de fuste limpio: misma posición y
 // giro que su huésped y escala según la altura de este. No son árboles nuevos:
 // llenan el espacio entre el suelo y la copa.
@@ -511,7 +504,7 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
             if (vegetated) {
                 tree_p *= traits.tree_density;
                 tuft_p *= traits.grass_cover;
-                bush_p += traits.shrub_density * shrub_patch(hf.world_x(x), hf.world_z(z));
+                bush_p += traits.shrub_density * terrain::shrub_patch(hf.world_x(x), hf.world_z(z));
             }
             // Sucesión primaria sobre aluvión reciente: la barra recién
             // depositada está desnuda, luego llega la hierba y después el
@@ -960,7 +953,7 @@ void VegRenderer::bind_canopy(int unit) const {
 
 void VegRenderer::draw_cells(const render::Frustum& volume, Pass pass,
                              const glm::vec3& camera_pos, float max_distance, int lod_bias,
-                             DrawStats& stats) const {
+                             bool understory, DrawStats& stats) const {
     const glm::vec2 cam{camera_pos.x, camera_pos.z};
     // Margen de media diagonal de celda para no cortar lotes por el centro.
     const float far_cutoff = max_distance + kCellSize * 0.71f;
@@ -1002,17 +995,15 @@ void VegRenderer::draw_cells(const render::Frustum& volume, Pass pass,
             const auto ti = static_cast<std::size_t>(t);
             const glm::vec3& lo = cell.tile_min[ti];
             const glm::vec3& hi = cell.tile_max[ti];
-            const glm::vec2 nearest_xz = glm::clamp(cam, glm::vec2{lo.x, lo.z},
-                                                    glm::vec2{hi.x, hi.z});
+            const float d = distance_to_aabb(camera_pos, lo, hi);
             const bool tile_needed = shadow
                                          ? volume.intersects_caster(lo, hi, cell.tile_floor[ti])
                                          : volume.intersects(lo, hi);
-            if (lo.x > hi.x || glm::length(cam - nearest_xz) > max_distance || !tile_needed) {
+            if (lo.x > hi.x || d > max_distance || !tile_needed) {
                 far_lod[ti] = kTileCulled;
                 near_lod[ti] = kTileCulled;
                 continue;
             }
-            const float d = distance_to_aabb(camera_pos, lo, hi);
             far_lod[ti] = std::max(0, select_lod(d, kTreeLods) + lod_bias);
             // Sotobosque ya desvanecido en el shader (tapado por un dosel
             // cerrado o por debajo del píxel): fuera.
@@ -1025,7 +1016,7 @@ void VegRenderer::draw_cells(const render::Frustum& volume, Pass pass,
         }
         emit_batches(cell, cell.batches_far, far_lod, occludable, positions_only,
                      stats.triangles);
-        if (dist <= near_cutoff) {
+        if (understory && dist <= near_cutoff) {
             const size_t before = stats.near_triangles;
             emit_batches(cell, cell.batches_near, near_lod, occludable, positions_only,
                          stats.near_triangles);
@@ -1081,17 +1072,17 @@ void VegRenderer::emit_batches(const Cell& cell, const std::vector<Batch>& batch
 
 void VegRenderer::draw(const render::Frustum& view, const glm::vec3& camera_pos,
                        float max_distance) const {
-    draw_cells(view, Pass::Color, camera_pos, max_distance, 0, main_stats_);
+    draw_cells(view, Pass::Color, camera_pos, max_distance, 0, true, main_stats_);
 }
 
 void VegRenderer::draw_casters(const render::Frustum& light, const glm::vec3& camera_pos,
-                               float max_distance, int lod_bias) const {
+                               float max_distance, int lod_bias, bool understory) const {
     // Mismos cortes por distancia y LOD que draw(): solo proyecta lo que
     // existe en pantalla, con la misma silueta. Se recorta contra el volumen
     // del sol de la cascada (con su tramo de receptores), no contra el
     // frustum de la cámara: un árbol fuera de pantalla también sombrea lo
     // visible.
-    draw_cells(light, Pass::Shadow, camera_pos, max_distance, lod_bias, shadow_stats_);
+    draw_cells(light, Pass::Shadow, camera_pos, max_distance, lod_bias, understory, shadow_stats_);
 }
 
 } // namespace veg

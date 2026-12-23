@@ -463,10 +463,20 @@ float gap_regrowth(Biome b) noexcept {
     }
 }
 
+float heath_cover(Biome b) noexcept {
+    switch (b) {
+        case Biome::Tundra: return 0.70f;
+        case Biome::Boreal: return 0.70f;
+        case Biome::TemperateForest: return 0.60f;
+        case Biome::Wetland: return 0.30f;
+        default: return 0.0f;
+    }
+}
+
 GroundLook ground_look(Biome b) noexcept {
     const BiomeTraits& t = biome_traits(b);
     return {t.grass_color, t.floor_color, t.litter_color, t.bare_soil,
-            t.drought_bare, t.grass_cover, t.succession_yr, gap_regrowth(b)};
+            t.drought_bare, t.grass_cover, t.succession_yr, gap_regrowth(b), heath_cover(b)};
 }
 
 } // namespace terrain

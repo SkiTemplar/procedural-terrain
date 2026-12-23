@@ -65,6 +65,7 @@ add_library(terrain_gen STATIC
         src/terrain/floodplain_streams.cpp
         src/terrain/worlds/fjord.cpp
         src/terrain/glacial.cpp
+        src/terrain/foredune.cpp
 )
 target_include_directories(terrain_gen PUBLIC src)
 target_link_libraries(terrain_gen PUBLIC glm::glm nlohmann_json::nlohmann_json)
@@ -98,6 +99,11 @@ add_executable(ProceduralTerrain
         src/veg/canopy_layer.cpp
         src/veg/shore_plants.cpp
         src/veg/grass_field.cpp
+        src/fauna/habitat.cpp
+        src/fauna/flight_path.cpp
+        src/fauna/flocks.cpp
+        src/fauna/flock_placement.cpp
+        src/fauna/fauna_renderer.cpp
         src/player/controller.cpp
         src/ui/debug_ui.cpp
         src/ui/field_maps.cpp
@@ -149,8 +155,10 @@ add_executable(terrain_tests
         tests/shadow_cascade_tests.cpp
         tests/canopy_tests.cpp
         tests/shore_plants_tests.cpp
+        tests/foredune_tests.cpp
         tests/model_loader_tests.cpp
         tests/world_recipe_tests.cpp
+        tests/fauna_tests.cpp
         tests/worlds/canyon_tests.cpp
         tests/worlds/dunes_tests.cpp
         tests/worlds/moon_tests.cpp
@@ -161,6 +169,10 @@ add_executable(terrain_tests
         src/veg/canopy_layer.cpp
         src/veg/shore_plants.cpp
         src/veg/model_loader.cpp
+        src/fauna/habitat.cpp
+        src/fauna/flight_path.cpp
+        src/fauna/flocks.cpp
+        src/fauna/flock_placement.cpp
         src/app/camera_path.cpp
         src/render/shadow_cascades.cpp
         src/render/terrain_texture_data.cpp

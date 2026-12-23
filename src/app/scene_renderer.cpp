@@ -41,9 +41,11 @@ constexpr float kSlopeBiasFactor = 2.0f;
 // Franja de desvanecido de los árboles instanciados, en fracción de la
 // distancia de dibujo: desde ahí encogen y el terreno pasa al dosel lejano.
 constexpr float kVegFadeStartFrac = 0.70f;
-// Desde esta cascada la vegetación proyecta sombra con un LOD más simple que
-// el de pantalla: su texel ya mide más que el detalle que se quita.
-constexpr int kVegShadowCoarseCascade = 2;
+// Niveles de detalle que pierde la vegetación al proyectar sombra en cada
+// cascada: su texel ya mide más que el detalle que se quita.
+constexpr std::array<int, render::kShadowCascadeCount> kVegShadowLodBias{0, 1, 2, 2};
+// Cascadas (desde la cercana) en que matas y lianas proyectan sombra.
+constexpr int kUnderstoryShadowCascades = 1;
 
 // Fracción final de cada cascada en que el shader ya mezcla con la siguiente
 // (smoothstep 0.85-1 de csm_visibility), con margen.
@@ -143,6 +145,7 @@ SceneRenderer::SceneRenderer()
     : terrain_shader_(render::kTerrainVert, render::kTerrainFrag),
       veg_shader_(render::kVegVert, render::kVegFrag),
       grass_shader_(render::kGrassVert, render::kGrassFrag),
+      fauna_shader_(fauna::make_shader()),
       water_shader_(render::kWaterVert, render::kWaterFrag),
       sky_shader_(render::kSkyVert, render::kSkyFrag),
       shadow_terrain_shader_(render::kShadowTerrainVert, render::kShadowFrag),
@@ -270,6 +273,15 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
         occlusion_.end_frame();
         timer_.end();
 
+        // Fauna después de capturar la profundidad: un ave no oculta copas.
+        fauna_shader_.use();
+        set_common_uniforms(fauna_shader_, camera, aspect, state, airless, sky);
+        set_shadow_uniforms(fauna_shader_, camera, state.csm_shadows);
+        timer_.begin(render::GpuPass::Fauna);
+        world->fauna.draw(fauna_shader_, render::Frustum(camera.proj(aspect) * camera.view()),
+                          camera.position, time_s);
+        timer_.end();
+
         timer_.begin(render::GpuPass::Water);
         draw_water(*world, camera, aspect, state, time_s);
         timer_.end();
@@ -345,7 +357,8 @@ void SceneRenderer::render_shadows(World& world, const render::Camera& camera, f
         timer_.begin(render::GpuPass::ShadowVeg);
         world.vegetation.draw_casters(light, camera.position,
                                       state.veg_draw_distance,
-                                      i >= kVegShadowCoarseCascade ? 1 : 0);
+                                      kVegShadowLodBias[static_cast<std::size_t>(i)],
+                                      i < kUnderstoryShadowCascades);
         timer_.end();
     }
     glDisable(GL_POLYGON_OFFSET_FILL);
