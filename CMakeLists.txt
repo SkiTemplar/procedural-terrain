@@ -24,6 +24,7 @@ add_library(terrain_gen STATIC
         src/terrain/erosion.cpp
         src/terrain/hydrology.cpp
         src/terrain/riverscape.cpp
+        src/terrain/torrent_section.cpp
         src/terrain/river_mouth.cpp
         src/terrain/coast.cpp
         src/terrain/biome.cpp
@@ -162,6 +163,8 @@ add_executable(terrain_tests
         tests/foredune_tests.cpp
         tests/model_loader_tests.cpp
         tests/world_recipe_tests.cpp
+        tests/world_audit.cpp
+        tests/world_audit_tests.cpp
         tests/fauna_tests.cpp
         tests/valley_fog_tests.cpp
         tests/worlds/canyon_tests.cpp

@@ -3,6 +3,7 @@
 #include "terrain/hydraulic_geometry.h"
 #include "terrain/river_mouth.h"
 #include "terrain/riverscape.h"
+#include "terrain/torrent_section.h"
 #include "terrain/world_recipe.h"
 
 #include <glm/common.hpp>
@@ -1333,6 +1334,13 @@ Hydrology compute_hydrology(Heightfield& hf, const TerrainConfig& cfg,
                 std::clamp(out.water_level[i], hf.data()[i] + min_sheet, upper),
                 cfg.sea_level);
         }
+    }
+
+    // Sección de los torrentes, con la lámina ya asentada: a lo ancho del
+    // cauce mandan la cota y el lecho del eje, no los discos del tallado.
+    if (!graded) {
+        shape_torrent_sections(hf, out, order, downstream,
+                               {threshold, trunk_flow, cfg.sea_level, channel_w, bed0});
     }
 
     // Nivel de base en la costa (river_mouth): una lámina que llega colgada
