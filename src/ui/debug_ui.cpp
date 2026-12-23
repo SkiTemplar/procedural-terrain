@@ -69,6 +69,10 @@ void DebugUi::draw(DebugState& state, render::Camera& camera,
         ImGui::Checkbox("wireframe", &state.wireframe);
     }
 
+    if (ImGui::CollapsingHeader("Acabado", ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::Checkbox("HDR y resplandor", &state.finish.bloom);
+    }
+
     if (ImGui::CollapsingHeader("Generacion", ImGuiTreeNodeFlags_DefaultOpen)) {
         auto& cfg = state.pending_config;
         int seed = static_cast<int>(cfg.seed);

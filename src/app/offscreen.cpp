@@ -26,7 +26,9 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace app {
@@ -136,6 +138,28 @@ terrain::TerrainData obtain_world(const terrain::TerrainConfig& cfg, const std::
     return data;
 }
 
+// Acabado de --finish: nombres separados por comas; "nada" los apaga todos.
+render::FinishSettings parse_finish(const std::string& list) {
+    render::FinishSettings f;
+    const std::array<std::pair<const char*, bool*>, 1> names{{{"hdr", &f.bloom}}};
+    for (const auto& [name, flag] : names) {
+        *flag = false;
+    }
+    if (list == "nada") {
+        return f;
+    }
+    std::istringstream in(list);
+    for (std::string item; std::getline(in, item, ',');) {
+        const auto it = std::find_if(names.begin(), names.end(),
+                                     [&](const auto& n) { return item == n.first; });
+        if (it == names.end()) {
+            throw std::invalid_argument("acabado desconocido: " + item);
+        }
+        *it->second = true;
+    }
+    return f;
+}
+
 // Todo lo que vive mientras dura el modo: contexto, mundo y renderizador.
 struct Session {
     core::Window window;
@@ -163,6 +187,9 @@ struct Session {
         state.sun_altitude_deg = terrain::recipe_for(cfg.world).sun_altitude_deg;
         if (args.veg_distance_m > 0.0f) {
             state.veg_draw_distance = args.veg_distance_m;
+        }
+        if (!args.finish.empty()) {
+            state.finish = parse_finish(args.finish);
         }
         renderer = std::make_unique<SceneRenderer>();
         target = std::make_unique<OffscreenTarget>(args.width, args.height, args.samples);
@@ -376,6 +403,8 @@ void parse_option(OffscreenArgs& a, const std::string& key, const std::string& v
         a.ffmpeg = v;
     } else if (key == "--cache") {
         a.cache = v;
+    } else if (key == "--finish") {
+        a.finish = v;
     } else if (key == "--veg-distance") {
         a.veg_distance_m = static_cast<float>(parse_int(v, "--veg-distance"));
     } else if (key == "--preset") {

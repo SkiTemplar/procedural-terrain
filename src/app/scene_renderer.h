@@ -2,6 +2,7 @@
 
 #include "render/gpu_pass_timer.h"
 #include "render/occlusion.h"
+#include "render/post_process.h"
 #include "render/shader.h"
 #include "render/shadow_map.h"
 
@@ -62,6 +63,7 @@ public:
 private:
     render::GpuPassTimer timer_;
     render::OcclusionCuller occlusion_;
+    render::PostProcess post_;
     TerrainStats terrain_stats_;
     render::Shader terrain_shader_;
     render::Shader depth_terrain_shader_;
@@ -81,6 +83,8 @@ private:
     render::ShadowMap shadow_map_;
     render::ShadowCascades cascades_{};
 
+    void draw_scene(World* world, const render::Camera& camera, float aspect,
+                    ui::DebugState& state, float time_s, int max_rebuilds);
     void render_shadows(World& world, const render::Camera& camera, float aspect,
                         const ui::DebugState& state, float time_s);
     glm::mat4 receiver_slice(const render::Camera& camera, float aspect, int cascade) const;

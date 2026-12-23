@@ -109,6 +109,7 @@ void set_sky_uniforms(const render::Shader& shader, const terrain::SkyParams& sk
     shader.set_vec3("u_sun_rgb", to_vec3(sky.sun_rgb));
     shader.set_vec3("u_horizon_ground", to_vec3(sky.horizon_ground_rgb));
     shader.set_vec3("u_open_sea", to_vec3(sky.open_sea));
+    shader.set_int("u_hdr_output", state.finish.any() ? 1 : 0);
 }
 
 void set_common_uniforms(const render::Shader& shader, const render::Camera& camera,
@@ -163,6 +164,19 @@ SceneRenderer::~SceneRenderer() {
 void SceneRenderer::draw(World* world, const render::Camera& camera, float aspect,
                          ui::DebugState& state, float time_s, int max_rebuilds) {
     timer_.begin_frame();
+    if (!state.finish.any()) {
+        draw_scene(world, camera, aspect, state, time_s, max_rebuilds);
+        return;
+    }
+    post_.begin_scene();
+    draw_scene(world, camera, aspect, state, time_s, max_rebuilds);
+    timer_.begin(render::GpuPass::Finish);
+    post_.finish(state.finish);
+    timer_.end();
+}
+
+void SceneRenderer::draw_scene(World* world, const render::Camera& camera, float aspect,
+                               ui::DebugState& state, float time_s, int max_rebuilds) {
     terrain_stats_ = {};
     const float airless = airless_of(world);
     const terrain::SkyParams sky = sky_of(world);

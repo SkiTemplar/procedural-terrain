@@ -1,5 +1,6 @@
 #pragma once
 
+#include "render/post_shaders.h"
 #include "render/terrain_shaders.h"
 
 #include <array>
@@ -21,6 +22,10 @@ inline constexpr std::array kTerrainShaderPrograms{
     TerrainShaderProgram{"cesped", kGrassVert, kGrassFrag},
     TerrainShaderProgram{"agua", kWaterVert, kWaterFrag},
     TerrainShaderProgram{"cielo", kSkyVert, kSkyFrag},
+    TerrainShaderProgram{"acabado_resolver", kPostVert, kResolveFrag},
+    TerrainShaderProgram{"acabado_reducir", kPostVert, kBloomDownFrag},
+    TerrainShaderProgram{"acabado_ampliar", kPostVert, kBloomUpFrag},
+    TerrainShaderProgram{"acabado_final", kPostVert, kFinalFrag},
 };
 
 } // namespace render

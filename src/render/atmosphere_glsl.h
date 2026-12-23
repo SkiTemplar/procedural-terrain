@@ -1,5 +1,7 @@
 #pragma once
 
+#include "render/tonemap_glsl.h"
+
 // Trozo GLSL compartido: atmósfera física (dispersión simple Rayleigh + Mie +
 // bruma de valle) y tonemap común. Se inserta por concatenación de literales
 // tras las declaraciones de cada fragment shader (terreno/vegetación, hierba,
@@ -180,33 +182,25 @@ float fog_amount(vec3 cam_pos, vec3 frag_pos) {
     return 1.0 - dot(exp(-optical_depth(col)), vec3(1.0 / 3.0));
 }
 
-// Tonemapping ACES (Narkowicz): rolloff fílmico del rango alto → contraste y
-// color sin quemar.
-vec3 aces(vec3 x) {
-    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14),
-                 0.0, 1.0);
-}
-
-// Exposición + ACES comunes a todos los pases: la radiancia de cualquier
-// material y la del cielo pasan por la misma curva.
-// Gradación final de estilo juego: algo más de saturación y una curva S
-// suave sobre la salida de ACES (que desatura los medios tonos).
-const float kGradeSaturation = 1.10;
-const float kGradeContrast = 0.22;
-
-vec3 grade(vec3 c) {
-    float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    c = max(mix(vec3(luma), c, kGradeSaturation), vec3(0.0));
-    c = clamp(c, 0.0, 1.0);
-    return mix(c, c * c * (3.0 - 2.0 * c), kGradeContrast);
-}
-
+)glsl" PT_GLSL_TONEMAP R"glsl(
 // Sin atmósfera la cámara expone para el regolito soleado: no hay cielo que
 // sume luz y, con el sol bajo, el llano recibe solo sin(altura) del sol
 // (exposición de las fotos del Apolo, no la de un paisaje terrestre).
 const float kAirlessExposure = 2.2;
 
+// 1 = la escena se dibuja en HDR y la curva la aplica el último pase del
+// acabado (render/post_process.h): el material entrega radiancia ya expuesta.
+uniform int u_hdr_output = 0;
+// Tope de la radiancia expuesta: el disco solar (E/Ω) no cabe en un half float.
+const float kHdrMax = 64.0;
+
+// Exposición + ACES comunes a todos los pases: la radiancia de cualquier
+// material y la del cielo pasan por la misma curva.
 vec3 tonemap(vec3 radiance) {
-    return grade(aces(radiance * kExposure * mix(1.0, kAirlessExposure, u_airless)));
+    vec3 exposed = radiance * kExposure * mix(1.0, kAirlessExposure, u_airless);
+    if (u_hdr_output != 0) {
+        return clamp(exposed, vec3(0.0), vec3(kHdrMax));
+    }
+    return grade(aces(exposed));
 }
 )glsl"

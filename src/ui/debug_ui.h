@@ -1,5 +1,6 @@
 #pragma once
 
+#include "render/finish_settings.h"
 #include "terrain/terrain_config.h"
 
 #include <glm/glm.hpp>
@@ -31,6 +32,7 @@ struct DebugState {
     float detail_texture_intensity = 0.75f;
     bool smooth_shading = true;  // estilo cartoon: color por vértice y luz en bandas
     bool csm_shadows = true; // sombras del sol en tiempo real (cascadas)
+    render::FinishSettings finish; // acabado de imagen
 
     terrain::TerrainConfig pending_config; // lo que editan los sliders
     bool regenerate_requested = false;     // botón "Regenerar"

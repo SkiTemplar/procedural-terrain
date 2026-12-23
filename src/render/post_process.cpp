@@ -1,0 +1,195 @@
+#include "render/post_process.h"
+
+#include "render/post_shaders.h"
+
+#include <algorithm>
+#include <stdexcept>
+#include <string>
+
+namespace render {
+
+namespace {
+
+constexpr int kBloomLevels = 6;
+constexpr int kBloomMinSize = 8;
+// Radiancia expuesta desde la que algo resplandece y anchura de la rodilla. El
+// blanco difuso al sol ronda 1.1: hojas y arena quedan fuera; sol, brillos del
+// agua y nieve de cara al sol, dentro.
+constexpr float kBloomThreshold = 1.25f;
+constexpr float kBloomKnee = 0.35f;
+constexpr float kBloomStrength = 0.14f;
+// Peso de cada nivel sobre el siguiente más fino al ampliar.
+constexpr float kBloomSpread = 0.85f;
+
+void bind_texture(GLuint unit, GLenum target, GLuint texture) {
+    glActiveTexture(GL_TEXTURE0 + unit);
+    glBindTexture(target, texture);
+    glActiveTexture(GL_TEXTURE0);
+}
+
+void require_complete(const char* what) {
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        throw std::runtime_error(std::string("framebuffer del acabado incompleto: ") + what);
+    }
+}
+
+} // namespace
+
+PostProcess::PostProcess()
+    : resolve_(kPostVert, kResolveFrag),
+      bloom_down_(kPostVert, kBloomDownFrag),
+      bloom_up_(kPostVert, kBloomUpFrag),
+      final_(kPostVert, kFinalFrag) {
+    glGenVertexArrays(1, &vao_);
+}
+
+PostProcess::~PostProcess() {
+    release();
+    glDeleteVertexArrays(1, &vao_);
+}
+
+PostProcess::Target PostProcess::make_target(int width, int height, GLenum format) {
+    Target t;
+    t.width = std::max(width, 1);
+    t.height = std::max(height, 1);
+    glGenTextures(1, &t.texture);
+    glBindTexture(GL_TEXTURE_2D, t.texture);
+    glTexStorage2D(GL_TEXTURE_2D, 1, format, t.width, t.height);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glGenFramebuffers(1, &t.fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t.texture, 0);
+    require_complete("destino intermedio");
+    return t;
+}
+
+void PostProcess::release(Target& target) {
+    glDeleteFramebuffers(1, &target.fbo);
+    glDeleteTextures(1, &target.texture);
+    target = {};
+}
+
+void PostProcess::release() {
+    glDeleteFramebuffers(1, &scene_fbo_);
+    glDeleteTextures(1, &scene_color_);
+    glDeleteTextures(1, &scene_depth_);
+    scene_fbo_ = scene_color_ = scene_depth_ = 0;
+    release(hdr_);
+    for (Target& t : bloom_) {
+        release(t);
+    }
+    bloom_.clear();
+}
+
+void PostProcess::resize(int width, int height, int samples) {
+    if (width == width_ && height == height_ && samples == samples_) {
+        return;
+    }
+    release();
+    width_ = width;
+    height_ = height;
+    samples_ = samples;
+
+    const auto attach = [&](GLuint& texture, GLenum format, GLenum attachment) {
+        glGenTextures(1, &texture);
+        glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, texture);
+        glTexStorage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, samples, format, width, height,
+                                  GL_TRUE);
+        glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, 0);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, attachment, GL_TEXTURE_2D_MULTISAMPLE, texture, 0);
+    };
+    glGenFramebuffers(1, &scene_fbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, scene_fbo_);
+    attach(scene_color_, GL_RGBA16F, GL_COLOR_ATTACHMENT0);
+    attach(scene_depth_, GL_DEPTH_COMPONENT24, GL_DEPTH_ATTACHMENT);
+    require_complete("escena HDR");
+
+    hdr_ = make_target(width, height, GL_RGBA16F);
+    int w = width / 2;
+    int h = height / 2;
+    for (int i = 0; i < kBloomLevels && std::min(w, h) >= kBloomMinSize; ++i) {
+        bloom_.push_back(make_target(w, h, GL_R11F_G11F_B10F));
+        w /= 2;
+        h /= 2;
+    }
+}
+
+void PostProcess::begin_scene() {
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &output_fbo_);
+    glGetIntegerv(GL_VIEWPORT, output_viewport_);
+    GLint samples = 0;
+    glGetIntegerv(GL_SAMPLES, &samples);
+    // Ventana minimizada: tamaño nulo.
+    resize(std::max(output_viewport_[2], 1), std::max(output_viewport_[3], 1),
+           std::max(samples, 1));
+    glBindFramebuffer(GL_FRAMEBUFFER, scene_fbo_);
+    glViewport(0, 0, width_, height_);
+}
+
+void PostProcess::draw_to(const Target& target) const {
+    glBindFramebuffer(GL_FRAMEBUFFER, target.fbo);
+    glViewport(0, 0, target.width, target.height);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+}
+
+// Deja en bloom_[0] el resplandor acumulado de todos los niveles.
+void PostProcess::render_bloom() const {
+    bloom_down_.use();
+    bloom_down_.set_vec2("u_threshold", {kBloomThreshold, kBloomKnee});
+    const Target* src = &hdr_;
+    for (const Target& dst : bloom_) {
+        bloom_down_.set_int("u_first", src == &hdr_ ? 1 : 0);
+        bloom_down_.set_vec2("u_texel", {1.0f / static_cast<float>(src->width),
+                                         1.0f / static_cast<float>(src->height)});
+        bind_texture(0, GL_TEXTURE_2D, src->texture);
+        draw_to(dst);
+        src = &dst;
+    }
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE);
+    bloom_up_.use();
+    bloom_up_.set_float("u_weight", kBloomSpread);
+    for (std::size_t i = bloom_.size(); i-- > 1;) {
+        bloom_up_.set_vec2("u_texel", {1.0f / static_cast<float>(bloom_[i].width),
+                                       1.0f / static_cast<float>(bloom_[i].height)});
+        bind_texture(0, GL_TEXTURE_2D, bloom_[i].texture);
+        draw_to(bloom_[i - 1]);
+    }
+    glDisable(GL_BLEND);
+}
+
+void PostProcess::finish(const FinishSettings& settings) {
+    glDisable(GL_DEPTH_TEST);
+    glBindVertexArray(vao_);
+
+    resolve_.use();
+    resolve_.set_int("u_samples", samples_);
+    bind_texture(0, GL_TEXTURE_2D_MULTISAMPLE, scene_color_);
+    draw_to(hdr_);
+
+    const bool bloom = settings.bloom && !bloom_.empty();
+    if (bloom) {
+        render_bloom();
+    }
+
+    final_.use();
+    final_.set_float("u_bloom_strength", bloom ? kBloomStrength : 0.0f);
+    bind_texture(0, GL_TEXTURE_2D, hdr_.texture);
+    bind_texture(1, GL_TEXTURE_2D, bloom ? bloom_.front().texture : 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(output_fbo_));
+    glViewport(output_viewport_[0], output_viewport_[1], output_viewport_[2],
+               output_viewport_[3]);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+
+    bind_texture(1, GL_TEXTURE_2D, 0);
+    bind_texture(0, GL_TEXTURE_2D_MULTISAMPLE, 0);
+    bind_texture(0, GL_TEXTURE_2D, 0);
+    glBindVertexArray(0);
+    glEnable(GL_DEPTH_TEST);
+}
+
+} // namespace render

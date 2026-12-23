@@ -87,6 +87,7 @@ add_executable(ProceduralTerrain
         src/render/terrain_textures.cpp
         src/render/shadow_cascades.cpp
         src/render/shadow_map.cpp
+        src/render/post_process.cpp
         src/terrain/mesher.cpp
         src/terrain/palette.cpp
         src/terrain/regolith_palette.cpp
