@@ -167,3 +167,27 @@ TEST(HierbaSeca, ElDesiertoDaPajaYLosBiomasHumedosNoCambian) {
         EXPECT_GT(blade.g, blade.b);
     }
 }
+
+// Un torrente de pared no guarda limo: su lecho lleva el color de la roca de
+// al lado. El de un río tendido sigue siendo de grava y limo.
+TEST(LechoDeGarganta, LaParedMojadaEsRocaYElCauceTendidoNo) {
+    const auto base_of = [](Material m, float tan_slope) {
+        auto data = two_materials(terrain::WorldKind::Fjord, 0.0f, m, m);
+        for (int z = 0; z < kRes; ++z) {
+            for (int x = 0; x < kRes; ++x) {
+                data.height.at(x, z) = 200.0f + tan_slope * data.height.world_x(x);
+            }
+        }
+        const terrain::Palette palette(data);
+        const glm::vec3 n = glm::normalize(glm::vec3{-tan_slope, 1.0f, 0.0f});
+        return palette.layers(m, 0.0f, 0.3f, n, {0.0f, 200.0f, 0.0f}, 0.0f, 0.0f, 7u, kFacetM)
+            .base;
+    };
+    const auto green = [](const glm::vec3& c) { return c.g - 0.5f * (c.r + c.b); };
+    for (const Material bed : {Material::LakeBed, Material::RiverBed}) {
+        // Queda el salto de valor entre caras, que es mayor en la roca.
+        EXPECT_LT(glm::length(base_of(bed, 2.5f) - base_of(Material::Rock, 2.5f)), 0.045f);
+        EXPECT_GT(glm::length(base_of(bed, 0.1f) - base_of(Material::Rock, 0.1f)), 0.05f);
+    }
+    EXPECT_LT(green(base_of(Material::LakeBed, 2.5f)), 0.02f);
+}

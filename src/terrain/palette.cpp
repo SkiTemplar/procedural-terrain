@@ -21,6 +21,10 @@ constexpr float kRockLowFrac = 0.25f;   // la roca arranca al 25% de la línea d
 constexpr float kSnowWhiteFrac = 0.70f; // blanco puro al 70% del snow_line→cumbre
 constexpr float kSeaDepthRange = 25.0f;   // m de calado que saturan el oscurecido marino
 constexpr float kFreshDepthRange = 10.0f; // m de calado para lechos de lago/río
+constexpr float kFreshDepthShade = 0.55f; // valor que pierde el lecho a ese calado
+// tanβ (~31-48°) entre los que el lecho deja de retener sedimento.
+constexpr float kBedRockTanLo = 0.60f;
+constexpr float kBedRockTanHi = 1.10f;
 constexpr float kShoreRockBand = 8.0f;    // m sobre el mar: roca lamida, gris fregado
 constexpr float kSnowTintKeep = 0.35f;    // fracción del moteado que conserva la nieve
 constexpr glm::vec3 kScreeFresh{0.66f, 0.64f, 0.60f}; // fractura fresca de canchal
@@ -196,6 +200,10 @@ glm::vec3 snow_aspect_tint(float sunny) {
 bool retains_snow(Material m) {
     return m == Material::Grass || m == Material::Forest || m == Material::Rock
         || m == Material::Gravel;
+}
+
+bool is_fresh_bed(Material m) {
+    return m == Material::LakeBed || m == Material::RiverBed;
 }
 
 } // namespace
@@ -590,12 +598,7 @@ glm::vec3 Palette::ground(Material m, float forest_density, float climate,
             const float young = bare_soil_fraction(look, 0.0f, surface_age_at(cx, cz), 0.0f);
             c = glm::mix(kAlluvialMud, rock_base(y, climate, cx, cz) * kBareSoilShade, young);
         }
-        const float wl = water_level_near(wx, wz);
-        if (!std::isnan(wl)) {
-            const float depth_k =
-                glm::clamp((wl - y) / kFreshDepthRange, 0.0f, 1.0f);
-            c = glm::mix(c, c * 0.45f, depth_k);
-        }
+        c *= fresh_depth_shade(y, wx, wz);
     } else {
         c = material_color(m);
     }
@@ -855,6 +858,35 @@ glm::vec3 Palette::snow_wall(const FaceCtx& f) const {
     return rock_weathering(rock(f.y, 0.3f, f.cx, f.cz, f.cx, f.cz) * 0.85f, f);
 }
 
+float Palette::fresh_depth_shade(float y, float wx, float wz) const {
+    const float wl = water_level_near(wx, wz);
+    return std::isnan(wl)
+               ? 1.0f
+               : 1.0f - kFreshDepthShade * glm::clamp((wl - y) / kFreshDepthRange, 0.0f, 1.0f);
+}
+
+// El limo y la grava no se sostienen en la pared por la que baja un torrente:
+// ahí el cauce es la roca del macizo. En la llanura aluvial la orilla de corte
+// es de limo cohesivo y sigue siéndolo.
+float Palette::bed_rock_cover(Material m, const FaceCtx& f) const {
+    if (alluvial_ || !is_fresh_bed(m)) {
+        return 0.0f;
+    }
+    return glm::smoothstep(kBedRockTanLo, kBedRockTanHi, f.relief.tan_slope);
+}
+
+glm::vec3 Palette::bed_face(glm::vec3 c, Material m, const FaceCtx& f) const {
+    const float k = bed_rock_cover(m, f);
+    if (k <= 0.0f) {
+        return c;
+    }
+    // rock_face con el material del lecho: la misma roca de la pared de al
+    // lado, sin el césped de hombro que mountain_rock pone en las vaguadas.
+    const glm::vec3 wall = rock_face(rock(f.y, 0.3f, f.cx, f.cz, f.cx, f.cz), m, f)
+                         * fresh_depth_shade(f.y, f.cx, f.cz);
+    return glm::mix(c, wall, k);
+}
+
 glm::vec3 Palette::snow_face(glm::vec3 c, const FaceCtx& f) const {
     return glm::mix(c * snow_aspect_tint(f.sunny), snow_wall(f), pick(snow_bare(f), f, 0x29u));
 }
@@ -874,7 +906,7 @@ Palette::FaceCtx Palette::face_ctx(Material m, glm::vec3 n, float y, float cx, f
     f.cz = cz;
     f.id = id;
     f.mountain = y - sea_level_ > kReliefMinFrac * tree_line_ || f.slope > 0.25f;
-    if (f.mountain || m == Material::Snow) {
+    if (f.mountain || m == Material::Snow || is_fresh_bed(m)) {
         f.relief = relief_at(cx, cz, facet_m);
     }
     return f;
@@ -893,6 +925,8 @@ glm::vec3 Palette::face(glm::vec3 base, Material m, glm::vec3 n, float y, float 
         c = rock_face(c, m, f);
     } else if (m == Material::Snow) {
         c = snow_face(c, f);
+    } else if (is_fresh_bed(m)) {
+        c = bed_face(c, m, f);
     }
     if (f.mountain && retains_snow(m)) {
         c = glm::mix(c, snow(f.y) * snow_aspect_tint(f.sunny), pick(snow_cover(f), f, 0x17u));
@@ -942,7 +976,7 @@ float Palette::strata_share(Material m, float forest_density, const FaceCtx& f) 
         return 1.0f - kScreeFreshMix;
     }
     if (m != Material::Grass && m != Material::Forest) {
-        return 0.0f;
+        return bed_rock_cover(m, f);
     }
     GroundLook look = ground_look_at(*data_, f.cx, f.cz);
     look.succession_yr *= herb_succession_frac_;
@@ -977,6 +1011,8 @@ Palette::Layers Palette::layers(Material m, float forest_density, float climate,
         out.base = grass_face(out.base, under, f);
     } else if (under == Material::Rock || under == Material::Gravel) {
         out.base = rock_face(out.base, under, f);
+    } else if (is_fresh_bed(under)) {
+        out.base = bed_face(out.base, under, f);
     }
     out.base = glm::clamp(face_variation(out.base, under, cx, cz, id), glm::vec3{0.0f},
                           glm::vec3{1.0f});
