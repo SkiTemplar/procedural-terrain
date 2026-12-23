@@ -162,7 +162,7 @@ void PostProcess::render_bloom() const {
     glDisable(GL_BLEND);
 }
 
-void PostProcess::finish(const FinishSettings& settings) {
+void PostProcess::finish(const FinishSettings& settings, const ColorGrade& world_grade) {
     glDisable(GL_DEPTH_TEST);
     glBindVertexArray(vao_);
 
@@ -178,6 +178,12 @@ void PostProcess::finish(const FinishSettings& settings) {
 
     final_.use();
     final_.set_float("u_bloom_strength", bloom ? kBloomStrength : 0.0f);
+    const ColorGrade grade = settings.grade ? world_grade : ColorGrade{};
+    final_.set_float("u_exposure", grade.exposure);
+    final_.set_float("u_grade_saturation", grade.saturation);
+    final_.set_float("u_grade_contrast", grade.contrast);
+    final_.set_vec3("u_grade_shadow_tint", grade.shadow_tint);
+    final_.set_vec3("u_grade_highlight_tint", grade.highlight_tint);
     bind_texture(0, GL_TEXTURE_2D, hdr_.texture);
     bind_texture(1, GL_TEXTURE_2D, bloom ? bloom_.front().texture : 0);
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(output_fbo_));

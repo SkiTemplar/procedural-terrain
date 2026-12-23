@@ -171,7 +171,8 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
     post_.begin_scene();
     draw_scene(world, camera, aspect, state, time_s, max_rebuilds);
     timer_.begin(render::GpuPass::Finish);
-    post_.finish(state.finish);
+    post_.finish(state.finish, world ? render::grade_for(world->data.config.world)
+                                     : render::ColorGrade{});
     timer_.end();
 }
 

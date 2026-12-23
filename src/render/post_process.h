@@ -1,5 +1,6 @@
 #pragma once
 
+#include "render/color_grade.h"
 #include "render/finish_settings.h"
 #include "render/shader.h"
 
@@ -23,7 +24,8 @@ public:
 
     // Toma tamaño y número de muestras del framebuffer ligado y liga el HDR.
     void begin_scene();
-    void finish(const FinishSettings& settings);
+    // `grade`: la del mundo; solo se usa con su interruptor encendido.
+    void finish(const FinishSettings& settings, const ColorGrade& grade);
 
 private:
     struct Target {

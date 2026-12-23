@@ -141,7 +141,8 @@ terrain::TerrainData obtain_world(const terrain::TerrainConfig& cfg, const std::
 // Acabado de --finish: nombres separados por comas; "nada" los apaga todos.
 render::FinishSettings parse_finish(const std::string& list) {
     render::FinishSettings f;
-    const std::array<std::pair<const char*, bool*>, 1> names{{{"hdr", &f.bloom}}};
+    const std::array<std::pair<const char*, bool*>, 2> names{
+        {{"hdr", &f.bloom}, {"color", &f.grade}}};
     for (const auto& [name, flag] : names) {
         *flag = false;
     }

@@ -71,6 +71,7 @@ void DebugUi::draw(DebugState& state, render::Camera& camera,
 
     if (ImGui::CollapsingHeader("Acabado", ImGuiTreeNodeFlags_DefaultOpen)) {
         ImGui::Checkbox("HDR y resplandor", &state.finish.bloom);
+        ImGui::Checkbox("Color por mundo", &state.finish.grade);
     }
 
     if (ImGui::CollapsingHeader("Generacion", ImGuiTreeNodeFlags_DefaultOpen)) {

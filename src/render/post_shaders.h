@@ -107,6 +107,7 @@ in vec2 v_uv;
 layout(binding = 0) uniform sampler2D u_scene;
 layout(binding = 1) uniform sampler2D u_bloom;
 uniform float u_bloom_strength;
+uniform float u_exposure;
 out vec4 frag_color;
 )glsl" PT_GLSL_TONEMAP R"glsl(
 void main() {
@@ -115,7 +116,7 @@ void main() {
         c += texture(u_bloom, v_uv).rgb * u_bloom_strength;
     }
     float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    frag_color = vec4(grade(aces(c)) + (dither - 0.5) / 255.0, 1.0);
+    frag_color = vec4(grade(aces(c * u_exposure)) + (dither - 0.5) / 255.0, 1.0);
 }
 )glsl";
 
