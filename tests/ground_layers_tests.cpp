@@ -5,6 +5,7 @@
 
 #include "terrain/palette.h"
 #include "terrain/strata.h"
+#include "veg/snow_mask.h"
 
 #include <gtest/gtest.h>
 
@@ -112,4 +113,116 @@ TEST(CapasDelSuelo, ElColorPorProfundidadEsElDeLaCapaQueAflora) {
     // La tabla que lee el shader y el color por cota salen de la misma función.
     EXPECT_EQ(terrain::strata_color(strata, 450.0f, 0.0f, 0.0f, kSizeM),
               terrain::strata_color_at_depth(strata, 50.0f));
+}
+
+// La nieve que ve la siembra es la que se pinta: si las dos reglas se separan,
+// vuelve a crecer césped sobre un nevero.
+TEST(NieveYVegetacion, LaConsultaDaLaMismaNieveQueSePinta) {
+    for (const float height : {300.0f, 700.0f, 760.0f, 820.0f, 1100.0f}) {
+        const auto data =
+            two_materials(terrain::WorldKind::MountainRange, height, Material::Snow, Material::Grass);
+        const terrain::Palette palette(data);
+        const auto line = across(data);
+        const terrain::DetailSampler sampler(data);
+        for (std::size_t i = 0; i < line.size(); ++i) {
+            const float x = -40.0f + static_cast<float>(i);
+            const Material m = sampler.material_near(x, 0.0f);
+            EXPECT_EQ(line[i].snow,
+                      palette.snow_on(m, {0.0f, 1.0f, 0.0f}, height, x, 0.0f, kFacetM));
+        }
+    }
+}
+
+TEST(NieveYVegetacion, LaPraderaNevadaNoLlevaHierbaYLaVerdeNoCambia) {
+    const auto share_at = [](float height) {
+        const auto data =
+            two_materials(terrain::WorldKind::MountainRange, height, Material::Grass, Material::Grass);
+        const terrain::DetailSampler sampler(data);
+        return veg::herb_snow_share(veg::SnowMask(data, sampler).at(3.0f, 5.0f));
+    };
+    EXPECT_EQ(share_at(1300.0f), 0.0f);
+    EXPECT_EQ(share_at(200.0f), 1.0f);
+}
+
+TEST(NieveYVegetacion, SoloLaConiferaAdultaAsomaJuntoAlContacto) {
+    constexpr float kContact = 0.5f;
+    EXPECT_EQ(veg::herb_snow_share(kContact), 0.0f);
+    EXPECT_EQ(veg::tree_snow_share(kContact, false, 0.9f), 0.0f);
+    EXPECT_EQ(veg::tree_snow_share(kContact, true, 0.1f), 0.0f);
+    EXPECT_GT(veg::tree_snow_share(kContact, true, 0.9f), 0.3f);
+    EXPECT_EQ(veg::tree_snow_share(0.9f, true, 0.9f), 0.0f);
+}
+
+TEST(HierbaSeca, ElDesiertoDaPajaYLosBiomasHumedosNoCambian) {
+    using terrain::Biome;
+    for (const Biome b : {Biome::TemperateForest, Biome::Boreal, Biome::Tundra, Biome::Rainforest,
+                          Biome::Wetland}) {
+        EXPECT_EQ(terrain::dry_herb(terrain::ground_look(b), 0.9f).weight, 0.0f);
+    }
+    for (const Biome b : {Biome::Desert, Biome::Steppe, Biome::Woodland}) {
+        const terrain::DryHerb dry = terrain::dry_herb(terrain::ground_look(b), 0.6f);
+        const glm::vec3 blade = dry.tint * terrain::kAtlanticGrass;
+        EXPECT_GT(dry.weight, 0.95f);
+        EXPECT_GT(blade.r, blade.g); // paja: el rojo pasa al verde
+        EXPECT_GT(blade.g, blade.b);
+    }
+}
+
+// Un torrente de pared no guarda limo: su lecho lleva el color de la roca de
+// al lado. El de un río tendido sigue siendo de grava y limo.
+TEST(LechoDeGarganta, LaParedMojadaEsRocaYElCauceTendidoNo) {
+    const auto base_of = [](Material m, float tan_slope) {
+        auto data = two_materials(terrain::WorldKind::Fjord, 0.0f, m, m);
+        for (int z = 0; z < kRes; ++z) {
+            for (int x = 0; x < kRes; ++x) {
+                data.height.at(x, z) = 200.0f + tan_slope * data.height.world_x(x);
+            }
+        }
+        const terrain::Palette palette(data);
+        const glm::vec3 n = glm::normalize(glm::vec3{-tan_slope, 1.0f, 0.0f});
+        return palette.layers(m, 0.0f, 0.3f, n, {0.0f, 200.0f, 0.0f}, 0.0f, 0.0f, 7u, kFacetM)
+            .base;
+    };
+    const auto green = [](const glm::vec3& c) { return c.g - 0.5f * (c.r + c.b); };
+    for (const Material bed : {Material::LakeBed, Material::RiverBed}) {
+        // Queda el salto de valor entre caras, que es mayor en la roca.
+        EXPECT_LT(glm::length(base_of(bed, 2.5f) - base_of(Material::Rock, 2.5f)), 0.045f);
+        EXPECT_GT(glm::length(base_of(bed, 0.1f) - base_of(Material::Rock, 0.1f)), 0.05f);
+    }
+    EXPECT_LT(green(base_of(Material::LakeBed, 2.5f)), 0.02f);
+}
+
+// El descarte por teselas es solo una optimización: en una ladera que cruza la
+// línea de nieve da lo mismo que preguntar a la paleta en cada punto.
+TEST(NieveYVegetacion, ElDescartePorTeselasNoPierdeNieve) {
+    constexpr int kWide = 513; // 16 teselas de lado
+    constexpr float kWideM = 2048.0f;
+    terrain::TerrainData data;
+    data.config.world = terrain::WorldKind::MountainRange;
+    data.config.size_m = kWideM;
+    data.config.sea_level = 0.0f;
+    data.snow_line_m = 1000.0f;
+    data.max_height_m = 1600.0f;
+    data.height = terrain::Heightfield(kWide, kWideM);
+    data.material.assign(static_cast<std::size_t>(kWide) * kWide, Material::Grass);
+    for (int z = 0; z < kWide; ++z) {
+        for (int x = 0; x < kWide; ++x) {
+            data.height.at(x, z) = 750.0f + 0.7f * data.height.world_x(x);
+        }
+    }
+    // Un nevero aislado de la ecología, muy por debajo del resto.
+    data.material[static_cast<std::size_t>(kWide / 2) * kWide + 40] = Material::Snow;
+    const terrain::DetailSampler sampler(data);
+    const veg::SnowMask mask(data, sampler);
+    int snowy = 0;
+    int bare = 0;
+    for (float z = -60.0f; z <= 60.0f; z += 5.0f) {
+        for (float x = -1000.0f; x <= 1000.0f; x += 5.0f) {
+            const float snow = mask.at(x, z);
+            EXPECT_EQ(snow, mask.painted(x, z)) << x << ", " << z;
+            (snow > 0.0f ? snowy : bare) += 1;
+        }
+    }
+    EXPECT_GT(snowy, 1000);
+    EXPECT_GT(bare, 1000);
 }

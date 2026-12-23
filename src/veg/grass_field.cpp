@@ -16,6 +16,8 @@ namespace {
 // dibujan a altura ~0 y reconstruir el campo al moverse no produce "pop".
 constexpr float kRadius = 108.0f;      // m: alcance de generación
 constexpr float kRebuildMove = 24.0f;  // m: reconstruir al desplazarse esto
+// Fracción del anillo de agua con la que toda la hierba de ribera sigue verde.
+constexpr float kRiparianGreenRing = 0.4f;
 constexpr int kPerCell = 16;           // candidatos a card por celda (~2.4 m)
 
 // Matas agrupadas (iter. 5 del bucle de arte): con densidad uniforme el
@@ -36,7 +38,8 @@ float hash01(std::uint32_t x, std::uint32_t z, std::uint32_t salt) {
 
 GrassField::GrassField(const terrain::TerrainData& data,
                        const terrain::DetailSampler& sampler)
-    : data_(&data), sampler_(&sampler), lithosol_(data), model_(make_grass()) {}
+    : data_(&data), sampler_(&sampler), lithosol_(data), snow_(data, sampler),
+      model_(make_grass()) {}
 
 void GrassField::update(const glm::vec3& camera_pos) {
     const glm::vec2 c{camera_pos.x, camera_pos.z};
@@ -65,7 +68,10 @@ void GrassField::rebuild(const glm::vec3& camera_pos) {
 
     // ¿Hay agua cerca? Anillo barato de muestras (~4 y ~8 celdas): la ribera
     // húmeda lleva césped más alto y frondoso (decisión "mezcla por zona").
-    const auto near_water = [&](int x, int z) -> bool {
+    // Devuelve la fracción del anillo con lámina: el verde de la ribera de un
+    // mundo seco se apaga con ella.
+    const auto near_water = [&](int x, int z) -> float {
+        int wet = 0;
         static const int off[8][2] = {{4, 0}, {-4, 0}, {0, 4}, {0, -4},
                                       {6, 6}, {-6, 6}, {6, -6}, {-6, -6}};
         for (const auto& o : off) {
@@ -74,10 +80,10 @@ void GrassField::rebuild(const glm::vec3& camera_pos) {
             if (!std::isnan(data_->hydrology.water_level[
                     static_cast<size_t>(nz) * static_cast<size_t>(res)
                     + static_cast<size_t>(nx)])) {
-                return true;
+                ++wet;
             }
         }
-        return false;
+        return static_cast<float>(wet) / 8.0f;
     };
 
     // ¿Playa cerca? El césped se retira ~5 celdas del litoral (feedback
@@ -117,6 +123,10 @@ void GrassField::rebuild(const glm::vec3& camera_pos) {
             if (near_shore(x, z)) {
                 continue; // backshore de playa: sin césped que invada la arena
             }
+            const float snow_free = herb_snow_share(snow_.at(hf.world_x(x), hf.world_z(z)));
+            if (snow_free <= 0.0f) {
+                continue; // la nieve pintada entierra la hierba
+            }
             // Altura por ZONA (feedback 2026-07-08): corto en pradera llana,
             // alto en ladera y ribera. Pendiente desde la normal del terreno.
             const glm::vec3 nrm = hf.normal_at(x, z);
@@ -126,7 +136,8 @@ void GrassField::rebuild(const glm::vec3& camera_pos) {
             // y salían cards enormes): corta en llano (~0.14 m), alta en ladera
             // (~0.42 m), ribera algo más; techo 0.5 m.
             float base_h = 0.14f + 0.28f * std::min(slope / 0.6f, 1.0f);
-            const bool riparian = near_water(x, z);
+            const float water_ring = near_water(x, z);
+            const bool riparian = water_ring > 0.0f;
             if (riparian) {
                 base_h += 0.10f; // pasto húmedo de ribera, algo más alto
             }
@@ -152,16 +163,20 @@ void GrassField::rebuild(const glm::vec3& camera_pos) {
                 std::clamp((hf.at(x, z) - 200.0f) / 400.0f, 0.0f, 1.0f) * 0.30f
                     + (1.0f - climate) * 0.18f,
                 0.0f, 0.6f);
-            const float dry_r = 1.0f + 0.55f * dryness;
-            const float dry_g = 1.0f + 0.10f * dryness;
-            const float dry_b = 1.0f - 0.38f * dryness;
+            const glm::vec3 green_tint{1.0f + 0.55f * dryness, 1.0f + 0.10f * dryness,
+                                       1.0f - 0.38f * dryness};
+            // En un bioma árido manda la hierba del bioma (estepa y desierto,
+            // pajiza); solo bebe la que tiene el agua al alcance de la raíz.
+            const terrain::DryHerb dry =
+                snow_.palette().dry_herb_at(hf.world_x(x), hf.world_z(z));
+            const float watered = glm::smoothstep(0.0f, kRiparianGreenRing, water_ring);
             // Luz baked del terreno en el césped (feedback 2026-07-10): la
             // sombra arrojada + AO oscurecen la hierba que cae en sombra, como
             // el suelo bajo ella.
             const float grass_light =
                 (0.5f + 0.5f * sampler_->shadow_at(hf.world_x(x), hf.world_z(z)))
                 * (0.7f + 0.3f * sampler_->sky_ao_at(hf.world_x(x), hf.world_z(z)));
-            const float wanted = kPerCell * density;
+            const float wanted = kPerCell * density * snow_free;
             // La parte fraccionaria se sortea por celda.
             const int n = static_cast<int>(wanted + hash01(static_cast<std::uint32_t>(x),
                                                            static_cast<std::uint32_t>(z),
@@ -203,9 +218,14 @@ void GrassField::rebuild(const glm::vec3& camera_pos) {
                     static_cast<std::uint32_t>(x),
                     static_cast<std::uint32_t>(z) + ku, salt + 21u))
                     * green * grass_light;
-                inst.push_back(render::Instance{
-                    {wx, wy - 0.02f, wz, height},
-                    {tint * dry_r, tint * dry_g, tint * dry_b, yaw}});
+                // Cada mata se agosta por su cuenta: la ribera acaba en una
+                // mezcla de matas verdes y secas, no en una línea.
+                const bool drinks = hash01(static_cast<std::uint32_t>(x) + ku * 5u,
+                                           static_cast<std::uint32_t>(z), salt + 41u) < watered;
+                const glm::vec3 blade =
+                    tint * glm::mix(green_tint, dry.tint, drinks ? 0.0f : dry.weight);
+                inst.push_back(render::Instance{{wx, wy - 0.02f, wz, height},
+                                                {blade.r, blade.g, blade.b, yaw}});
             }
         }
     }

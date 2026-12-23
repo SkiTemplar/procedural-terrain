@@ -8,6 +8,7 @@
 #include "veg/canopy_layer.h"
 #include "veg/models.h"
 #include "veg/shore_plants.h"
+#include "veg/snow_mask.h"
 #include "veg/species_registry.h"
 #include "veg/veg_lod.h"
 
@@ -430,6 +431,7 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
     const terrain::EcoClimate eco_climate = terrain::make_eco_climate(cfg);
     const CoastNiche coast(data);
     const terrain::LithosolMapper lithosol(data);
+    const SnowMask snow_mask(data, sampler);
     const float leeward_yaw = std::atan2(data.wind.y, data.wind.x);
     const float canopy_height_m =
         visuals[static_cast<std::size_t>(terrain::Species::TropicalCanopy)].height_m;
@@ -575,6 +577,15 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                 continue;
             }
 
+            // La nieve quita plantas con un sorteo propio: las que quedan
+            // conservan su sitio, su especie y su porte.
+            const float snow = snow_mask.at(wx, wz);
+            const float snow_roll = hash01(static_cast<std::uint32_t>(x),
+                                           static_cast<std::uint32_t>(z), salt + 18);
+            if (roll >= tree_p && snow_roll >= herb_snow_share(snow)) {
+                continue;
+            }
+
             const float scale_r = hash01(static_cast<std::uint32_t>(x),
                                          static_cast<std::uint32_t>(z), salt + 3);
             const float yaw = hash01(static_cast<std::uint32_t>(x),
@@ -642,6 +653,9 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                     continue;
                 }
                 const SpeciesVisual& look = visuals[static_cast<std::size_t>(*species)];
+                if (snow_roll >= tree_snow_share(snow, look.conifer, scale_r)) {
+                    continue;
+                }
                 // Distribución de EDAD (feedback 2026-07-08 "distintos tamaños"):
                 // curva cuadrática → muchos árboles jóvenes pequeños y pocos
                 // maduros grandes (0.5–2.0×), como un bosque real, en vez del

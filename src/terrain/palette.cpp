@@ -21,6 +21,10 @@ constexpr float kRockLowFrac = 0.25f;   // la roca arranca al 25% de la línea d
 constexpr float kSnowWhiteFrac = 0.70f; // blanco puro al 70% del snow_line→cumbre
 constexpr float kSeaDepthRange = 25.0f;   // m de calado que saturan el oscurecido marino
 constexpr float kFreshDepthRange = 10.0f; // m de calado para lechos de lago/río
+constexpr float kFreshDepthShade = 0.55f; // valor que pierde el lecho a ese calado
+// tanβ (~31-48°) entre los que el lecho deja de retener sedimento.
+constexpr float kBedRockTanLo = 0.60f;
+constexpr float kBedRockTanHi = 1.10f;
 constexpr float kShoreRockBand = 8.0f;    // m sobre el mar: roca lamida, gris fregado
 constexpr float kSnowTintKeep = 0.35f;    // fracción del moteado que conserva la nieve
 constexpr glm::vec3 kScreeFresh{0.66f, 0.64f, 0.60f}; // fractura fresca de canchal
@@ -39,6 +43,8 @@ constexpr float kSnowSunShiftM = 110.0f; // m que la solana sube la nieve
 constexpr float kSnowDriftM = 70.0f;     // m de ondulación del límite por ventisqueros
 constexpr float kSnowReliefFrac = 0.66f; // fracción del relieve que ancla los neveros
 constexpr float kSnowHollowM = 90.0f;  // m que un canal baja la nieve (una arista la sube)
+// Lo más que la redistribución y la umbría suben la cota efectiva (y 1 m).
+constexpr float kSnowMaxLiftM = kSnowSunShiftM + kSnowDriftM + kSnowHollowM + 1.0f;
 constexpr float kSnowShedTanLo = 1.00f; // tanβ (45°): la nieve empieza a purgar
 constexpr float kSnowShedTanHi = 1.40f; // tanβ (~54°): pared sin nieve
 constexpr float kSummitShedTanLo = 1.60f; // tanβ (~58°) en la cumbre: hielo y escarcha
@@ -84,6 +90,15 @@ constexpr float kTurfSoilLoYr = 1800.0f;
 constexpr float kTurfSoilHiYr = 7500.0f;
 constexpr float kDesertVarnish = 0.62f; // oscurecido del barniz del reg respecto a la arena
 constexpr float kDesertDust = 0.55f;    // fracción de arena/barniz sobre el canto gris
+
+// Paja: gramínea agostada, la misma en el suelo y en la brizna.
+constexpr glm::vec3 kStraw{0.62f, 0.55f, 0.31f};
+// Suelo desnudo del bioma entre el que la hierba pasa de verde a la suya.
+constexpr float kAridBareLo = 0.05f;
+constexpr float kAridBareHi = 0.35f;
+// Déficit hídrico que agosta la hierba (el de las calvas de la pradera).
+constexpr float kStrawDeficitLo = 0.12f;
+constexpr float kStrawDeficitHi = 0.35f;
 
 // Laminación interna de las capas simuladas (cañón, Marte), SIN coherencia
 // global (auditoría 2026-07-09): antes un seno
@@ -187,6 +202,10 @@ bool retains_snow(Material m) {
         || m == Material::Gravel;
 }
 
+bool is_fresh_bed(Material m) {
+    return m == Material::LakeBed || m == Material::RiverBed;
+}
+
 } // namespace
 
 glm::vec3 material_color(Material m) {
@@ -203,6 +222,17 @@ glm::vec3 material_color(Material m) {
         case Material::Marsh: return {0.45f, 0.49f, 0.30f};
     }
     return {1.0f, 0.0f, 1.0f};
+}
+
+DryHerb dry_herb(const GroundLook& look, float deficit) noexcept {
+    const float straw =
+        look.drought_bare * glm::smoothstep(kStrawDeficitLo, kStrawDeficitHi, deficit);
+    return {glm::mix(look.grass, kStraw, straw) / kAtlanticGrass,
+            glm::smoothstep(kAridBareLo, kAridBareHi, look.bare_soil)};
+}
+
+DryHerb Palette::dry_herb_at(float wx, float wz) const {
+    return dry_herb(ground_look_at(*data_, wx, wz), dryness_at(wx, wz));
 }
 
 Palette::Palette(const TerrainData& data)
@@ -491,7 +521,7 @@ glm::vec3 Palette::ground(Material m, float forest_density, float climate,
         // denso protege: viven en los claros.
         const float deficit = dryness_at(cx, cz);
         const float patch =
-            glm::smoothstep(0.12f, 0.35f, deficit) * (1.0f - 0.8f * forest_density);
+            glm::smoothstep(kStrawDeficitLo, kStrawDeficitHi, deficit) * (1.0f - 0.8f * forest_density);
         // La hierba se agosta subiendo hacia el límite del bosque (frío).
         const float alt_dry =
             glm::clamp((y - sea_level_ - 0.30f * tree_line_)
@@ -499,7 +529,7 @@ glm::vec3 Palette::ground(Material m, float forest_density, float climate,
                        0.0f, 1.0f);
         const float dryness = glm::clamp(
             alt_dry * 0.30f + 0.30f * deficit + 0.55f * patch, 0.0f, 0.85f);
-        c = glm::mix(c, glm::vec3{0.62f, 0.55f, 0.31f}, dryness);
+        c = glm::mix(c, kStraw, dryness);
         // Suelo desnudo entre las matas (biome.h): el de la cubierta rala del
         // bioma, el que abre el déficit local y el de una superficie joven
         // que la sucesión aún no ha cubierto. El regolito tiene el color de
@@ -568,12 +598,7 @@ glm::vec3 Palette::ground(Material m, float forest_density, float climate,
             const float young = bare_soil_fraction(look, 0.0f, surface_age_at(cx, cz), 0.0f);
             c = glm::mix(kAlluvialMud, rock_base(y, climate, cx, cz) * kBareSoilShade, young);
         }
-        const float wl = water_level_near(wx, wz);
-        if (!std::isnan(wl)) {
-            const float depth_k =
-                glm::clamp((wl - y) / kFreshDepthRange, 0.0f, 1.0f);
-            c = glm::mix(c, c * 0.45f, depth_k);
-        }
+        c *= fresh_depth_shade(y, wx, wz);
     } else {
         c = material_color(m);
     }
@@ -621,6 +646,21 @@ float Palette::pick(float k, const FaceCtx& f, std::uint32_t salt) const {
     return glm::smoothstep(0.5f - kPickSoft, 0.5f + kPickSoft, k + j);
 }
 
+// Ancla: la línea de nieve estacional o, si queda por encima, el último
+// cuarto del relieve real (en un mundo de cumbres bajas las caras altas
+// en umbría siguen guardando neveros). En un clima árido o en un cono
+// aislado sin circos manda solo el clima.
+float Palette::snow_anchor() const {
+    return (volcanic_ || !recipe_for(data_->config.world).relief_snowfields)
+               ? snow_line_
+               : std::min(snow_line_,
+                          sea_level_ + kSnowReliefFrac * (data_->max_height_m - sea_level_));
+}
+
+float Palette::snow_floor() const {
+    return snow_anchor() - kSnowBelowM - kSnowMaxLiftM;
+}
+
 // Nieve retenida en la cara: cerca y por encima de la línea de nieve, la
 // cara tendida y en umbría la conserva (menos radiación que la funda, menos
 // pendiente que la purgue); la solana empinada queda en roca. Es la misma
@@ -629,15 +669,7 @@ float Palette::pick(float k, const FaceCtx& f, std::uint32_t salt) const {
 // y hoyas (concavidad). Iter. 8: el límite lo deshilacha pick() en manchas
 // coherentes, no un salto de cota por cara.
 float Palette::snow_cover(const FaceCtx& f) const {
-    // Ancla: la línea de nieve estacional o, si queda por encima, el último
-    // cuarto del relieve real (en un mundo de cumbres bajas las caras altas
-    // en umbría siguen guardando neveros). En un clima árido o en un cono
-    // aislado sin circos manda solo el clima.
-    const float anchor =
-        (volcanic_ || !recipe_for(data_->config.world).relief_snowfields)
-            ? snow_line_
-            : std::min(snow_line_,
-                       sea_level_ + kSnowReliefFrac * (data_->max_height_m - sea_level_));
+    const float anchor = snow_anchor();
     // Redistribución por el viento: ventisqueros en sotavento y crestas
     // barridas ondulan el límite ±kSnowDriftM a escala de ~400 m; el ruido
     // solo modula la cota efectiva, la regla de balance es la misma.
@@ -740,7 +772,7 @@ glm::vec3 Palette::grass_face(glm::vec3 c, Material m, const FaceCtx& f) const {
     const float rain = field_at(data_->precipitation, data_->precip_res, f.cx, f.cz, 1.0f);
     const float wet = glm::clamp((rain - 1.0f) * 0.8f, -0.4f, 0.4f);
     c = glm::mix(c, c * glm::vec3{0.82f, 1.0f, 0.74f}, std::max(wet, 0.0f));
-    c = glm::mix(c, glm::vec3{0.62f, 0.55f, 0.31f}, 0.5f * std::max(-wet, 0.0f));
+    c = glm::mix(c, kStraw, 0.5f * std::max(-wet, 0.0f));
     // Solana más seca y cálida; umbría más fresca y verde.
     c *= glm::vec3{1.0f + 0.07f * f.sunny, 1.0f + 0.03f * f.sunny, 1.0f - 0.10f * f.sunny};
     // Suelo delgado en las caras empinadas: verde oliva apagado.
@@ -830,6 +862,35 @@ glm::vec3 Palette::snow_wall(const FaceCtx& f) const {
     return rock_weathering(rock(f.y, 0.3f, f.cx, f.cz, f.cx, f.cz) * 0.85f, f);
 }
 
+float Palette::fresh_depth_shade(float y, float wx, float wz) const {
+    const float wl = water_level_near(wx, wz);
+    return std::isnan(wl)
+               ? 1.0f
+               : 1.0f - kFreshDepthShade * glm::clamp((wl - y) / kFreshDepthRange, 0.0f, 1.0f);
+}
+
+// El limo y la grava no se sostienen en la pared por la que baja un torrente:
+// ahí el cauce es la roca del macizo. En la llanura aluvial la orilla de corte
+// es de limo cohesivo y sigue siéndolo.
+float Palette::bed_rock_cover(Material m, const FaceCtx& f) const {
+    if (alluvial_ || !is_fresh_bed(m)) {
+        return 0.0f;
+    }
+    return glm::smoothstep(kBedRockTanLo, kBedRockTanHi, f.relief.tan_slope);
+}
+
+glm::vec3 Palette::bed_face(glm::vec3 c, Material m, const FaceCtx& f) const {
+    const float k = bed_rock_cover(m, f);
+    if (k <= 0.0f) {
+        return c;
+    }
+    // rock_face con el material del lecho: la misma roca de la pared de al
+    // lado, sin el césped de hombro que mountain_rock pone en las vaguadas.
+    const glm::vec3 wall = rock_face(rock(f.y, 0.3f, f.cx, f.cz, f.cx, f.cz), m, f)
+                         * fresh_depth_shade(f.y, f.cx, f.cz);
+    return glm::mix(c, wall, k);
+}
+
 glm::vec3 Palette::snow_face(glm::vec3 c, const FaceCtx& f) const {
     return glm::mix(c * snow_aspect_tint(f.sunny), snow_wall(f), pick(snow_bare(f), f, 0x29u));
 }
@@ -849,7 +910,7 @@ Palette::FaceCtx Palette::face_ctx(Material m, glm::vec3 n, float y, float cx, f
     f.cz = cz;
     f.id = id;
     f.mountain = y - sea_level_ > kReliefMinFrac * tree_line_ || f.slope > 0.25f;
-    if (f.mountain || m == Material::Snow) {
+    if (f.mountain || m == Material::Snow || is_fresh_bed(m)) {
         f.relief = relief_at(cx, cz, facet_m);
     }
     return f;
@@ -868,6 +929,8 @@ glm::vec3 Palette::face(glm::vec3 base, Material m, glm::vec3 n, float y, float 
         c = rock_face(c, m, f);
     } else if (m == Material::Snow) {
         c = snow_face(c, f);
+    } else if (is_fresh_bed(m)) {
+        c = bed_face(c, m, f);
     }
     if (f.mountain && retains_snow(m)) {
         c = glm::mix(c, snow(f.y) * snow_aspect_tint(f.sunny), pick(snow_cover(f), f, 0x17u));
@@ -917,7 +980,7 @@ float Palette::strata_share(Material m, float forest_density, const FaceCtx& f) 
         return 1.0f - kScreeFreshMix;
     }
     if (m != Material::Grass && m != Material::Forest) {
-        return 0.0f;
+        return bed_rock_cover(m, f);
     }
     GroundLook look = ground_look_at(*data_, f.cx, f.cz);
     look.succession_yr *= herb_succession_frac_;
@@ -952,21 +1015,41 @@ Palette::Layers Palette::layers(Material m, float forest_density, float climate,
         out.base = grass_face(out.base, under, f);
     } else if (under == Material::Rock || under == Material::Gravel) {
         out.base = rock_face(out.base, under, f);
+    } else if (is_fresh_bed(under)) {
+        out.base = bed_face(out.base, under, f);
     }
     out.base = glm::clamp(face_variation(out.base, under, cx, cz, id), glm::vec3{0.0f},
                           glm::vec3{1.0f});
-    if (has_snow_ && (m == Material::Snow || retains_snow(m))) {
-        // La purga de una pared se decide a la escala del alud, no a la del
-        // rizado: con el relieve de ~12 m el contacto saltaba nodo a nodo.
-        FaceCtx slope = f;
-        if (f.mountain || m == Material::Snow) {
-            slope.relief = relief_at(cx, cz, std::max(facet_m, kSnowReliefM));
-        }
-        const float cells = material_cover(Material::Snow, cx, cz, std::max(step, kSnowCoverStepM));
-        const float held = f.mountain ? snow_cover(slope) : 0.0f;
-        out.snow = std::lerp(held, 1.0f - snow_bare(slope), cells);
-    }
+    out.snow = snow_layer(m, f, facet_m);
     return out;
+}
+
+float Palette::snow_layer(Material m, const FaceCtx& f, float facet_m) const {
+    if (!has_snow_ || (m != Material::Snow && !retains_snow(m))) {
+        return 0.0f;
+    }
+    const float cells = material_cover(Material::Snow, f.cx, f.cz,
+                                       std::max(0.25f * facet_m, kSnowCoverStepM));
+    // Más abajo ni la umbría, ni el ventisquero, ni el canal juntos alcanzan
+    // la nieve: se ahorran las 13 lecturas del relieve.
+    const bool in_reach =
+        f.mountain && f.y > snow_floor();
+    if (cells <= 0.0f && !in_reach) {
+        return 0.0f;
+    }
+    // La purga de una pared se decide a la escala del alud, no a la del
+    // rizado: con el relieve de ~12 m el contacto saltaba nodo a nodo.
+    FaceCtx slope = f;
+    if (f.mountain || m == Material::Snow) {
+        slope.relief = relief_at(f.cx, f.cz, std::max(facet_m, kSnowReliefM));
+    }
+    const float held = f.mountain ? snow_cover(slope) : 0.0f;
+    return std::lerp(held, 1.0f - snow_bare(slope), cells);
+}
+
+float Palette::snow_on(Material m, glm::vec3 n, float y, float cx, float cz,
+                       float facet_m) const {
+    return has_snow_ ? snow_layer(m, face_ctx(m, n, y, cx, cz, 0u, facet_m), facet_m) : 0.0f;
 }
 
 // Variación de valor y matiz entre caras: sobre todo por manchas coherentes

@@ -11,6 +11,15 @@ namespace terrain {
 // Color base por material, sin gradientes ni variación.
 glm::vec3 material_color(Material m);
 
+// Color de la brizna de césped donde el bioma es árido.
+struct DryHerb {
+    glm::vec3 tint{1.0f}; // cociente frente al verde de la pradera atlántica
+    float weight = 0.0f;  // [0, 1] parte del color que decide la aridez
+};
+// 0 en los biomas de suelo cerrado (isla, fiordos, tundra): su césped no
+// cambia. En los demás, la hierba del bioma, agostada por el déficit local.
+DryHerb dry_herb(const GroundLook& look, float deficit) noexcept;
+
 // Paleta del suelo (C4): color final por material con gradientes anclados a
 // los campos del mundo generado — nivel del mar, línea de nieve efectiva,
 // cumbre real y litología del LEM — nunca a cotas absolutas (review paleta
@@ -53,10 +62,19 @@ public:
                   const glm::vec3& p, float cx, float cz, std::uint32_t id,
                   float facet_m) const;
 
+    // Cobertura de nieve que layers() pinta en ese nodo, sin calcular el color.
+    // La siembra de vegetación la consulta (veg/snow_mask.h): el material de la
+    // celda no basta, porque la nieve también cubre hierba, bosque y roca.
+    float snow_on(Material m, glm::vec3 n, float y, float cx, float cz, float facet_m) const;
+
+    DryHerb dry_herb_at(float wx, float wz) const;
+
     // Datos de las capas que el fragment pinta (los mismos que usa ground()).
     float snow_line() const { return snow_line_; }
     float snow_span() const { return snow_span_; }
     bool has_snow() const { return has_snow_; }
+    // Cota bajo la que solo queda la nieve de las celdas de Material::Snow.
+    float snow_floor() const;
     glm::vec3 world_sand() const { return world_sand_; }
     bool has_world_sand() const { return world_sand_.r + world_sand_.g + world_sand_.b > 0.0f; }
 
@@ -118,6 +136,8 @@ private:
     // Cobertura k en [0, 1] → decisión casi binaria por cara (ver palette.cpp).
     float pick(float k, const FaceCtx& f, std::uint32_t salt) const;
     float snow_cover(const FaceCtx& f) const;
+    float snow_anchor() const; // cota de referencia de los neveros
+    float snow_layer(Material m, const FaceCtx& f, float facet_m) const;
     // Fracción de purga de nieve por pendiente; el límite sube con la cota.
     float snow_shed(float y, float tan_slope) const;
     glm::vec3 alpine_turf(float y, float sunny) const;
@@ -128,6 +148,10 @@ private:
     glm::vec3 grass_face(glm::vec3 c, Material m, const FaceCtx& f) const;
     glm::vec3 rock_face(glm::vec3 c, Material m, const FaceCtx& f) const;
     glm::vec3 snow_face(glm::vec3 c, const FaceCtx& f) const;
+    // Lecho de agua dulce: en una garganta empinada es roca lavada, no limo.
+    float bed_rock_cover(Material m, const FaceCtx& f) const;
+    glm::vec3 bed_face(glm::vec3 c, Material m, const FaceCtx& f) const;
+    float fresh_depth_shade(float y, float wx, float wz) const; // oscurecido por calado
     FaceCtx face_ctx(Material m, glm::vec3 n, float y, float cx, float cz,
                      std::uint32_t id, float facet_m) const;
     float snow_bare(const FaceCtx& f) const;   // purga y barrido del viento [0,1]
