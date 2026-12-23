@@ -120,7 +120,7 @@ float gneiss_foliation(float y, float wx, float wz) {
     const float fold =
         40.0f * (value_noise(wx * 0.006f + 9.0f, wz * 0.006f - 2.0f) - 0.5f);
     const float s = (across + fold) * 0.21f;
-    return 0.97f + 0.07f * std::sin(s) + 0.04f * std::sin(s * 2.7f + 0.9f);
+    return 0.98f + 0.03f * std::sin(s) + 0.02f * std::sin(s * 2.7f + 0.9f);
 }
 
 // Tinte de suelo COHERENTE (~3.3 m): el hash por nodo con color flat pintaba

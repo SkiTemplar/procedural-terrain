@@ -3,6 +3,7 @@
 #include "render/atmosphere_glsl.h"
 #include "render/clouds_glsl.h"
 #include "render/forest_floor_glsl.h"
+#include "render/rock_relief_glsl.h"
 #include "render/shadow_shaders.h"
 #include "render/terrain_shader_constants.h"
 
@@ -97,7 +98,7 @@ uniform vec3 u_layer_mean[10];
 
 out vec4 frag_color;
 )glsl" PT_GLSL_SKY_COMMON PT_GLSL_CLOUDS R"glsl(
-)glsl" PT_GLSL_SHADOW_COMMON R"glsl(
+)glsl" PT_GLSL_SHADOW_COMMON PT_GLSL_ROCK_RELIEF R"glsl(
 float hash12(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
     p += dot(p, p + 45.32);
@@ -222,6 +223,8 @@ const float kSkySunSide = 0.25;
 // la vista y alumbran el fondo en sombra: el relleno crece con la fracción de
 // la vista ocupada por relieve (1 − AO de cielo).
 const float kAirlessFill = 0.03;
+const float kTerrainBounce = 0.80;
+const float kHorizonGlow = 0.65;
 const float kAirlessBounce = 0.30;
 // Estilo cartoon del terreno (feedback 2026-10-30): normal del heightfield
 // suavizada y luz del sol en bandas blandas (umbría, media luz, solana) en
@@ -557,6 +560,19 @@ void main() {
         }
     }
 
+    float rock = 0.0;
+#ifndef PT_VEG
+    // Roca desnuda: ladera empinada sin verde ni nieve. Ni la arena suelta ni
+    // el regolito se agrietan.
+    rock = blend * (1.0 - u_airless) * (1.0 - u_sand_ripples) * (1.0 - underwater)
+               * (1.0 - smoothstep(0.70, 0.86, n_flat.y))
+               * (1.0 - smoothstep(0.02, 0.07, albedo.g - max(albedo.r, albedo.b)))
+               * (1.0 - smoothstep(0.58, 0.72, dot(albedo, vec3(0.2126, 0.7152, 0.0722))));
+    if (rock > 0.01) {
+        albedo *= rock_relief(v_world_pos, dist_cam, rock, normal);
+    }
+#endif
+
     // Iluminación de exterior: sol cálido + ambiente hemisférico (las caras
     // que miran al cielo reciben azul frío; las que miran al suelo, rebote
     // verdoso cálido). Mucho más natural que un ambient constante.
@@ -569,8 +585,9 @@ void main() {
     float diffuse = mix(max(n_dot_l, 0.0), toon_diffuse(n_dot_l), blend);
     // Sin aire no hay luz difusa que envuelva el terminador: Lambert puro; en
     // mundos de aristas netas (dunas, cañón, volcán) se conserva el gradiente
-    // continuo para separar las caras de avalancha y cantiles.
-    diffuse = mix(diffuse, max(n_dot_l, 0.0), max(u_airless, 0.75 * u_sharp_relief));
+    // continuo para separar las caras de avalancha y cantiles. En la roca, las
+    // bandas convertirían cada resalte fino en una mota.
+    diffuse = mix(diffuse, max(n_dot_l, 0.0), max(max(u_airless, 0.75 * u_sharp_relief), 0.8 * rock));
     float sky_facing = normal.y * 0.5 + 0.5;
     vec3 hemi = mix(u_ambient_ground_rgb, u_ambient_sky_rgb, sky_facing);
     // Cielo direccional: la bóveda del lado del sol (aureola de Mie) es más
@@ -611,6 +628,14 @@ void main() {
     // del regolito soleado de alrededor y el sol llega blanco, sin enrojecer.
     float bounce = kAirlessFill + kAirlessBounce * (1.0 - v_light.y);
     vec3 ambient = mix(0.60 * hemi * sky_ao, vec3(bounce), u_airless);
+    // Terreno: lo que el relieve tapa del cielo no es negro, son laderas de
+    // enfrente al sol que devuelven luz; y una pared mira al horizonte, más
+    // claro y menos azul que el cenit.
+    vec3 terrain_bounce = kTerrainBounce * (1.0 - v_light.y) * u_ambient_ground_rgb;
+    vec3 horizon_glow = kHorizonGlow * (1.0 - abs(normal.y)) * sky_ao
+                      * mix(u_ambient_sky_rgb, vec3(0.70), 0.6);
+    ambient += blend * (1.0 - u_airless) * (1.0 - underwater)
+             * (terrain_bounce + horizon_glow);
     vec3 sun_c = mix(sun_color, vec3(1.0), u_airless);
     vec3 lit = albedo * (ambient + 1.15 * diffuse * sun_c * sun_vis);
 #ifdef PT_VEG
