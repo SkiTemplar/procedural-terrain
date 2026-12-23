@@ -277,12 +277,14 @@ Referencia de modo: MEDIUM ~3 K · HIGH ~8 K · ULTRA ~15 K por turno de planifi
 - Cañón: el río alóctono es una lámina continua de pared a pared, con lecho de pendiente ≤ 1 % (tope impuesto, no emergente) y sin barras.
 - Dunas: barlovento sin escalones de losa. Marte: los cráteres jóvenes conservan el cuenco, su pared es brecha y no roca, y los canchales no dejan conos de una celda.
 - Volcán: hierba y matorral según la edad de la colada.
-- Caché de mundos en versión 10. Solo cambian cañón, dunas y Marte; los otros seis son idénticos byte a byte.
+- Torrentes (`terrain/torrent_section.h`): lecho y lámina perpendiculares a la corriente, cauce encajado entre sus dos orillas, sin tramos secos y con el afluente pegado capturado por el río mayor. Auditoría a 4096 en isla, cordillera, fiordos y volcán: agua flotando 9501 → 259 celdas; ríos a seco 119 → 0; lagos inclinados 4 → 0 (medido antes de dos retoques finales, repetido a 2048 después de ellos).
+- Auditoría de generación (`tests/world_audit.h`): `AuditoriaMontana` corre a 512 en cada batería; con `PT_AUDIT_CACHES` o `PT_AUDIT_SEEDS` se auditan mundos completos u otras semillas. Los cauces secos a la salida de los lagos de la selva son correctos: el lago está en el freático, bajo su vertedero.
+- Caché de mundos en versión 11 (la 10 cambió cañón, dunas y Marte).
 - Coste en la selva a 1080p, MSAA 4× y GPU sin otra carga, `af721e4` → final (mediana): oblicua 9,8 → 10,6 ms; a ras de suelo 11,7 → 12,4 ms; contraluz 8,9 → 9,1 ms; río al sol 12,4 → 13,0 ms. Objetivo: 16,7 ms.
 
 **Pendiente del repaso:**
 
-- Torrentes de pared: el cauce se talla con una celda de ancho y la lámina se pliega sobre los escalones laterales (fiordos, `1600 -2895 40 25 6`). Exige tallar la garganta más ancha en `carve_cascades`, lo que cambia los mundos de montaña.
+- Torrentes: quedan orillas más bajas que el agua (hasta 2,8 m a 4096) y saltos de lámina en confluencias de afluentes colgados; en fiordos, `1600 -2895 40 25 6`, tres cintas se juntan con aristas visibles.
 - Dentado fino de las sombras en la cascada 2 (dunas).
 - Contacto entre hierba y roca, todavía por vértice.
 - Reflejo de las paredes de los fiordos en el mar: arena donde hay roca (`reflected_land_albedo`).
