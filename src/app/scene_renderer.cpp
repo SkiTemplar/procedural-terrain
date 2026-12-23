@@ -187,6 +187,10 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
         shader.set_float("u_airless", airless_of(world));
         set_sky_uniforms(shader, sky_of(world), state);
     };
+    view.set_shadows = [&](const render::Shader& shader) {
+        set_shadow_uniforms(shader, camera, world != nullptr && state.csm_shadows);
+        shadow_map_.bind_texture(PT_SHADOW_MAP_UNIT);
+    };
     post_.finish(state.finish, view);
     timer_.end();
 }

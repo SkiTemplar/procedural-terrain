@@ -73,6 +73,8 @@ void DebugUi::draw(DebugState& state, render::Camera& camera,
         ImGui::Checkbox("HDR y resplandor", &state.finish.bloom);
         ImGui::Checkbox("Color por mundo", &state.finish.grade);
         ImGui::Checkbox("Bruma baja", &state.finish.ground_fog);
+        ImGui::Checkbox("Oclusion ambiental", &state.finish.ambient_occlusion);
+        ImGui::Checkbox("Rayos de sol", &state.finish.sun_rays);
     }
 
     if (ImGui::CollapsingHeader("Generacion", ImGuiTreeNodeFlags_DefaultOpen)) {

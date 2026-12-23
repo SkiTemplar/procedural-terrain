@@ -26,6 +26,8 @@ struct FinishView {
     float ground_fog = 0.0f;
     // Uniforms del cielo del mundo (render/atmosphere_glsl.h).
     std::function<void(const Shader&)> set_sky;
+    // Liga el mapa de sombras y sus uniforms (render/shadow_shaders.h).
+    std::function<void(const Shader&)> set_shadows;
 };
 
 // Acabado de imagen. La escena se dibuja en radiancia HDR lineal sobre un
@@ -45,8 +47,6 @@ public:
     void finish(const FinishSettings& settings, const FinishView& view);
 
 private:
-    void render_ground_fog(const FinishView& view) const;
-
     struct Target {
         GLuint fbo = 0;
         GLuint texture = 0;
@@ -54,12 +54,19 @@ private:
         int height = 0;
     };
 
+    void render_half_depth(const FinishView& view) const;
+    void render_ambient_occlusion(const FinishView& view) const;
+    void render_ground_fog(const FinishSettings& settings, const FinishView& view) const;
+    void blur_half(const Target& src, const Target& dst) const;
+
     Shader resolve_;
     Shader bloom_down_;
     Shader bloom_up_;
     Shader final_;
     Shader half_depth_shader_;
     Shader fog_shader_;
+    Shader ao_shader_;
+    Shader half_blur_;
     GLuint vao_ = 0;
 
     int width_ = 0;
@@ -71,6 +78,9 @@ private:
     Target hdr_;
     Target half_depth_; // profundidad de vista (m)
     Target fog_;        // luz dispersada y transmitancia
+    Target fog_raw_;    // ídem, sin filtrar el tramado de los rayos
+    Target ao_;
+    Target ao_raw_;
     std::vector<Target> bloom_; // de media resolución hacia abajo
 
     GLint output_fbo_ = 0;

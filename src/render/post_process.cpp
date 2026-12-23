@@ -49,7 +49,9 @@ PostProcess::PostProcess()
       bloom_up_(kPostVert, kBloomUpFrag),
       final_(kPostVert, kFinalFrag),
       half_depth_shader_(kPostVert, kHalfDepthFrag),
-      fog_shader_(kPostVert, kValleyFogFrag) {
+      fog_shader_(kPostVert, kValleyFogFrag),
+      ao_shader_(kPostVert, kScreenAoFrag),
+      half_blur_(kPostVert, kHalfBlurFrag) {
     glGenVertexArrays(1, &vao_);
 }
 
@@ -91,6 +93,9 @@ void PostProcess::release() {
     release(hdr_);
     release(half_depth_);
     release(fog_);
+    release(fog_raw_);
+    release(ao_);
+    release(ao_raw_);
     for (Target& t : bloom_) {
         release(t);
     }
@@ -122,7 +127,10 @@ void PostProcess::resize(int width, int height, int samples) {
 
     hdr_ = make_target(width, height, GL_RGBA16F);
     half_depth_ = make_target((width + 1) / 2, (height + 1) / 2, GL_R32F);
-    fog_ = make_target((width + 1) / 2, (height + 1) / 2, GL_RGBA16F);
+    fog_ = make_target(half_depth_.width, half_depth_.height, GL_RGBA16F);
+    fog_raw_ = make_target(half_depth_.width, half_depth_.height, GL_RGBA16F);
+    ao_ = make_target(half_depth_.width, half_depth_.height, GL_R8);
+    ao_raw_ = make_target(half_depth_.width, half_depth_.height, GL_R8);
     int w = width / 2;
     int h = height / 2;
     for (int i = 0; i < kBloomLevels && std::min(w, h) >= kBloomMinSize; ++i) {
@@ -176,42 +184,79 @@ void PostProcess::render_bloom() const {
     glDisable(GL_BLEND);
 }
 
-// Deja en fog_ la luz y la transmitancia de la bruma, a media resolución.
-void PostProcess::render_ground_fog(const FinishView& view) const {
+void PostProcess::render_half_depth(const FinishView& view) const {
     half_depth_shader_.use();
     half_depth_shader_.set_vec2("u_depth_linear", depth_linear(view.proj));
     bind_texture(0, GL_TEXTURE_2D_MULTISAMPLE, scene_depth_);
     draw_to(half_depth_);
+}
 
+void PostProcess::blur_half(const Target& src, const Target& dst) const {
+    half_blur_.use();
+    bind_texture(0, GL_TEXTURE_2D, src.texture);
+    bind_texture(1, GL_TEXTURE_2D, half_depth_.texture);
+    draw_to(dst);
+}
+
+void PostProcess::render_ambient_occlusion(const FinishView& view) const {
+    ao_shader_.use();
+    ao_shader_.set_vec2("u_tan_half", {1.0f / view.proj[0][0], 1.0f / view.proj[1][1]});
+    ao_shader_.set_vec2("u_full_size",
+                        {static_cast<float>(width_), static_cast<float>(height_)});
+    bind_texture(0, GL_TEXTURE_2D, half_depth_.texture);
+    draw_to(ao_raw_);
+    blur_half(ao_raw_, ao_);
+}
+
+// Deja en fog_ la luz y la transmitancia de la bruma, a media resolución. Los
+// rayos llevan tramado y pasan por el filtro; la bruma sola es ya lisa.
+void PostProcess::render_ground_fog(const FinishSettings& settings,
+                                    const FinishView& view) const {
     fog_shader_.use();
     view.set_sky(fog_shader_);
+    view.set_shadows(fog_shader_);
+    fog_shader_.set_int("u_veil", settings.ground_fog ? 1 : 0);
+    fog_shader_.set_int("u_sun_rays", settings.sun_rays ? 1 : 0);
     fog_shader_.set_vec3("u_camera_pos", view.camera_pos);
-    fog_shader_.set_vec3("u_cam_forward", view.camera_forward);
     fog_shader_.set_mat4("u_inv_vp",
                          glm::inverse(view.proj * glm::mat4(glm::mat3(view.view))));
     fog_shader_.set_float("u_domain_half", view.domain_half_m);
     fog_shader_.set_float("u_ground_fog", kGroundFogDensity * view.ground_fog);
     bind_texture(0, GL_TEXTURE_2D, half_depth_.texture);
     bind_texture(1, GL_TEXTURE_2D, view.fog_field);
-    draw_to(fog_);
+    draw_to(settings.sun_rays ? fog_raw_ : fog_);
+    if (settings.sun_rays) {
+        blur_half(fog_raw_, fog_);
+    }
 }
 
 void PostProcess::finish(const FinishSettings& settings, const FinishView& view) {
     glDisable(GL_DEPTH_TEST);
     glBindVertexArray(vao_);
 
-    const bool fog = settings.ground_fog && view.fog_field != 0 && view.ground_fog > 0.0f;
+    // Los rayos necesitan un medio que los haga visibles: sin campo de bruma
+    // (Luna, Marte) no hay ninguno.
+    const bool fog = (settings.ground_fog || settings.sun_rays) && view.fog_field != 0
+                  && view.ground_fog > 0.0f;
+    if (fog || settings.ambient_occlusion) {
+        render_half_depth(view);
+    }
+    if (settings.ambient_occlusion) {
+        render_ambient_occlusion(view);
+    }
     if (fog) {
-        render_ground_fog(view);
+        render_ground_fog(settings, view);
     }
 
     resolve_.use();
     resolve_.set_int("u_samples", samples_);
     resolve_.set_int("u_fog_enabled", fog ? 1 : 0);
+    resolve_.set_int("u_ao_enabled", settings.ambient_occlusion ? 1 : 0);
     resolve_.set_vec2("u_depth_linear", depth_linear(view.proj));
     bind_texture(1, GL_TEXTURE_2D_MULTISAMPLE, scene_depth_);
     bind_texture(2, GL_TEXTURE_2D, half_depth_.texture);
     bind_texture(3, GL_TEXTURE_2D, fog_.texture);
+    bind_texture(4, GL_TEXTURE_2D, ao_.texture);
     bind_texture(0, GL_TEXTURE_2D_MULTISAMPLE, scene_color_);
     draw_to(hdr_);
 
@@ -235,6 +280,7 @@ void PostProcess::finish(const FinishSettings& settings, const FinishView& view)
                output_viewport_[3]);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 
+    bind_texture(4, GL_TEXTURE_2D, 0);
     bind_texture(3, GL_TEXTURE_2D, 0);
     bind_texture(2, GL_TEXTURE_2D, 0);
     bind_texture(1, GL_TEXTURE_2D, 0);

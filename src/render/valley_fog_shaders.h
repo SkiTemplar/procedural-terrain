@@ -1,13 +1,14 @@
 #pragma once
 
 #include "render/atmosphere_glsl.h"
+#include "render/shadow_shaders.h"
 
 // Bruma baja (terrain/valley_fog.h) a media resolución: profundidad reducida,
 // integral de la bruma por píxel y ampliación guiada por la profundidad.
 namespace render {
 
-// Profundidad de vista (m) a media resolución. Un píxel de cada bloque de 2x2,
-// alternado en damero: guarda los dos lados de un borde fino.
+// Profundidad de vista (m) a media resolución. El mismo píxel de cada bloque
+// de 2x2: la oclusión deriva la normal de vecinos a paso constante.
 constexpr const char* kHalfDepthFrag = R"glsl(
 #version 460 core
 layout(binding = 0) uniform sampler2DMS u_depth;
@@ -15,7 +16,7 @@ uniform vec2 u_depth_linear; // proj[2][2], proj[3][2]
 out float view_depth;
 void main() {
     ivec2 h = ivec2(gl_FragCoord.xy);
-    ivec2 p = min(h * 2 + ((h.x + h.y) & 1), textureSize(u_depth) - 1);
+    ivec2 p = min(h * 2, textureSize(u_depth) - 1);
     float ndc = texelFetch(u_depth, p, 0).r * 2.0 - 1.0;
     view_depth = u_depth_linear.y / min(ndc + u_depth_linear.x, -1e-7);
 }
@@ -32,16 +33,34 @@ in vec2 v_uv;
 layout(binding = 0) uniform sampler2D u_view_depth;
 layout(binding = 1) uniform sampler2D u_fog_field; // r = cota del fondo, g = humedad
 uniform vec3 u_camera_pos;
-uniform vec3 u_cam_forward;
 uniform mat4 u_inv_vp; // sin traslación
 uniform float u_domain_half;
 uniform float u_ground_fog; // extinción (1/m) en el fondo con humedad 1
+uniform int u_veil;         // 1 = la bruma vela lo que tiene detrás
+uniform int u_sun_rays;     // 1 = las sombras del sol cortan la bruma cercana
 out vec4 frag_color; // rgb = luz dispersada, a = transmitancia
-)glsl" PT_GLSL_SKY_COMMON R"glsl(
+)glsl" PT_GLSL_SHADOW_COMMON PT_GLSL_SKY_COMMON R"glsl(
 const int kSteps = 12;
 const float kMaxDist = 20000.0; // plano lejano: la llanura exterior también se vela
 const float kLayerM = 32.0; // altura de escala de la capa
 
+// Rayos de sol: visibilidad del sol a lo largo de los primeros metros.
+const int kRaySteps = 20;
+const float kRayDist = 260.0;
+const float kRayGain = 5.0; // realce del haz donde alternan sol y sombra
+const float kShade = 0.35;   // luz difusa que queda en la bruma a la sombra
+
+float phase_droplet(float mu) {
+    const float g = 0.6;
+    return 0.0795775 * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * mu, 1.5);
+}
+float sun_visible(vec3 p, float view_depth) {
+    if (u_csm_enabled == 0) return 1.0;
+    int c = 0;
+    while (c < 3 && view_depth > u_csm_split[c]) ++c;
+    vec3 uvz = (u_csm_vp[c] * vec4(p, 1.0)).xyz * 0.5 + 0.5;
+    return textureGrad(u_csm_map, vec4(uvz.xy, float(c), uvz.z - u_csm_bias[c]), vec2(0.0), vec2(0.0));
+}
 // Media de exp(-max(h, 0) / H) en un tramo que va de la altura h0 a la h1.
 float layer_mean(float h0, float h1) {
     float a = min(h0, h1) / kLayerM, b = max(h0, h1) / kLayerM;
@@ -65,9 +84,34 @@ void main() {
                                                 u_camera_pos.y + dir.y * t1 - field.r);
         t0 = t1;
     }
-    float trans = exp(-u_ground_fog * tau);
+    float trans = exp(-u_ground_fog * tau * float(u_veil));
     vec3 light = kExposure * sky_color(normalize(vec3(dir.x, 0.03, dir.z)));
-    frag_color = vec4(light * (1.0 - trans), trans);
+    vec3 scattered = light * (1.0 - trans);
+    if (u_sun_rays != 0) {
+        float reach = min(dist, kRayDist);
+        float dt = reach / float(kRaySteps);
+        ivec2 px = ivec2(gl_FragCoord.xy) & 3;
+        float jitter = (float((px.x * 4 + px.y) * 7 & 15) + 0.5) / 16.0;
+        float along = dot(dir, u_cam_forward);
+        float lit = 0.0, all = 0.0;
+        for (int i = 0; i < kRaySteps; ++i) {
+            float t = (float(i) + jitter) * dt;
+            vec3 p = u_camera_pos + dir * t;
+            vec2 field = textureLod(u_fog_field, p.xz / (2.0 * u_domain_half) + 0.5, 0.0).rg;
+            float dens = field.g * exp(-max(p.y - field.r, 0.0) / kLayerM);
+            // Fundido del final del tramo: sin escalón a la distancia de corte.
+            dens *= 1.0 - smoothstep(0.6, 1.0, t / kRayDist);
+            all += dens;
+            lit += dens * sun_visible(p, t * along);
+        }
+        float shaded = 1.0 - exp(-u_ground_fog * (all - lit) * dt);
+        float beam = 1.0 - exp(-u_ground_fog * lit * dt);
+        vec3 sun = kSunIrradiance * kExposure * sun_transmittance(u_camera_pos.y)
+                 * phase_droplet(dot(dir, u_sun_dir));
+        scattered = max(scattered - light * shaded * (1.0 - kShade) * float(u_veil), vec3(0.0))
+                  + sun * beam * kRayGain * (1.0 - lit / max(all, 1e-6));
+    }
+    frag_color = vec4(scattered, u_veil != 0 ? trans : 1.0);
 }
 )glsl";
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "render/screen_ao_shaders.h"
 #include "render/tonemap_glsl.h"
 #include "render/valley_fog_shaders.h"
 
@@ -17,7 +18,7 @@ void main() {
 }
 )glsl";
 
-// Resuelve el MSAA de la escena HDR y le aplica la bruma baja. Media ponderada por 1/(1 + máximo)
+// Resuelve el MSAA de la escena HDR y le aplica la oclusión ambiental y la bruma. Media ponderada por 1/(1 + máximo)
 // (Karis 2013): promediar radiancia sin comprimir deja dentado el borde de una
 // hoja oscura contra el cielo, porque una sola muestra brillante manda.
 constexpr const char* kResolveFrag = R"glsl(
@@ -26,8 +27,10 @@ layout(binding = 0) uniform sampler2DMS u_scene;
 layout(binding = 1) uniform sampler2DMS u_depth;
 layout(binding = 2) uniform sampler2D u_half_depth;
 layout(binding = 3) uniform sampler2D u_fog;
+layout(binding = 4) uniform sampler2D u_ao;
 uniform int u_samples;
 uniform int u_fog_enabled;
+uniform int u_ao_enabled;
 uniform vec2 u_depth_linear; // proj[2][2], proj[3][2]
 out vec4 frag_color;
 )glsl" PT_GLSL_HALF_UPSAMPLE R"glsl(
@@ -40,11 +43,19 @@ void main() {
         sum += vec4(c * w, w);
     }
     vec3 color = sum.rgb / sum.a;
-    if (u_fog_enabled != 0) {
+    if (u_fog_enabled != 0 || u_ao_enabled != 0) {
         float ndc = texelFetch(u_depth, p, 0).r * 2.0 - 1.0;
         float depth = u_depth_linear.y / min(ndc + u_depth_linear.x, -1e-7);
-        vec4 fog = sample_half(u_fog, u_half_depth, gl_FragCoord.xy, depth);
-        color = color * fog.a + fog.rgb;
+        if (u_ao_enabled != 0) {
+            // Solo falta luz ambiente: lo que está a pleno sol se oscurece menos.
+            float ao = sample_half(u_ao, u_half_depth, gl_FragCoord.xy, depth).r;
+            float sunlit = smoothstep(0.25, 1.1, dot(color, vec3(0.2126, 0.7152, 0.0722)));
+            color *= mix(ao, 1.0, 0.15 + 0.55 * sunlit);
+        }
+        if (u_fog_enabled != 0) {
+            vec4 fog = sample_half(u_fog, u_half_depth, gl_FragCoord.xy, depth);
+            color = color * fog.a + fog.rgb;
+        }
     }
     frag_color = vec4(color, 1.0);
 }
