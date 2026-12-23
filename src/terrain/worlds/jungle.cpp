@@ -8,6 +8,7 @@
 
 #include "terrain/worlds/jungle.h"
 
+#include "terrain/floodplain_streams.h"
 #include "terrain/hydraulic_geometry.h"
 #include "terrain/lem.h"
 
@@ -88,6 +89,13 @@ constexpr float kBluffReposeTan = 0.5f;
 constexpr int kBluffIterations = 60;
 constexpr float kDisturbanceKm = 1.0f;
 constexpr float kDisturbanceYr = 60.0f;
+// Arroyos: cuenca de cabecera (fracción de la que la hidrología fina pide
+// para pintar un río: el cauce llega hecho a su nacimiento), y escalas de la
+// perturbación y de la heterogeneidad de su orilla (m).
+constexpr float kStreamHeadFraction = 0.5f;
+constexpr float kStreamDisturbance = 0.4f;
+constexpr float kStreamDisturbanceM = 150.0f;
+constexpr float kStreamHeterogeneityM = 400.0f;
 // Edad de la llanura anterior a la historia simulada y de la terraza.
 constexpr float kPreHistoryYr = 3000.0f;
 constexpr float kTerraceAgeYr = 1.0e9f;
@@ -251,6 +259,30 @@ floodplain::Result run_history(const PriorsContext& ctx, const Frame& f, const m
                                 initial_channel(ctx, f, mp.width_m), mp, hetero, disturb);
 }
 
+// Arroyos de la llanura y de la terraza: cada tramo de la red de drenaje migra
+// como el río, a su escala, y talla su lecho (terrain/floodplain_streams.h).
+std::vector<float> carve_streams(const PriorsContext& ctx, const Frame& f, float river_width_m,
+                                 const std::vector<float>& z, const JungleDrainage& drainage,
+                                 const std::vector<glm::vec2>& river_axis) {
+    const Noise& noise = ctx.noise;
+    const floodplain::Heterogeneity hetero = [&noise](glm::vec2 p) {
+        const glm::vec3 q{p.x / kStreamHeterogeneityM, 23.1f, p.y / kStreamHeterogeneityM};
+        return 1.0f + kBankHeterogeneity * noise.fbm(q, 2);
+    };
+    const meander::BankDisturbance disturb = [&noise](glm::vec2 p, float t) {
+        const glm::vec3 q{p.x / kStreamDisturbanceM, t / kDisturbanceYr,
+                          p.y / kStreamDisturbanceM};
+        return kStreamDisturbance * noise.fbm(q, 1);
+    };
+    floodplain::StreamParams sp;
+    sp.min_area_m2 = kStreamHeadFraction * ctx.cfg.river_flow_threshold
+                   * ctx.cfg.size_m * ctx.cfg.size_m / (1024.0f * 1024.0f);
+    sp.river_half_width_m = 0.5f * river_width_m;
+    return floodplain::carve_streams(f.grid, z,
+                                     {drainage.receiver, drainage.area_m2, drainage.filled_m},
+                                     river_axis, sp, hetero, disturb);
+}
+
 // Desplome del barranco: donde una celda supera el talud de reposo sobre una
 // vecina, la mitad del exceso baja a ella (conserva volumen). El cauce, las
 // barras y los diques quedan muy por debajo de ese talud y no se tocan.
@@ -292,6 +324,35 @@ void relax_bluffs(std::vector<float>& z, int res, float cell_m) {
     }
 }
 
+// Edad, aluvión y denudación de la superficie final: la tierra firme trae los
+// del LEM; la llanura, los de la historia del río.
+void fill_surface(const PriorsContext& ctx, const Frame& f, const floodplain::Valley& valley,
+                  const Terrace& terrace, JungleBuild& b) {
+    const floodplain::Result& h = b.history;
+    const std::size_t n = h.z.size();
+    b.surface_age_yr.resize(n);
+    b.alluvium_m.resize(n);
+    b.denudation.assign(n, 0.0f);
+    const floodplain::Params fp = history_params(ctx.cfg.seed);
+    for (std::size_t i = 0; i < n; ++i) {
+        const glm::vec2 p = f.grid.origin + f.grid.cell_m * glm::vec2{
+            static_cast<float>(i % static_cast<std::size_t>(f.sres)),
+            static_cast<float>(i / static_cast<std::size_t>(f.sres))};
+        // Más bajo que el fondo de la llanura solo está lo que un cauce corta.
+        const bool incised = h.z[i] < valley.bankfull(p) - kBackswampDepthM;
+        const bool firm = h.born_yr[i] < 0.0f && terrace.relief[i] > kTerraceMinM && !incised;
+        if (firm) {
+            b.surface_age_yr[i] = kTerraceAgeYr;
+            b.alluvium_m[i] = std::max(terrace.alluvium[i], 0.0f);
+            b.denudation[i] = terrace.denudation[i];
+            continue;
+        }
+        b.surface_age_yr[i] = h.born_yr[i] < 0.0f ? h.end_yr + kPreHistoryYr : h.end_yr - h.born_yr[i];
+        // Espesor del depósito fluvial sobre el lecho del eje.
+        b.alluvium_m[i] = std::max(h.z[i] - (valley.bankfull(p) - fp.thalweg_depth_m), 0.0f);
+    }
+}
+
 } // namespace
 
 JungleBuild build_jungle(const PriorsContext& ctx) {
@@ -318,48 +379,23 @@ JungleBuild build_jungle(const PriorsContext& ctx) {
     b.width_m = mp.width_m;
     b.history = run_history(ctx, f, mp, valley, std::move(z0));
     relax_bluffs(b.history.z, f.sres, f.grid.cell_m);
-    const floodplain::Result& h = b.history;
-    const std::size_t n = h.z.size();
-    b.surface_age_yr.resize(n);
-    b.alluvium_m.resize(n);
-    b.denudation.assign(n, 0.0f);
-    const floodplain::Params fp = history_params(ctx.cfg.seed);
-    for (std::size_t i = 0; i < n; ++i) {
-        const bool firm = h.born_yr[i] < 0.0f && terrace.relief[i] > kTerraceMinM;
-        const glm::vec2 p = f.grid.origin + f.grid.cell_m * glm::vec2{
-            static_cast<float>(i % static_cast<std::size_t>(f.sres)),
-            static_cast<float>(i / static_cast<std::size_t>(f.sres))};
-        if (firm) {
-            b.surface_age_yr[i] = kTerraceAgeYr;
-            b.alluvium_m[i] = std::max(terrace.alluvium[i], 0.0f);
-            b.denudation[i] = terrace.denudation[i];
-            continue;
-        }
-        b.surface_age_yr[i] = h.born_yr[i] < 0.0f ? h.end_yr + kPreHistoryYr : h.end_yr - h.born_yr[i];
-        // Espesor del depÃ³sito fluvial sobre el lecho del eje.
-        b.alluvium_m[i] = std::max(h.z[i] - (valley.bankfull(p) - fp.thalweg_depth_m), 0.0f);
-    }
-    b.drainage = river_drainage(h.z, f.sres, f.grid, h.axis, kExteriorBasinM2);
+    b.drainage = river_drainage(b.history.z, f.sres, f.grid, b.history.axis, kExteriorBasinM2);
+    b.history.z = carve_streams(ctx, f, mp.width_m, b.history.z, b.drainage, b.history.axis);
+    fill_surface(ctx, f, valley, terrace, b);
+    b.drainage = river_drainage(b.history.z, f.sres, f.grid, b.history.axis, kExteriorBasinM2);
     return b;
 }
 
-// Red de drenaje del relieve final en la rejilla simulada. El cauce activo
-// es la ruta de drenaje del río: sobre una llanura casi plana el árbol D8 de
-// un priority-flood no distingue el cauce de su entorno, así que la
-// receptora de cada celda del eje es la siguiente del eje y el aporte exterior
-// entra por la primera. El resto de la rejilla drena por priority-flood hacia
-// la celda por la que sale el cauce (el resto del borde es cerrado).
-JungleDrainage river_drainage(const std::vector<float>& z, int sres, const floodplain::Grid& grid,
-                              const std::vector<glm::vec2>& axis, float inflow_m2) {
-    const auto inside = [&](glm::ivec2 c) {
-        return c.x >= 0 && c.y >= 0 && c.x < sres && c.y < sres;
-    };
-    // Celdas del eje en orden de flujo (muestreo a media celda).
+namespace {
+
+// Celdas del eje en orden de flujo (muestreo a media celda).
+std::vector<std::uint32_t> axis_chain(const std::vector<glm::vec2>& axis,
+                                      const floodplain::Grid& grid, int sres) {
     std::vector<std::uint32_t> chain;
     const auto visit = [&](glm::vec2 p) {
         const glm::vec2 g = (p - grid.origin) / grid.cell_m;
         const glm::ivec2 c{static_cast<int>(std::lround(g.x)), static_cast<int>(std::lround(g.y))};
-        if (!inside(c)) {
+        if (c.x < 0 || c.y < 0 || c.x >= sres || c.y >= sres) {
             return;
         }
         const auto i = static_cast<std::uint32_t>(index(c.x, c.y, sres));
@@ -375,22 +411,22 @@ JungleDrainage river_drainage(const std::vector<float>& z, int sres, const flood
         }
     }
     if (!axis.empty()) visit(axis.back());
-    const std::size_t n = z.size();
-    JungleDrainage out;
-    out.receiver.resize(n);
-    std::iota(out.receiver.begin(), out.receiver.end(), 0u);
-    out.area_m2.assign(n, grid.cell_m * grid.cell_m);
-    if (chain.empty()) {
-        return out;
-    }
+    return chain;
+}
+
+// Priority-flood desde las celdas de `chain`. Al salir una celda de la cola,
+// las vecinas más bajas ya tienen su cota definitiva: drena por la de mayor
+// pendiente (la más baja sin más favorecería siempre las diagonales); en un
+// llano o en una depresión llena, por la celda que la inundó.
+void flood_from(const std::vector<std::uint32_t>& chain, const std::vector<float>& z, int sres,
+                JungleDrainage& out) {
     struct Item {
         float h;
         std::uint32_t i;
         bool operator>(const Item& o) const { return h > o.h || (h == o.h && i > o.i); }
     };
     std::priority_queue<Item, std::vector<Item>, std::greater<>> open;
-    std::vector<std::uint8_t> done(n, 0);
-    const std::uint32_t exit = chain.back();
+    std::vector<std::uint8_t> done(z.size(), 0);
     for (const auto i : chain) {
         if (!done[i]) open.push({z[i], i});
         done[i] = 1;
@@ -400,34 +436,37 @@ JungleDrainage river_drainage(const std::vector<float>& z, int sres, const flood
         open.pop();
         const int cx = static_cast<int>(c.i % static_cast<std::uint32_t>(sres));
         const int cz = static_cast<int>(c.i / static_cast<std::uint32_t>(sres));
-        for (int dz = -1; dz <= 1; ++dz) {
-            for (int dx = -1; dx <= 1; ++dx) {
-                const glm::ivec2 nb{cx + dx, cz + dz};
-                if ((dx == 0 && dz == 0) || !inside(nb)) {
-                    continue;
-                }
-                const auto j = static_cast<std::uint32_t>(index(nb.x, nb.y, sres));
-                if (done[j]) {
-                    continue;
-                }
-                done[j] = 1;
-                out.receiver[j] = c.i;
-                open.push({std::max(z[j], c.h), j});
+        float steepest = 0.0f;
+        for (int n = 0; n < 9; ++n) {
+            const int nx = cx + n % 3 - 1;
+            const int nz = cz + n / 3 - 1;
+            if (n == 4 || nx < 0 || nz < 0 || nx >= sres || nz >= sres) {
+                continue;
             }
+            const auto j = static_cast<std::uint32_t>(index(nx, nz, sres));
+            if (done[j]) {
+                const float slope = (c.h - out.filled_m[j]) / (n % 2 == 0 ? 1.4142f : 1.0f);
+                if (slope > steepest) {
+                    steepest = slope;
+                    out.receiver[c.i] = j;
+                }
+                continue;
+            }
+            done[j] = 1;
+            out.receiver[j] = c.i;
+            out.filled_m[j] = std::max(z[j], c.h);
+            open.push({out.filled_m[j], j});
         }
     }
-    // La última aparición de una celda en el eje manda: su receptora tiene
-    // siempre un índice de eje mayor, así que no hay ciclos.
-    for (std::size_t k = 0; k + 1 < chain.size(); ++k) {
-        out.receiver[chain[k]] = chain[k + 1];
-    }
-    out.receiver[exit] = exit;
-    out.area_m2[chain.front()] += inflow_m2;
-    // Acumulación por orden topológico (Kahn): el eje reordena el árbol.
+}
+
+// Acumulación del área por orden topológico (Kahn): el eje reordena el árbol.
+void accumulate_area(JungleDrainage& d) {
+    const auto n = static_cast<std::uint32_t>(d.receiver.size());
     std::vector<std::uint32_t> donors(n, 0);
     for (std::uint32_t i = 0; i < n; ++i) {
-        if (out.receiver[i] != i) {
-            ++donors[out.receiver[i]];
+        if (d.receiver[i] != i) {
+            ++donors[d.receiver[i]];
         }
     }
     std::vector<std::uint32_t> ready;
@@ -439,15 +478,45 @@ JungleDrainage river_drainage(const std::vector<float>& z, int sres, const flood
     while (!ready.empty()) {
         const std::uint32_t i = ready.back();
         ready.pop_back();
-        const std::uint32_t r = out.receiver[i];
+        const std::uint32_t r = d.receiver[i];
         if (r == i) {
             continue;
         }
-        out.area_m2[r] += out.area_m2[i];
+        d.area_m2[r] += d.area_m2[i];
         if (--donors[r] == 0) {
             ready.push_back(r);
         }
     }
+}
+
+} // namespace
+
+// Red de drenaje del relieve final en la rejilla simulada. El cauce activo
+// es la ruta de drenaje del río: sobre una llanura casi plana el árbol D8 de
+// un priority-flood no distingue el cauce de su entorno, así que la
+// receptora de cada celda del eje es la siguiente del eje y el aporte exterior
+// entra por la primera. El resto de la rejilla drena por priority-flood hacia
+// la celda por la que sale el cauce (el resto del borde es cerrado).
+JungleDrainage river_drainage(const std::vector<float>& z, int sres, const floodplain::Grid& grid,
+                              const std::vector<glm::vec2>& axis, float inflow_m2) {
+    const std::vector<std::uint32_t> chain = axis_chain(axis, grid, sres);
+    JungleDrainage out;
+    out.receiver.resize(z.size());
+    std::iota(out.receiver.begin(), out.receiver.end(), 0u);
+    out.area_m2.assign(z.size(), grid.cell_m * grid.cell_m);
+    out.filled_m = z;
+    if (chain.empty()) {
+        return out;
+    }
+    flood_from(chain, z, sres, out);
+    // La última aparición de una celda en el eje manda: su receptora tiene
+    // siempre un índice de eje mayor, así que no hay ciclos.
+    for (std::size_t k = 0; k + 1 < chain.size(); ++k) {
+        out.receiver[chain[k]] = chain[k + 1];
+    }
+    out.receiver[chain.back()] = chain.back();
+    out.area_m2[chain.front()] += inflow_m2;
+    accumulate_area(out);
     return out;
 }
 

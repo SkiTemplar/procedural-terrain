@@ -15,6 +15,7 @@ namespace terrain {
 struct JungleDrainage {
     std::vector<std::uint32_t> receiver;
     std::vector<float> area_m2;
+    std::vector<float> filled_m;  // cota con las depresiones llenas
 };
 
 struct JungleBuild {

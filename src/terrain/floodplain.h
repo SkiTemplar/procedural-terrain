@@ -15,7 +15,8 @@
 //    al cauce (Pizzuto 1987) y con la lámina que queda sobre el suelo: los
 //    diques junto al cauce llegan a la cota de crecida, la llanura lejana se
 //    queda baja (bajíos y cochas) y los lagos viejos se colmatan.
-// La edad de cada celda es el tiempo desde su última remodelación.
+// La edad de cada celda es el tiempo desde su último depósito: la orilla que el
+// cauce corta es superficie vieja.
 
 #include "terrain/meander.h"
 
@@ -72,7 +73,7 @@ struct Params {
 
 struct Result {
     std::vector<float> z;
-    std::vector<float> born_yr;     // última remodelación; < 0 = nunca
+    std::vector<float> born_yr;     // último depósito; < 0 = nunca
     std::vector<meander::Cutoff> oxbows;
     std::vector<glm::vec2> axis;    // eje final
     float end_yr = 0.0f;
