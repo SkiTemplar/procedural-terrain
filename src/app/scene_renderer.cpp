@@ -10,6 +10,7 @@
 #include "terrain/shore_waves.h"
 #include "terrain/world_recipe.h"
 #include "ui/debug_ui.h"
+#include "veg/veg_lod.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/mat4x4.hpp>
@@ -143,6 +144,7 @@ void set_land_uniforms(const render::Shader& shader, const terrain::TerrainData&
 
 SceneRenderer::SceneRenderer()
     : terrain_shader_(render::kTerrainVert, render::kTerrainFrag),
+      depth_terrain_shader_(render::kDepthTerrainVert, render::kShadowFrag),
       veg_shader_(render::kVegVert, render::kVegFrag),
       grass_shader_(render::kGrassVert, render::kGrassFrag),
       fauna_shader_(fauna::make_shader()),
@@ -202,39 +204,24 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
         }
         shadow_map_.bind_texture(PT_SHADOW_MAP_UNIT);
 
-        const terrain::WorldRecipe recipe = terrain::recipe_for(world->data.config.world);
-        terrain_shader_.use();
-        set_common_uniforms(terrain_shader_, camera, aspect, state, airless, sky);
-        set_shadow_uniforms(terrain_shader_, camera, state.csm_shadows);
-        terrain_shader_.set_float("u_smooth_blend", 1.0f);
-        terrain_shader_.set_int("u_smooth_shading", state.smooth_shading ? 1 : 0);
-        terrain_shader_.set_float("u_sea_level", world->data.config.sea_level);
-        terrain_shader_.set_float("u_sharp_relief", recipe.sharp_normals ? 1.0f : 0.0f);
-        terrain_shader_.set_float("u_sand_ripples", recipe.aeolian_sand ? 1.0f : 0.0f);
-        const float w_rad = world->data.config.wind_dir_deg * 0.01745329f;
-        terrain_shader_.set_vec3("u_wind_dir", {std::cos(w_rad), 0.0f, std::sin(w_rad)});
-        set_veg_fade_uniforms(terrain_shader_, state);
-        world->vegetation.bind_canopy(PT_CANOPY_UNIT);
-        world->ground.bind_detail_textures(terrain_shader_, state.detail_textures,
-                                           state.detail_texture_intensity);
-        timer_.begin(render::GpuPass::Terrain);
-        terrain_stats_.triangles += world->ground.draw_visible();
-        if (world->plinth) {
-            // Zócalo vertical de diorama: normal geométrica de la pared, sin
-            // dosel, ni texturas de suelo, ni sombras CSM proyectadas encima.
-            terrain_shader_.set_float("u_smooth_blend", 0.0f);
-            terrain_shader_.set_int("u_smooth_shading", 0);
-            terrain_shader_.set_int("u_detail_enabled", 0);
-            terrain_shader_.set_int("u_csm_enabled", 0);
-            terrain_shader_.set_float("u_sand_ripples", 0.0f);
-            const GLboolean culled = glIsEnabled(GL_CULL_FACE);
-            glDisable(GL_CULL_FACE);
-            world->plinth->draw();
-            if (culled) {
-                glEnable(GL_CULL_FACE);
-            }
+        // Profundidad del terreno antes que nada: los árboles que tapa una
+        // ladera se descartan (y el recorte por oclusión la ve), y el color
+        // del terreno, que va después, solo se calcula donde ninguna copa lo
+        // tapa. En una selva cerrada es casi todo el suelo. Desde tan alto que
+        // no se dibuja ningún árbol no ahorra nada y se salta.
+        const bool depth_first =
+            veg::distance_to_aabb(camera.position, world->ground.bounds_min(),
+                                  world->ground.bounds_max()) < state.veg_draw_distance;
+        if (depth_first) {
+            depth_terrain_shader_.use();
+            depth_terrain_shader_.set_mat4("u_view", camera.view());
+            depth_terrain_shader_.set_mat4("u_proj", camera.proj(aspect));
+            timer_.begin(render::GpuPass::Terrain);
+            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            world->ground.draw_visible();
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            timer_.end();
         }
-        timer_.end();
 
         veg_shader_.use();
         set_common_uniforms(veg_shader_, camera, aspect, state, airless, sky);
@@ -251,6 +238,42 @@ void SceneRenderer::draw(World* world, const render::Camera& camera, float aspec
         timer_.begin(render::GpuPass::Veg);
         world->vegetation.draw(render::Frustum(camera.proj(aspect) * camera.view()),
                                camera.position, state.veg_draw_distance);
+        timer_.end();
+
+        const terrain::WorldRecipe recipe = terrain::recipe_for(world->data.config.world);
+        terrain_shader_.use();
+        set_common_uniforms(terrain_shader_, camera, aspect, state, airless, sky);
+        set_shadow_uniforms(terrain_shader_, camera, state.csm_shadows);
+        terrain_shader_.set_float("u_smooth_blend", 1.0f);
+        terrain_shader_.set_int("u_smooth_shading", state.smooth_shading ? 1 : 0);
+        terrain_shader_.set_float("u_sea_level", world->data.config.sea_level);
+        terrain_shader_.set_float("u_sharp_relief", recipe.sharp_normals ? 1.0f : 0.0f);
+        terrain_shader_.set_float("u_sand_ripples", recipe.aeolian_sand ? 1.0f : 0.0f);
+        const float w_rad = world->data.config.wind_dir_deg * 0.01745329f;
+        terrain_shader_.set_vec3("u_wind_dir", {std::cos(w_rad), 0.0f, std::sin(w_rad)});
+        set_veg_fade_uniforms(terrain_shader_, state);
+        world->vegetation.bind_canopy(PT_CANOPY_UNIT);
+        world->ground.bind_detail_textures(terrain_shader_, state.detail_textures,
+                                           state.detail_texture_intensity);
+        timer_.begin(render::GpuPass::Terrain);
+        glDepthFunc(GL_LEQUAL);
+        terrain_stats_.triangles += world->ground.draw_visible();
+        glDepthFunc(GL_LESS);
+        if (world->plinth) {
+            // Zócalo vertical de diorama: normal geométrica de la pared, sin
+            // dosel, ni texturas de suelo, ni sombras CSM proyectadas encima.
+            terrain_shader_.set_float("u_smooth_blend", 0.0f);
+            terrain_shader_.set_int("u_smooth_shading", 0);
+            terrain_shader_.set_int("u_detail_enabled", 0);
+            terrain_shader_.set_int("u_csm_enabled", 0);
+            terrain_shader_.set_float("u_sand_ripples", 0.0f);
+            const GLboolean culled = glIsEnabled(GL_CULL_FACE);
+            glDisable(GL_CULL_FACE);
+            world->plinth->draw();
+            if (culled) {
+                glEnable(GL_CULL_FACE);
+            }
+        }
         timer_.end();
 
         // Césped del LOD cercano: shader propio con viento + desvanecido

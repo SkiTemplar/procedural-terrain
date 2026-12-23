@@ -83,6 +83,19 @@ float csm_visibility(vec3 p, vec3 n) {
 }
 )glsl"
 
+// Profundidad previa del terreno con la cámara: misma expresión que
+// kTerrainVert (invariant), para que su color pase luego con GL_LEQUAL.
+constexpr const char* kDepthTerrainVert = R"glsl(
+#version 460 core
+layout (location = 0) in vec3 a_pos;
+uniform mat4 u_view;
+uniform mat4 u_proj;
+invariant gl_Position;
+void main() {
+    gl_Position = u_proj * u_view * vec4(a_pos, 1.0);
+}
+)glsl";
+
 // Pase de profundidad: solo posición en el espacio del sol, sin fragment útil.
 constexpr const char* kShadowTerrainVert = R"glsl(
 #version 460 core

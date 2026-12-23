@@ -33,6 +33,7 @@ out vec3 v_color_smooth;
 flat out vec3 v_normal_ref; // normal de la ladera a la escala de la faceta
 out vec2 v_light;
 out vec4 v_canopy; // rgb follaje del dosel, a = peso de mezcla (interpolado)
+invariant gl_Position; // la misma profundidad que kDepthTerrainVert
 
 // Sombreado propio del dosel visto desde lejos: copas con cara de sombra y
 // huecos sombreados entre ellas devuelven menos luz que un plano del mismo
