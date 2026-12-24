@@ -8,7 +8,7 @@
 // labran canales ladera abajo. Isótropas, a media distancia se veían motas.
 #define PT_GLSL_ROCK_RELIEF R"glsl(
 const int kRockOctaves = 4;
-const int kRockFineOctaves = 5;     // roca sin estratos: grano de ~30 cm de cerca
+const int kRockFineOctaves = 6;     // roca sin estratos: grano de ~3 cm de cerca
 const float kRockScaleM = 38.0;    // resalte mayor; cada octava, 3.4 veces menor
 const float kRockLacunarity = 3.4;
 const float kRockSlope = 0.34;     // hondura del resalte relativa a su tamaño
@@ -18,6 +18,15 @@ const float kRockFallStretch = 0.13; // ancho entre largo de un canal
 const float kRockFallWanderM = 22.0; // serpenteo del canal
 const float kRockGrainTone = 0.33;   // contraste del grano fino en roca sin estratos
 const float kRockFallTone = 0.34;    // canal oscuro (agua, líquenes), espolón claro
+// Por debajo del metro la roca rompe en salientes y rincones irregulares: cada
+// escala se deforma con la anterior. Solo se resuelve a pocos metros. Plegar el
+// ruido para sacar aristas dibujaba gusanos a dos metros de la pared.
+const int kRockBrokenFrom = 3;
+const float kRockBrokenSlope = 0.46;
+// Giro entre escalas: con las rejillas alineadas se veían cuadros.
+const mat3 kRockTurn = mat3(0.36, 0.48, -0.80, -0.80, 0.60, 0.00, 0.48, 0.64, 0.60);
+const float kRockBrokenLacunarity = 5.8; // tres escalas: 97, 17 y 3 cm
+const float kRockCreviceTone = 0.42;   // el rincón guarda sombra, polvo y liquen
 const float kRockSectorRad = 0.39269908; // 22,5°
 
 float rock_hash(vec3 p) {
@@ -43,6 +52,26 @@ vec4 rock_noise(vec3 x) {
                           k2 + k5 * u.z + k4 * u.x + k7 * u.z * u.x,
                           k3 + k6 * u.x + k5 * u.y + k7 * u.x * u.y));
 }
+vec3 rock_corner(vec3 i) {
+    return fract(rock_hash(i) * vec3(1.0, 61.7, 389.3)) * 2.0 - 1.0;
+}
+// Ruido de gradiente 3D con su gradiente analítico, centrado en 0. El de valor
+// tiene mesetas cuadradas que de cerca enseñan la rejilla.
+vec4 rock_gradient_noise(vec3 x) {
+    vec3 i = floor(x), f = fract(x);
+    vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    vec3 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+    vec4 sum = vec4(0.0);
+    for (int k = 0; k < 8; ++k) {
+        vec3 o = vec3(k & 1, (k >> 1) & 1, k >> 2);
+        vec3 g = rock_corner(i + o);
+        vec3 w = mix(1.0 - u, u, o), dw = mix(-du, du, o);
+        float v = dot(g, f - o);
+        sum += vec4(v, g) * (w.x * w.y * w.z)
+             + vec4(0.0, v * vec3(dw.x * w.y * w.z, w.x * dw.y * w.z, w.x * w.y * dw.z));
+    }
+    return sum;
+}
 // Canales de un sector de orientación: ruido estirado en el plano vertical que
 // contiene la línea de caída. (valor, gradiente en el mundo por metro × escala).
 vec4 rock_chute(vec3 pos, float wander, float scale, float sector) {
@@ -66,6 +95,9 @@ float rock_relief(vec3 pos, float dist, float amount, vec3 slope_n, bool chutes,
     float sector = 0.0;
     float next = 0.0;
     float wander = 0.0;
+    float crevice = 0.0;
+    float broken = kRockBrokenSlope;
+    mat3 turn = kRockTurn;
     if (chutes) {
         float s = atan(slope_n.z, slope_n.x) / kRockSectorRad + 8.0;
         sector = floor(s);
@@ -83,16 +115,25 @@ float rock_relief(vec3 pos, float dist, float amount, vec3 slope_n, bool chutes,
             c += next > 0.0 ? next * rock_chute(pos + shift, wander, scale, sector + 1.0) : vec4(0.0);
             grad += fade * kRockSlope * c.yzw;
             tone += fade * (c.x - 0.5);
+        } else if (chutes && i >= kRockBrokenFrom) {
+            vec4 n = rock_gradient_noise(turn * (pos * stretch) / scale + shift);
+            vec3 g = n.yzw * turn;
+            grad += fade * broken * g * stretch;
+            broken *= 0.80;
+            crevice -= fade * n.x;
+            shift += 0.12 * n.yzw;   // cada escala rompe sobre la anterior
+            turn = kRockTurn * turn;
         } else {
             vec4 n = rock_noise(pos * stretch / scale + shift);
             grad += fade * kRockSlope * n.yzw * stretch;
             height += fade * (n.x - 0.5);
         }
-        scale /= kRockLacunarity;
+        scale /= chutes && i >= kRockBrokenFrom ? kRockBrokenLacunarity : kRockLacunarity;
         shift += vec3(17.3, 5.1, 41.7);
     }
     grad -= normal * dot(grad, normal);
     normal = normalize(normal - amount * grad);
-    return 1.0 + amount * ((chutes ? kRockGrainTone : 0.16) * clamp(height, -0.8, 0.8) + kRockFallTone * clamp(tone, -0.8, 0.8));
+    return 1.0 + amount * ((chutes ? kRockGrainTone : 0.16) * clamp(height, -0.8, 0.8) + kRockFallTone * clamp(tone, -0.8, 0.8)
+                           - kRockCreviceTone * clamp(crevice, -0.6, 0.6));
 }
 )glsl"
