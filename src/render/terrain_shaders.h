@@ -6,6 +6,7 @@
 #include "render/ground_layers_glsl.h"
 #include "render/rock_relief_glsl.h"
 #include "render/shadow_shaders.h"
+#include "render/stony_ground_glsl.h"
 #include "render/terrain_shader_constants.h"
 
 namespace render {
@@ -169,7 +170,7 @@ vec2 material_warp(vec2 w) {
     return vec2(nx, nz) * 2.0 * k;
 }
 
-)glsl" "#ifndef PT_VEG\n" PT_GLSL_GROUND_LAYERS "#endif\n" R"glsl(
+)glsl" "#ifndef PT_VEG\n" PT_GLSL_GROUND_LAYERS PT_GLSL_STONY_GROUND "#endif\n" R"glsl(
 // Texturas PBR cercanas. Coste en lecturas de textura por fragmento:
 // - caso común (un material, planar): 4 texelFetch R8UI + 2 albedo + 2 normal
 //   = 8 (donde el peso antitiling es 0 o 1 solo se hace una de las dos
@@ -549,6 +550,12 @@ void main() {
 
     float rock = 0.0;
 #ifndef PT_VEG
+    // Pavimento de piedras: suelo tendido y, en el erg, solo donde no hay arena.
+    if (u_stony_ground > 0.0 && u_smooth_blend > 0.5) {
+        float ground = u_stony_ground * smoothstep(0.80, 0.93, n_map.y)
+                     * (u_sand_ripples > 0.5 ? 1.0 - sand : 1.0);
+        albedo *= stony_ground(v_world_pos, dist_cam, max(length(dpdx), length(dpdy)), ground, normal);
+    }
     // Roca desnuda: ladera empinada sin verde ni nieve. Ni la arena suelta ni
     // el regolito se agrietan. La pendiente es la de la ladera (n_map): con la
     // de la cara, cada triángulo recibía otra dosis y la roca salía facetada.
