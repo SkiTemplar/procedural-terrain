@@ -286,6 +286,10 @@ void SceneRenderer::draw_scene(World* world, const render::Camera& camera, float
         // Con aire y sin plantas que lo sujeten, el viento se lleva el fino.
         const bool stony = recipe.aeolian_sand || (recipe.has_atmosphere && !recipe.has_life);
         terrain_shader_.set_float("u_stony_ground", stony ? 1.0f : 0.0f);
+        // Pradera: los mundos verdes sin capas de color ni selva cerrada.
+        const bool turf = recipe.has_life && !recipe.aeolian_sand && !recipe.graded_rivers
+                       && world->data.strata.empty();
+        terrain_shader_.set_float("u_turf", turf ? 1.0f : 0.0f);
         const float w_rad = world->data.config.wind_dir_deg * 0.01745329f;
         terrain_shader_.set_vec3("u_wind_dir", {std::cos(w_rad), 0.0f, std::sin(w_rad)});
         set_veg_fade_uniforms(terrain_shader_, state);

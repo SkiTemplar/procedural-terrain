@@ -8,6 +8,7 @@
 #include "render/shadow_shaders.h"
 #include "render/stony_ground_glsl.h"
 #include "render/terrain_shader_constants.h"
+#include "render/turf_glsl.h"
 
 namespace render {
 
@@ -170,7 +171,7 @@ vec2 material_warp(vec2 w) {
     return vec2(nx, nz) * 2.0 * k;
 }
 
-)glsl" "#ifndef PT_VEG\n" PT_GLSL_GROUND_LAYERS PT_GLSL_STONY_GROUND "#endif\n" R"glsl(
+)glsl" "#ifndef PT_VEG\n" PT_GLSL_GROUND_LAYERS PT_GLSL_STONY_GROUND PT_GLSL_TURF "#endif\n" R"glsl(
 // Texturas PBR cercanas. Coste en lecturas de textura por fragmento:
 // - caso común (un material, planar): 4 texelFetch R8UI + 2 albedo + 2 normal
 //   = 8 (donde el peso antitiling es 0 o 1 solo se hace una de las dos
@@ -461,6 +462,12 @@ void main() {
     if (u_layers_enabled != 0) {
         float footprint = max(length(dpdx), length(dpdy)); // m por píxel
         albedo = ground_layers(albedo, v_world_pos, normal, footprint, sand);
+    }
+    if (u_turf > 0.0 && blend > 0.0 && underwater < 0.5) {
+        float herb = u_turf * blend * turf_amount(albedo);
+        if (herb > 0.01) {
+            albedo = turf(albedo, v_world_pos, max(length(dpdx), length(dpdy)), herb, normal);
+        }
     }
     // Dosel lejano: donde los árboles ya no se dibujan, el suelo toma el color
     // de las copas que tiene encima (la misma población que de cerca, a 8 m por
