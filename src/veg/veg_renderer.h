@@ -54,13 +54,14 @@ public:
 
     // Desvanecido del sotobosque (PT_GLSL_UNDERSTORY_FADE, distancia 3D a la
     // cámara): bajo dosel cerrado (>= kClosedCanopyCover capas de copa) entre
-    // closed_start y closed_end; en cualquier sitio entre far_start y far_end.
+    // closed_start y closed_end; en cualquier sitio entre far_start y far_end,
+    // donde una mata ya baja del píxel y solo aporta centelleo.
     // Las teselas en que ya se ha desvanecido entero no se dibujan.
     struct UnderstoryFade {
         float closed_start = 150.0f;
         float closed_end = 250.0f;
-        float far_start = 1200.0f;
-        float far_end = 1500.0f;
+        float far_start = 380.0f;
+        float far_end = 640.0f;
     };
     static constexpr UnderstoryFade kUnderstoryFade{};
     static constexpr float kClosedCanopyCover = 1.2f;

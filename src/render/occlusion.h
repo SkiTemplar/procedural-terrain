@@ -190,7 +190,8 @@ private:
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, boxes);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, original);
         glDispatchCompute((count + 63) / 64, 1, 1);
-        glMemoryBarrier(GL_COMMAND_BARRIER_BIT);
+        // La segunda pasada lee como SSBO lo que escribe la primera.
+        glMemoryBarrier(GL_COMMAND_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
     }
 
     static constexpr const char* kReduceSrc = R"glsl(

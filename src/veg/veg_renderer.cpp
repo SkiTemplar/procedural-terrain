@@ -1004,10 +1004,6 @@ void VegRenderer::draw_cells(const render::Frustum& volume, Pass pass,
     const glm::vec2 cam{camera_pos.x, camera_pos.z};
     // Margen de media diagonal de celda para no cortar lotes por el centro.
     const float far_cutoff = max_distance + kCellSize * 0.71f;
-    // Matas/arbustos (~0.5 m) dejan de dibujarse a >~400 m: allí su tamaño
-    // angular cae bajo ~1 px y solo aportan centelleo/aliasing — el "confeti"
-    // de vegetación (auditoría 2026-07-09). Antes se dibujaban hasta 900 m.
-    const float near_cutoff = std::min(400.0f, max_distance) + kCellSize * 0.71f;
 
     commands_.clear();
     boxes_.clear();
@@ -1033,7 +1029,6 @@ void VegRenderer::draw_cells(const render::Frustum& volume, Pass pass,
     std::sort(order_.begin(), order_.end());
     for (const auto& [cell_distance, c] : order_) {
         const Cell& cell = cells_[c];
-        const float dist = glm::length(cam - cell.center);
         // Por tesela: fuera si está vacía, si queda entera más allá del
         // desvanecido (sus instancias ya tienen escala 0 en el shader) o si no
         // hace falta en este pase. LOD por la distancia 3D a su caja: desde el
@@ -1063,7 +1058,9 @@ void VegRenderer::draw_cells(const render::Frustum& volume, Pass pass,
         }
         emit_batches(cell, cell.batches_far, far_lod, occludable, positions_only,
                      stats.triangles);
-        if (understory && dist <= near_cutoff) {
+        // Las matas las corta su desvanecido, tesela a tesela: un corte por
+        // celda las hacía aparecer de golpe en bloques de 512 m.
+        if (understory && cell_distance <= kUnderstoryFade.far_end) {
             const size_t before = stats.near_triangles;
             emit_batches(cell, cell.batches_near, near_lod, occludable, positions_only,
                          stats.near_triangles);
