@@ -370,7 +370,7 @@ vec3 sun_glint(vec3 n, vec3 v, float alpha2) {
     float d = alpha2 / (3.14159265 * dd * dd);
     float vis = 0.5 / (nl * sqrt(nv * nv * (1.0 - alpha2) + alpha2)
                      + nv * sqrt(nl * nl * (1.0 - alpha2) + alpha2) + 1e-5);
-    float f = 0.02 + 0.98 * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+    float f = 0.02 + 0.98 * pow(1.0 - clamp(dot(v, h), 0.0, 1.0), 5.0);
     return vec3(1.0, 0.95, 0.86) * (3.4557 * d * vis * f * nl);
 }
 )glsl" R"glsl(
@@ -424,7 +424,7 @@ Swash shore_swash(float elev, ShoreWave s, float fw) {
 // una película plana.
 vec3 wet_sheen(vec3 view_dir, float sheen) {
     vec3 r = reflect(-view_dir, vec3(0.0, 1.0, 0.0));
-    float f = 0.02 + 0.98 * pow(1.0 - max(view_dir.y, 0.0), 5.0);
+    float f = 0.02 + 0.98 * pow(1.0 - clamp(view_dir.y, 0.0, 1.0), 5.0);
     return sheen * 0.6 * f * sky_color(r);
 }
 
@@ -612,7 +612,9 @@ Optics water_optics(WaterSurf surf, vec3 view_dir, float optical_depth, float ma
         fresnel = sea_fresnel(surf.n, view_dir, refl);
     } else {
         refl = reflect(-view_dir, surf.n);
-        float cos_v = max(dot(view_dir, surf.n), 0.0);
+        // Cota superior: el producto de dos unitarios pasa de 1 por redondeo y
+        // pow() con base negativa da NaN (mirando el agua en vertical).
+        float cos_v = clamp(dot(view_dir, surf.n), 0.0, 1.0);
         fresnel = 0.02 + 0.98 * pow(1.0 - cos_v, 5.0);
     }
     fresnel *= refl_k;

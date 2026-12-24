@@ -39,10 +39,14 @@ void main() {
     vec4 sum = vec4(0.0);
     for (int i = 0; i < u_samples; ++i) {
         vec3 c = texelFetch(u_scene, p, i).rgb;
+        // Una sola muestra no finita acabaría en un bloque negro de cientos de
+        // píxeles: el resplandor la reparte por toda la pirámide.
+        if (any(isnan(c)) || any(isinf(c))) continue;
+        c = max(c, vec3(0.0));
         float w = 1.0 / (1.0 + max(c.r, max(c.g, c.b)));
         sum += vec4(c * w, w);
     }
-    vec3 color = sum.rgb / sum.a;
+    vec3 color = sum.rgb / max(sum.a, 1e-4);
     if (u_fog_enabled != 0 || u_ao_enabled != 0) {
         float ndc = texelFetch(u_depth, p, 0).r * 2.0 - 1.0;
         float depth = u_depth_linear.y / min(ndc + u_depth_linear.x, -1e-7);

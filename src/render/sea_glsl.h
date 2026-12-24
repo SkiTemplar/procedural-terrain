@@ -311,7 +311,7 @@ WaterSurf sea_waves(vec2 xz, vec2 wd, float sea_k) {
 float sea_fresnel(vec3 n, vec3 view_dir, out vec3 refl) {
     vec3 n_r = normalize(mix(vec3(0.0, 1.0, 0.0), n, 0.8));
     refl = reflect(-view_dir, n_r);
-    float cos_v = max(dot(view_dir, n_r), 0.0);
+    float cos_v = clamp(dot(view_dir, n_r), 0.0, 1.0);
     float k = mix(kSeaReflectance, kSeaGrazingRefl, smoothstep(0.80, 0.985, 1.0 - cos_v));
     return max((0.02 + 0.98 * pow(1.0 - cos_v, 5.0)) * k, 0.02);
 }

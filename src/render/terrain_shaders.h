@@ -898,7 +898,7 @@ void main() {
         }
         // Reflectancia y nube reflejada como el mar (kSeaReflectance = 0.55,
         // kSeaCloudRefl = 0.12 en water_shaders.h): el horizonte casa.
-        float fresnel = 0.04 + 0.96 * pow(1.0 + dir.y, 5.0);
+        float fresnel = 0.04 + 0.96 * pow(clamp(1.0 + dir.y, 0.0, 1.0), 5.0);
         const vec3 deep = vec3(0.015, 0.19, 0.34);
         vec3 body = deep * (0.45 + 0.55 * max(u_sun_dir.y, 0.0));
         vec3 refl = vec3(dir.x, -dir.y, dir.z);
