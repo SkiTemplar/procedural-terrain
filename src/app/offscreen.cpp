@@ -128,8 +128,8 @@ terrain::TerrainData obtain_world(const terrain::TerrainConfig& cfg, const std::
             return std::move(*cached);
         }
     }
-    terrain::TerrainData data = terrain::generate(cfg, [](const char* phase) {
-        std::cout << "  fase: " << phase << std::endl;
+    terrain::TerrainData data = terrain::generate(cfg, [&secs](const char* phase) {
+        std::cout << "  fase: " << phase << " (t = " << secs() << " s)" << std::endl;
     });
     std::cout << "terreno generado en " << secs() << " s (seed " << cfg.seed << ")" << std::endl;
     if (!cache.empty() && !terrain::save_world_cache(cache, data)) {
