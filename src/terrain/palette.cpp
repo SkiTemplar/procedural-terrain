@@ -932,7 +932,9 @@ glm::vec3 Palette::face(glm::vec3 base, Material m, glm::vec3 n, float y, float 
     return glm::clamp(face_variation(c, m, cx, cz, id), glm::vec3{0.0f}, glm::vec3{1.0f});
 }
 
-float Palette::material_cover(Material m, float wx, float wz, float step_m) const {
+// Media de un campo por celda con núcleo de tienda de 2.5 pasos. `value(i)` = valor de la celda.
+template <class Value>
+float Palette::node_average(float wx, float wz, float step_m, Value value) const {
     const auto& hf = data_->height;
     const int last = hf.resolution() - 1;
     const float cell = hf.cell_size();
@@ -954,11 +956,26 @@ float Palette::material_cover(Material m, float wx, float wz, float step_m) cons
             const float w = wj * tent(static_cast<float>(i) - fx);
             const int cx = std::clamp(static_cast<int>(std::lround(static_cast<float>(i) * to_cell)), 0, last);
             total += w;
-            acc += data_->material[static_cast<size_t>(cz) * static_cast<size_t>(last + 1)
-                                   + static_cast<size_t>(cx)] == m ? w : 0.0f;
+            acc += w * value(static_cast<size_t>(cz) * static_cast<size_t>(last + 1)
+                             + static_cast<size_t>(cx));
         }
     }
     return acc / total;
+}
+
+float Palette::material_cover(Material m, float wx, float wz, float step_m) const {
+    return node_average(wx, wz, step_m,
+                        [&](size_t i) { return data_->material[i] == m ? 1.0f : 0.0f; });
+}
+
+// La cobertura sale del espesor: la arena se adelgaza hacia el pie de la duna.
+// Con el material (arena sí o no por celda) el contacto era una sierra.
+float Palette::sand_cover(float wx, float wz, float step_m) const {
+    if (data_->sand_m.size() != data_->material.size()) {
+        return material_cover(Material::Sand, wx, wz, step_m);
+    }
+    return node_average(wx, wz, step_m,
+                        [&](size_t i) { return sand_sheet_cover(data_->sand_m[i]); });
 }
 
 // Parte del color de un nodo que viene de la serie estratificada: el fragment
@@ -998,7 +1015,7 @@ Palette::Layers Palette::layers(Material m, float forest_density, float climate,
     const bool erg_sand = m == Material::Sand && has_world_sand();
     const Material under = erg_sand ? Material::Gravel : m;
     if (has_world_sand() && (erg_sand || m == Material::Gravel || retains_snow(m))) {
-        out.sand = material_cover(Material::Sand, cx, cz, step);
+        out.sand = sand_cover(cx, cz, step);
     }
     if (m == Material::Snow) {
         out.base = snow_wall(f);

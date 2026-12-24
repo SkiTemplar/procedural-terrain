@@ -20,6 +20,13 @@ struct DryHerb {
 // cambia. En los demás, la hierba del bioma, agostada por el déficit local.
 DryHerb dry_herb(const GroundLook& look, float deficit) noexcept;
 
+// Fracción de suelo tapada por una lámina de arena de `thickness_m`: la mitad a
+// 25 cm, el espesor desde el que la clasificación llama arena a la celda.
+[[nodiscard]] constexpr float sand_sheet_cover(float thickness_m) noexcept {
+    constexpr float kHalfCoverM = 0.25f;
+    return thickness_m > 0.0f ? thickness_m / (thickness_m + kHalfCoverM) : 0.0f;
+}
+
 // Paleta del suelo (C4): color final por material con gradientes anclados a
 // los campos del mundo generado — nivel del mar, línea de nieve efectiva,
 // cumbre real y litología del LEM — nunca a cotas absolutas (review paleta
@@ -160,7 +167,10 @@ private:
     float strata_share(Material m, float forest_density, const FaceCtx& f) const;
     // Fracción de celdas de material `m` alrededor de un punto (núcleo de
     // tienda de 2.5 pasos): continua, sin el salto de la celda más próxima.
+    template <class Value>
+    float node_average(float wx, float wz, float step_m, Value value) const;
     float material_cover(Material m, float wx, float wz, float step_m) const;
+    float sand_cover(float wx, float wz, float step_m) const;
     glm::vec3 face_variation(glm::vec3 c, Material m, float cx, float cz,
                              std::uint32_t id) const;
 };

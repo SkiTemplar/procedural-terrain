@@ -3,6 +3,7 @@
 
 #include "terrain/aeolian.h"
 #include "terrain/generator.h"
+#include "terrain/palette.h"
 #include "terrain/preset.h"
 #include "terrain/world_recipe.h"
 #include "terrain/worlds/dunes.h"
@@ -325,3 +326,13 @@ TEST(MundoDunes, CarasDeAvalanchaYBarloventoTendido) {
     EXPECT_LE(m.dune_height_p50_m, 150.0f);
 }
 
+TEST(MundoDunes, LaArenaCubreSegunSuEspesor) {
+    EXPECT_EQ(terrain::sand_sheet_cover(0.0f), 0.0f);
+    EXPECT_FLOAT_EQ(terrain::sand_sheet_cover(0.25f), 0.5f);
+    float previous = 0.0f;
+    for (const float m : {0.05f, 0.25f, 1.0f, 5.0f, 20.0f}) {
+        EXPECT_GT(terrain::sand_sheet_cover(m), previous);
+        previous = terrain::sand_sheet_cover(m);
+    }
+    EXPECT_GT(previous, 0.95f); // en plena duna no asoma el suelo
+}
