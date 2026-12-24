@@ -80,6 +80,7 @@ constexpr float kAncientSurfaceYr = 1.0e9f;
 // Gneis del zócalo: gris de la roca sana y gris pardo de la zona de fractura.
 constexpr glm::vec3 kGneissSound{0.29f, 0.295f, 0.31f};
 constexpr glm::vec3 kGneissFractured{0.38f, 0.375f, 0.365f};
+constexpr glm::vec3 kBasaltScree{0.25f, 0.24f, 0.23f};  // el basalto parte en oscuro
 constexpr glm::vec3 kGneissScree{0.58f, 0.585f, 0.59f}; // fractura fresca, sin pátina
 // Liquen sobre roca silícea en clima húmedo: costra gris verdosa, sin el ocre
 // de las calizas secas.
@@ -246,7 +247,7 @@ Palette::Palette(const TerrainData& data)
     // aluvial de la selva): la roca volcánica es solo del volcán.
     volcanic_ = data.config.world == WorldKind::Volcano && !data.surface_age_yr.empty();
     crystalline_ = recipe_for(data.config.world).crystalline_basement;
-    scree_fresh_ = crystalline_ ? kGneissScree : kScreeFresh;
+    scree_fresh_ = volcanic_ ? kBasaltScree : (crystalline_ ? kGneissScree : kScreeFresh);
     has_snow_ = !barren_ && (data.max_height_m > snow_line_ - 2.0f * kSnowBelowM
                              || recipe_for(data.config.world).relief_snowfields);
     const auto sand = recipe_for(data.config.world).sand_rgb;
