@@ -45,7 +45,7 @@ struct ColorGrade {
         case WorldKind::Volcano:
             return make(1.0f, 1.08f, 0.32f, {0.94f, 0.98f, 1.09f}, {1.02f, 1.00f, 0.97f});
         case WorldKind::Mars:
-            return make(1.0f, 1.08f, 0.32f, {1.07f, 0.97f, 0.94f}, {1.03f, 1.00f, 0.95f});
+            return make(1.0f, 0.90f, 0.30f, {1.02f, 0.99f, 0.97f}, {1.02f, 1.00f, 0.96f});
         case WorldKind::Jungle: // bajo el dosel, sombra verde azulada y claros dorados
             return make(1.10f, 1.04f, 0.24f, {0.92f, 1.00f, 1.08f}, {1.03f, 1.00f, 0.95f});
         case WorldKind::Fjord: // cielo alto del norte: fría y contenida

@@ -97,13 +97,13 @@ constexpr int kLemIterations = 150; // las mismas que el generador
 // claros (sulfatos) y basaltos noeicos masivos. Espesores en m, litología
 // 0 = dura … 1 = blanda y resistencia relativa a talus_slope.
 constexpr std::array kColumn{
-    Stratum{70.0f, 0.05f, 3.5f, {0.30f, 0.22f, 0.18f}},   // colada basáltica hespérica
-    Stratum{90.0f, 0.90f, 0.70f, {0.58f, 0.36f, 0.25f}},  // toba y polvo cementado, ocre
-    Stratum{60.0f, 0.60f, 1.40f, {0.72f, 0.55f, 0.43f}},  // depósito claro estratificado
-    Stratum{110.0f, 0.10f, 3.00f, {0.32f, 0.25f, 0.21f}}, // basaltos noeicos
-    Stratum{80.0f, 0.85f, 0.75f, {0.52f, 0.33f, 0.25f}},  // arcillas y megabrecha
-    Stratum{140.0f, 0.15f, 2.50f, {0.29f, 0.23f, 0.21f}}, // basalto masivo
-    Stratum{400.0f, 0.50f, 1.60f, {0.43f, 0.30f, 0.24f}}, // corteza fracturada
+    Stratum{70.0f, 0.05f, 3.5f, {0.30f, 0.22f, 0.18f}, 11.0f, 0.10f}, // colada basáltica hespérica
+    Stratum{90.0f, 0.90f, 0.70f, {0.58f, 0.36f, 0.25f}, 4.0f, 0.12f},  // toba y polvo cementado, ocre
+    Stratum{60.0f, 0.60f, 1.40f, {0.72f, 0.55f, 0.43f}, 3.0f, 0.14f},  // depósito claro estratificado
+    Stratum{110.0f, 0.10f, 3.00f, {0.32f, 0.25f, 0.21f}, 14.0f, 0.10f}, // basaltos noeicos
+    Stratum{80.0f, 0.85f, 0.75f, {0.52f, 0.33f, 0.25f}, 5.0f, 0.12f},  // arcillas y megabrecha
+    Stratum{140.0f, 0.15f, 2.50f, {0.29f, 0.23f, 0.21f}, 16.0f, 0.10f}, // basalto masivo
+    Stratum{400.0f, 0.50f, 1.60f, {0.43f, 0.30f, 0.24f}, 7.0f, 0.12f}, // corteza fracturada
 };
 constexpr float kThicknessJitter = 0.20f;
 

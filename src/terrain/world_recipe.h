@@ -75,8 +75,8 @@ inline constexpr SkyParams kMarsSky{
     .sun_angular_radius_rad = 0.00305f,
     .water_clouds = 0.0f,
     .valley_fog = 0.0f,
-    .ambient_sky_rgb = {0.86f, 0.62f, 0.44f},
-    .ambient_ground_rgb = {0.36f, 0.22f, 0.14f},
+    .ambient_sky_rgb = {0.82f, 0.68f, 0.55f},
+    .ambient_ground_rgb = {0.34f, 0.25f, 0.18f},
     .sun_rgb = {1.0f, 0.93f, 0.84f},
     .horizon_ground_rgb = {0.46f, 0.28f, 0.17f},
 };

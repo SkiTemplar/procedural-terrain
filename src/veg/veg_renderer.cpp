@@ -7,6 +7,7 @@
 #include "terrain/world_recipe.h"
 #include "veg/canopy_layer.h"
 #include "veg/models.h"
+#include "veg/ejecta_blocks.h"
 #include "veg/shore_plants.h"
 #include "veg/snow_mask.h"
 #include "veg/species_registry.h"
@@ -798,6 +799,22 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
         }
     }
 
+    // Bloques de impacto: basalto a medio cubrir del polvo claro del regolito.
+    constexpr float kBlockDust = 0.45f;
+    constexpr float kBlockGain = 2.1f; // el modelo lleva gris de roca húmeda
+    const terrain::RegolithColor regolith = terrain::recipe_for(cfg.world).regolith;
+    const auto block_channel = [&](std::size_t c) {
+        return kBlockGain * std::lerp(regolith.dark_tint[c], regolith.bright_tint[c], kBlockDust);
+    };
+    const glm::vec3 block_rgb{block_channel(0), block_channel(1), block_channel(2)};
+    for (const BlockSite& b : ejecta_blocks(data, sampler)) {
+        const float light = (0.70f + 0.30f * sampler.shadow_at(b.position.x, b.position.z))
+                          * (0.75f + 0.25f * sampler.sky_ao_at(b.position.x, b.position.z));
+        const glm::vec3 t = block_rgb * (b.value * light);
+        cell_of(b.position.x, b.position.z)
+            .species[static_cast<std::size_t>(terrain::Species::Boulder)]
+            .push_back(render::Instance{{b.position, b.scale}, {t, b.yaw}});
+    }
     // Borde del agua: agua quieta, orilla y playa.
     for (const auto& sites : {floating_plants(data), reed_beds(data, sampler),
                               strand_plants(data, sampler)}) {
