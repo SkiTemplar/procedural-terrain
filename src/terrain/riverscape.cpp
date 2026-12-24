@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <span>
 
 namespace terrain {
@@ -125,10 +126,15 @@ void connect_lake_effluents(Heightfield& hf, Hydrology& out,
         std::size_t j = exit;
         std::size_t guard = 0;
         const std::size_t max_steps = total;
+        // El caudal crece en cada paso, como en el D8: la cinta y la corriente
+        // reconocen la celda de aguas abajo por tener más caudal, y con un
+        // valor constante el efluente se quedaba sin receptora.
+        float effluent = kEffluentFlow * river_threshold;
         while (j != kNoDownstream && !out.lake[j]
                && hf.data()[j] > sea_level - 1.0f && guard < max_steps) {
             from_lake[j] = 1;
-            out.flow[j] = std::max(out.flow[j], kEffluentFlow * river_threshold);
+            out.flow[j] = std::max(out.flow[j], effluent);
+            effluent = std::nextafter(out.flow[j], std::numeric_limits<float>::max());
             if (guard < 2) {
                 hf.data()[j] = std::min(hf.data()[j], notch);
                 notch -= 0.25f;

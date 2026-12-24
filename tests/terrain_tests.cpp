@@ -708,6 +708,28 @@ TEST(Hidrologia, UnLagoInteriorDesaguaConRioVisible) {
     EXPECT_TRUE(effluent_at_lip)
         << "el lago no desagua con un río visible en el labio";
 
+    // El caudal crece aguas abajo: la cinta y la corriente buscan la receptora
+    // entre las vecinas con más caudal, así que ninguna celda puede quedarse
+    // sin ella antes del mar.
+    int stranded = 0;
+    for (int z = 1; z < res - 1; ++z) {
+        for (int x = 1; x < res - 1; ++x) {
+            const size_t i = static_cast<size_t>(z) * res + x;
+            if (hy.lake[i] || hy.flow[i] < threshold || std::isnan(hy.water_level[i])
+                || hf.at(x, z) <= cfg.sea_level + 1.0f) {
+                continue;
+            }
+            bool grows = false;
+            for (int dz = -1; dz <= 1; ++dz) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    grows |= hy.flow[static_cast<size_t>(z + dz) * res + (x + dx)] > hy.flow[i];
+                }
+            }
+            stranded += grows ? 0 : 1;
+        }
+    }
+    EXPECT_EQ(stranded, 0) << "celdas de río sin vecina de más caudal";
+
     // Y el agua del efluente llega hasta la costa (lámina pintada a cota baja).
     bool water_reaches_coast = false;
     for (size_t i = 0; i < hy.water_level.size() && !water_reaches_coast; ++i) {
