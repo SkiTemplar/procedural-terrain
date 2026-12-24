@@ -96,6 +96,10 @@ constexpr float kDesertDust = 0.55f;    // fracción de arena/barniz sobre el ca
 
 // Paja: gramínea agostada, la misma en el suelo y en la brizna.
 constexpr glm::vec3 kStraw{0.62f, 0.55f, 0.31f};
+// Matorral seco (artemisa, sabina rastrera) visto como cubierta: hoja gris
+// verdosa y la sombra que guarda debajo.
+constexpr glm::vec3 kScrubGround{0.27f, 0.28f, 0.19f};
+constexpr float kScrubMaxCover = 0.70f;
 // Suelo desnudo del bioma entre el que la hierba pasa de verde a la suya.
 constexpr float kAridBareLo = 0.05f;
 constexpr float kAridBareHi = 0.35f;
@@ -532,6 +536,11 @@ glm::vec3 Palette::ground(Material m, float forest_density, float climate,
                 soil = glm::mix(soil, soil * kWetSoilTint, wet_fringe(y, wx, wz));
             }
             c = glm::mix(c, soil, bare);
+        }
+        // El matorral de los biomas secos va a corros, los mismos de la siembra.
+        if (look.scrub_cover > 0.0f) {
+            const float scrub = look.scrub_cover * shrub_patch(cx, cz) * (1.0f - stand_density);
+            c = glm::mix(c, kScrubGround, std::min(scrub, kScrubMaxCover));
         }
     } else if (m == Material::Sand) {
         // Arena de ribera (limo y arena fina húmedos junto a un cauce): parda

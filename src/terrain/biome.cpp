@@ -205,12 +205,12 @@ const std::array<BiomeTraits, kBiomeCount> kBiomes{{
      kAtlanticGrass, {0.22f, 0.42f, 0.20f}, {0.33f, 0.28f, 0.20f}, kBorealSpecies},
     {"bosque templado", {0.25f, 0.62f, 0.20f}, 1.0f, 1.0f, 1.0f, 0.10f, 1.0f, 0.0f, 0.0f,
      1500.0f, kAtlanticGrass, kAtlanticFloor, kLeafLitter, kTemperateSpecies},
-    {"estepa", {0.86f, 0.80f, 0.45f}, 0.06f, 0.7f, 0.35f, 0.05f, 0.6f, 0.45f, 0.8f, 3000.0f,
+    {"estepa", {0.86f, 0.80f, 0.45f}, 0.06f, 0.7f, 0.35f, 0.14f, 0.6f, 0.45f, 0.8f, 3000.0f,
      {0.66f, 0.60f, 0.36f}, {0.50f, 0.48f, 0.30f}, {0.45f, 0.38f, 0.26f}, kSteppeSpecies},
     {"mediterraneo", {0.62f, 0.62f, 0.25f}, 0.35f, 0.8f, 0.7f, 0.10f, 0.55f, 0.30f, 0.6f,
      2000.0f, {0.58f, 0.58f, 0.34f}, {0.36f, 0.40f, 0.24f}, {0.42f, 0.34f, 0.24f},
      kMediterraneanSpecies},
-    {"sabinar y pinar abierto", {0.55f, 0.50f, 0.30f}, 0.30f, 0.7f, 0.8f, 0.04f, 0.5f, 0.40f,
+    {"sabinar y pinar abierto", {0.55f, 0.50f, 0.30f}, 0.30f, 0.7f, 0.8f, 0.12f, 0.5f, 0.40f,
      0.7f, 5000.0f, {0.60f, 0.58f, 0.36f}, {0.42f, 0.42f, 0.28f}, {0.40f, 0.35f, 0.25f},
      kWoodlandSpecies},
     {"desierto", {0.93f, 0.62f, 0.38f}, 0.03f, 0.6f, 0.25f, 0.025f, 0.15f, 0.85f, 0.3f,
@@ -473,10 +473,20 @@ float heath_cover(Biome b) noexcept {
     }
 }
 
+float scrub_cover(Biome b) noexcept {
+    switch (b) {
+        case Biome::Steppe: return 0.32f;
+        case Biome::Woodland: return 0.34f;
+        case Biome::Desert: return 0.10f;
+        default: return 0.0f;
+    }
+}
+
 GroundLook ground_look(Biome b) noexcept {
     const BiomeTraits& t = biome_traits(b);
     return {t.grass_color, t.floor_color, t.litter_color, t.bare_soil,
-            t.drought_bare, t.grass_cover, t.succession_yr, gap_regrowth(b), heath_cover(b)};
+            t.drought_bare, t.grass_cover, t.succession_yr, gap_regrowth(b), heath_cover(b),
+            scrub_cover(b)};
 }
 
 } // namespace terrain

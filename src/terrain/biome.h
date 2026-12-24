@@ -210,7 +210,11 @@ struct GroundLook {
     float succession_yr = 1000.0f;
     float gap_regrowth = 0.0f; // gap_regrowth() del bioma
     float heath_cover = 0.0f;  // heath_cover() del bioma
+    float scrub_cover = 0.0f;  // scrub_cover() del bioma
 };
+
+// Suelo que tapa de media el matorral de los biomas secos [0, 1].
+[[nodiscard]] float scrub_cover(Biome b) noexcept;
 
 [[nodiscard]] GroundLook ground_look(Biome b) noexcept;
 

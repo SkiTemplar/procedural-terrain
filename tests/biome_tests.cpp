@@ -210,3 +210,14 @@ TEST(Bioma, DeterministaPorSeed) {
     EXPECT_EQ(a.biome, b.biome);
     EXPECT_EQ(a.forest_density, b.forest_density);
 }
+
+TEST(Biomas, ElMatorralDelSueloSoloCubreLosBiomasSecosYLlegaAlCampo) {
+    EXPECT_GT(terrain::scrub_cover(Biome::Steppe), 0.0f);
+    EXPECT_GT(terrain::scrub_cover(Biome::Woodland), 0.0f);
+    EXPECT_FLOAT_EQ(terrain::scrub_cover(Biome::TemperateForest), 0.0f);
+
+    terrain::TerrainData data{.height = terrain::Heightfield(16, 1600.0f)};
+    data.biome.assign(data.height.data().size(), Biome::Steppe);
+    EXPECT_NEAR(terrain::ground_look_at(data, 0.0f, 0.0f).scrub_cover,
+                terrain::scrub_cover(Biome::Steppe), 1e-5f);
+}
