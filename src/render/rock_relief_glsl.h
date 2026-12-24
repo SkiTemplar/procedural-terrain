@@ -16,7 +16,7 @@ const float kRockPixelRad = 0.0013; // ángulo de un píxel a 1080p
 const int kRockFallOctaves = 2;     // escalas que siguen la línea de caída
 const float kRockFallStretch = 0.13; // ancho entre largo de un canal
 const float kRockFallWanderM = 22.0; // serpenteo del canal
-const float kRockGrainTone = 0.28;   // contraste del grano fino en roca sin estratos
+const float kRockGrainTone = 0.33;   // contraste del grano fino en roca sin estratos
 const float kRockFallTone = 0.34;    // canal oscuro (agua, líquenes), espolón claro
 const float kRockSectorRad = 0.39269908; // 22,5°
 
@@ -73,8 +73,10 @@ float rock_relief(vec3 pos, float dist, float amount, vec3 slope_n, bool chutes,
         wander = kRockFallWanderM * (rock_noise(pos / 90.0 + 5.0).x - 0.5);
     }
     int octaves = chutes ? kRockFineOctaves : kRockOctaves;
+    // Tamaño de píxel, en periodos, entre el que una escala se apaga.
+    vec2 limit = chutes ? vec2(0.14, 0.38) : vec2(0.08, 0.25);
     for (int i = 0; i < octaves; ++i) {
-        float fade = 1.0 - smoothstep(0.08, 0.25, dist * kRockPixelRad / scale);
+        float fade = 1.0 - smoothstep(limit.x, limit.y, dist * kRockPixelRad / scale);
         if (fade <= 0.0) break;
         if (chutes && i < kRockFallOctaves) {
             vec4 c = next < 1.0 ? (1.0 - next) * rock_chute(pos + shift, wander, scale, sector) : vec4(0.0);

@@ -332,6 +332,17 @@ glm::vec3 canopy_tint(float hue_r, float value_r, float dryness, float climate,
     return t * (1.0f + 0.16f * variety * (value_r - 0.5f)) * (1.0f + 0.30f * vigor);
 }
 
+// Hoja de clima frío: corta, cerosa y con poca clorofila, da un verde más gris
+// y pardo que la del bosque templado. Devuelve el tinte que lo consigue.
+constexpr float kColdFoliageGrey = 0.55f;
+glm::vec3 cold_foliage(const glm::vec3& tint, const glm::vec3& foliage, float cold) {
+    const glm::vec3 c = tint * foliage;
+    const float luma = glm::dot(c, glm::vec3{0.2126f, 0.7152f, 0.0722f});
+    const glm::vec3 dull = luma * glm::vec3{1.02f, 1.02f, 0.78f};
+    return glm::mix(c, dull, kColdFoliageGrey * glm::clamp(cold, 0.0f, 1.0f))
+         / glm::max(foliage, glm::vec3{1e-3f});
+}
+
 // Probabilidades del sitio para los árboles y arbustos según el rodal:
 // claros del régimen de perturbación, espesura del rodal, aclarado en
 // pendiente fuerte (suelo somero, deslizamientos) y ecotono bajo el límite
@@ -671,9 +682,11 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                                   * young_growth;
                 // Base bien hundida: en pendiente los troncos no quedan al aire.
                 const glm::vec3 crown =
-                    look.living ? canopy_tint(hue_r, value_r, site_dry, site_climate, look.conifer,
-                                              look.deciduous, vigor, stand_cast, autumn, clump,
-                                              terrain::canopy_variety(biome))
+                    look.living ? cold_foliage(
+                                      canopy_tint(hue_r, value_r, site_dry, site_climate, look.conifer,
+                                                  look.deciduous, vigor, stand_cast, autumn, clump,
+                                                  terrain::canopy_variety(biome)),
+                                      look.foliage, niche.cold)
                                 : glm::vec3{0.85f + 0.30f * value_r};
                 const glm::vec3 t = crown * veg_light;
                 // La copa en bandera apunta a sotavento; el resto gira al azar.
