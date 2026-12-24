@@ -18,17 +18,56 @@ namespace {
 // Serie de referencia (de techo a muro), inspirada en la de Island in the
 // Sky: Kayenta y Wingate forman la meseta y su cantil, Chinle y Moenkopi el
 // talud, White Rim el banco blanco intermedio, Organ Rock otro talud y Cedar
-// Mesa la garganta interior. Espesores en m, litología 0 = dura … 1 = blanda,
-// resistencia relativa a talus_slope (45°) y color de la roca fresca.
-constexpr std::array kColumn{
-    Stratum{45.0f, 0.30f, 1.6f, {0.64f, 0.42f, 0.33f}},   // Kayenta: ledges pardo-lila
-    Stratum{110.0f, 0.00f, 4.0f, {0.74f, 0.40f, 0.23f}},  // Wingate: cantil anaranjado
-    Stratum{80.0f, 0.85f, 0.75f, {0.60f, 0.47f, 0.45f}},  // Chinle: talud gris-violáceo
-    Stratum{90.0f, 1.00f, 0.70f, {0.56f, 0.32f, 0.24f}},  // Moenkopi: lutita chocolate
-    Stratum{50.0f, 0.05f, 3.5f, {0.85f, 0.80f, 0.68f}},   // White Rim: banco crema
-    Stratum{100.0f, 0.95f, 0.75f, {0.66f, 0.37f, 0.27f}}, // Organ Rock: talud rojo
-    Stratum{220.0f, 0.10f, 3.0f, {0.82f, 0.71f, 0.58f}},  // Cedar Mesa: arenisca clara
-    Stratum{400.0f, 0.45f, 1.6f, {0.60f, 0.56f, 0.50f}},  // Elephant Canyon: calizas
+// Mesa la garganta interior. Espesores en m, litología 0 = dura … 1 = blanda y
+// resistencia relativa a talus_slope (45°).
+struct Formation {
+    float thickness_m;
+    float lith;
+    float strength;
+};
+constexpr std::array kFormations{
+    Formation{45.0f, 0.30f, 1.6f},   // Kayenta: repisas
+    Formation{110.0f, 0.00f, 4.0f},  // Wingate: cantil
+    Formation{80.0f, 0.85f, 0.75f},  // Chinle: talud
+    Formation{90.0f, 1.00f, 0.70f},  // Moenkopi: talud de lutita
+    Formation{50.0f, 0.05f, 3.5f},   // White Rim: banco
+    Formation{100.0f, 0.95f, 0.75f}, // Organ Rock: talud
+    Formation{220.0f, 0.10f, 3.0f},  // Cedar Mesa: garganta interior
+    Formation{400.0f, 0.45f, 1.6f},  // Elephant Canyon
+};
+
+// Miembros de cada formación: fracción de su espesor, color de la roca fresca
+// y bancos. Miden menos que la celda del LEM, así que erosionan con la ley de
+// su formación y solo se distinguen por el color.
+struct Member {
+    std::size_t formation;
+    float fraction;
+    glm::vec3 color;
+    float bed_m;
+    float bed_contrast;
+};
+constexpr std::array kMembers{
+    Member{0, 0.35f, {0.60f, 0.43f, 0.35f}, 4.0f, 0.10f},  // repisa superior
+    Member{0, 0.27f, {0.55f, 0.37f, 0.31f}, 2.5f, 0.14f},  // limolitas
+    Member{0, 0.38f, {0.61f, 0.42f, 0.33f}, 4.0f, 0.10f},  // repisa inferior
+    Member{1, 1.00f, {0.64f, 0.38f, 0.26f}, 26.0f, 0.05f}, // arenisca eólica masiva
+    Member{2, 0.44f, {0.54f, 0.37f, 0.31f}, 4.0f, 0.16f},  // limolitas rojas
+    Member{2, 0.12f, {0.56f, 0.46f, 0.37f}, 3.0f, 0.10f},  // Black Ledge
+    Member{2, 0.44f, {0.50f, 0.40f, 0.34f}, 3.5f, 0.16f},  // arcillas grises
+    Member{3, 0.36f, {0.49f, 0.29f, 0.22f}, 2.5f, 0.15f},  // lutita chocolate
+    Member{3, 0.10f, {0.55f, 0.36f, 0.27f}, 2.0f, 0.10f},  // resalte
+    Member{3, 0.54f, {0.48f, 0.28f, 0.21f}, 2.5f, 0.15f},  // lutita
+    Member{4, 1.00f, {0.78f, 0.71f, 0.60f}, 9.0f, 0.05f},  // arenisca crema
+    Member{5, 0.42f, {0.56f, 0.33f, 0.25f}, 4.0f, 0.13f},  // talud rojo
+    Member{5, 0.10f, {0.60f, 0.39f, 0.29f}, 3.0f, 0.08f},  // resalte
+    Member{5, 0.48f, {0.54f, 0.31f, 0.24f}, 4.0f, 0.13f},  // talud rojo
+    Member{6, 0.25f, {0.74f, 0.62f, 0.50f}, 12.0f, 0.07f}, // arenisca clara
+    Member{6, 0.06f, {0.57f, 0.36f, 0.28f}, 3.0f, 0.12f},  // capas rojas
+    Member{6, 0.28f, {0.72f, 0.59f, 0.47f}, 12.0f, 0.07f}, // arenisca
+    Member{6, 0.07f, {0.55f, 0.35f, 0.28f}, 3.0f, 0.12f},  // capas rojas
+    Member{6, 0.34f, {0.70f, 0.58f, 0.47f}, 12.0f, 0.07f}, // arenisca
+    Member{7, 0.07f, {0.50f, 0.45f, 0.40f}, 3.0f, 0.12f},  // margas
+    Member{7, 0.93f, {0.55f, 0.50f, 0.45f}, 6.0f, 0.12f},  // alternancia
 };
 // Variación del espesor de cada capa entre seeds (fracción): cuencas
 // sedimentarias distintas, misma sucesión.
@@ -90,10 +129,17 @@ float seed_scalar(const Noise& noise, float a, float b) {
 }
 
 std::vector<Stratum> seeded_column(const Noise& noise) {
-    std::vector<Stratum> layers(kColumn.begin(), kColumn.end());
-    for (std::size_t k = 0; k < layers.size(); ++k) {
+    std::array<float, kFormations.size()> thickness{};
+    for (std::size_t k = 0; k < kFormations.size(); ++k) {
         const float j = seed_scalar(noise, 13.7f + 5.3f * static_cast<float>(k), -29.1f);
-        layers[k].thickness_m *= 1.0f + kThicknessJitter * j;
+        thickness[k] = kFormations[k].thickness_m * (1.0f + kThicknessJitter * j);
+    }
+    std::vector<Stratum> layers;
+    layers.reserve(kMembers.size());
+    for (const Member& m : kMembers) {
+        const Formation& f = kFormations[m.formation];
+        layers.push_back({m.fraction * thickness[m.formation], f.lith, f.strength, m.color,
+                          m.bed_m, m.bed_contrast});
     }
     return layers;
 }

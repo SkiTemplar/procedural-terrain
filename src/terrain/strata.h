@@ -20,6 +20,10 @@ struct Stratum {
     // se desmorona hasta su talud.
     float strength = 1.0f;
     glm::vec3 color{0.6f, 0.5f, 0.4f}; // color de la roca fresca de la capa
+    // Bancos de la capa: espesor medio (m; 0 = masiva, sin bancos a la vista) y
+    // contraste de valor entre uno y otro.
+    float bed_m = 0.0f;
+    float bed_contrast = 0.0f;
 };
 
 // Serie estratificada: la formación depende de la cota de la ROCA, no de la
@@ -59,6 +63,9 @@ struct OutcropFields {
 // (strata_color_at_depth: el mismo color por profundidad bajo el techo; con él
 // se hornea la tabla que el fragment lee por píxel.)
 [[nodiscard]] glm::vec3 strata_color_at_depth(const Stratigraphy& strata, float depth_m);
+// Fracción de cantil masivo [0,1] de la capa a esa profundidad: la pared que
+// aguanta casi vertical es la que se cubre de barniz del desierto.
+[[nodiscard]] float strata_massive_at_depth(const Stratigraphy& strata, float depth_m);
 [[nodiscard]] glm::vec3 strata_color(const Stratigraphy& strata, float y, float wx,
                                      float wz, float size_m);
 

@@ -63,13 +63,28 @@ vec3 snow_albedo(vec3 p, vec3 normal) {
     return c * mix(vec3(0.88, 0.93, 1.01), vec3(1.04, 1.01, 0.95), smoothstep(-0.6, 0.6, sunny));
 }
 
+// Barniz del desierto: chorreras oscuras de manganeso y hierro que bajan por el
+// cantil masivo desde su borde. Anchas (~9 m) y finas (~2.5 m), cortadas en
+// tramos de decenas de metros. Solo dependen de la planta y poco de la cota,
+// así que en una pared se leen verticales.
+float desert_varnish(vec3 p, float footprint) {
+    float wide = value_noise(p.xz * 0.11 + p.y * 0.004);
+    float fine = mix(0.5, value_noise(p.xz * 0.40 - p.y * 0.007), 1.0 - smoothstep(0.6, 1.6, footprint));
+    float reach = value_noise(vec2(p.x + p.z, p.y) * vec2(0.021, 0.027));
+    return smoothstep(0.46, 1.00, 0.62 * wide + 0.38 * fine + 0.45 * (reach - 0.5));
+}
+
 // `sand`: arena del erg en el píxel (1 en los mundos sin arena propia).
 vec3 ground_layers(vec3 albedo, vec3 p, vec3 normal, float footprint, out float sand) {
     sand = 1.0;
     if (u_has_strata != 0) {
-        vec3 here = texture(u_strata_color, vec2(strata_coord(p, u_terrain_half), 0.5)).rgb;
-        albedo *= mix(vec3(1.0), clamp(here / max(v_strata, vec3(0.03)), 0.4, 2.5),
-                      clamp(v_layers.z, 0.0, 1.0));
+        vec4 here = texture(u_strata_color, vec2(strata_coord(p, u_terrain_half), 0.5));
+        float exposed = clamp(v_layers.z, 0.0, 1.0);
+        albedo *= mix(vec3(1.0), clamp(here.rgb / max(v_strata, vec3(0.03)), 0.4, 2.5), exposed);
+        float cliff = here.a * exposed * (1.0 - smoothstep(0.45, 0.70, normal.y));
+        if (cliff > 0.01) {
+            albedo *= mix(vec3(1.0), vec3(0.62, 0.55, 0.54), cliff * desert_varnish(p, footprint));
+        }
     }
     float patches = 0.95 + 0.10 * value_noise(p.xz * 0.034);
     if (u_has_world_sand != 0) {

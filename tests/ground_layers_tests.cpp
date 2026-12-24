@@ -252,3 +252,27 @@ TEST(NieveYVegetacion, ElDescartePorTeselasNoPierdeNieve) {
     EXPECT_GT(snowy, 1000);
     EXPECT_GT(bare, 1000);
 }
+
+TEST(CapasDelSuelo, LosBancosVarianDentroDeSuCapa) {
+    terrain::Stratigraphy strata;
+    strata.layers = {{100.0f, 0.9f, 0.7f, {0.5f, 0.4f, 0.3f}, 4.0f, 0.15f},
+                     {100.0f, 0.0f, 4.0f, {0.6f, 0.4f, 0.3f}}};
+    // Entre los contactos de la capa el color solo se aparta lo que dice su
+    // contraste, y cambia de un banco a otro sin saltos entre muestras.
+    float lo = 10.0f;
+    float hi = 0.0f;
+    float previous = terrain::strata_color_at_depth(strata, 10.0f).g;
+    for (float d = 10.0f; d < 90.0f; d += 0.05f) {
+        const float g = terrain::strata_color_at_depth(strata, d).g;
+        EXPECT_LE(std::abs(g / 0.4f - 1.0f), 0.15f + 1e-4f) << "a " << d << " m";
+        EXPECT_LT(std::abs(g - previous), 0.03f) << "a " << d << " m";
+        previous = g;
+        lo = std::min(lo, g);
+        hi = std::max(hi, g);
+    }
+    EXPECT_GT(hi - lo, 0.04f) << "la capa sale lisa";
+    // La capa masiva no declara bancos y es la que lleva barniz.
+    EXPECT_FLOAT_EQ(terrain::strata_color_at_depth(strata, 150.0f).g, 0.4f);
+    EXPECT_EQ(terrain::strata_massive_at_depth(strata, 50.0f), 0.0f);
+    EXPECT_EQ(terrain::strata_massive_at_depth(strata, 150.0f), 1.0f);
+}

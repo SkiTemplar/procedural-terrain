@@ -100,20 +100,8 @@ constexpr float kAridBareHi = 0.35f;
 constexpr float kStrawDeficitLo = 0.12f;
 constexpr float kStrawDeficitHi = 0.35f;
 
-// Laminación interna de las capas simuladas (cañón, Marte), SIN coherencia
-// global (auditoría 2026-07-09): antes un seno
-// puro de la cota en fase global pintaba las MISMAS bandas horizontales a las
-// mismas alturas en TODA la isla (curvas de nivel, no geología). Ahora la fase
-// y la frecuencia se desfasan por zona (~250 m) y se mezclan dos frecuencias
-// con una leve inclinación: dos paredes separadas por km ya no riman.
-float rock_banding(float y, float wx, float wz) {
-    const float phase =
-        6.2831853f * value_noise(wx * 0.004f + 2.0f, wz * 0.004f - 7.0f);
-    const float tilt =
-        0.10f * (value_noise(wx * 0.012f - 5.0f, wz * 0.012f + 3.0f) - 0.5f);
-    const float yb = y * (0.35f + tilt) + phase;
-    return 0.90f + 0.08f * std::sin(yb) + 0.03f * std::sin(yb * 2.3f + 1.7f);
-}
+// La superficie expuesta de una capa es algo más oscura que su roca fresca.
+constexpr float kExposedStratum = 0.90f;
 
 // Meteorización de la roca sin capas simuladas: manchas irregulares de tres
 // tamaños (~230, 70 y 22 m) en [-1, 1], sin ninguna función periódica de la
@@ -433,9 +421,8 @@ glm::vec3 Palette::rock(float y, float climate, float wx, float wz,
                         float cx, float cz) const {
     glm::vec3 c = rock_base(y, climate, cx, cz);
     if (!data_->strata.empty()) {
-        // Las capas ya son reales: sin las bandas genéricas, solo la
-        // laminación interna de cada formación (variación de valor).
-        return c * rock_banding(y, wx, wz);
+        // Las capas y sus bancos ya son reales (terrain/strata.h).
+        return c * kExposedStratum;
     }
     // Un edificio de coladas y piroclastos no tiene estratos sedimentarios:
     // en el cono, bandas por cota serían anillos de curva de nivel.

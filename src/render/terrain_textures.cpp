@@ -278,12 +278,13 @@ GLuint upload_filtered_2d(GLenum internal_format, int width, int height, GLenum 
 constexpr int kStrataTexels = 2048;
 
 GLuint upload_strata_color(const terrain::Stratigraphy& strata, float depth_m) {
-    std::vector<glm::vec3> colors(kStrataTexels);
+    std::vector<glm::vec4> colors(kStrataTexels); // a = cantil masivo
     for (int i = 0; i < kStrataTexels; ++i) {
         const float d = (static_cast<float>(i) + 0.5f) / static_cast<float>(kStrataTexels);
-        colors[static_cast<std::size_t>(i)] = terrain::strata_color_at_depth(strata, d * depth_m);
+        colors[static_cast<std::size_t>(i)] = {terrain::strata_color_at_depth(strata, d * depth_m),
+                                              terrain::strata_massive_at_depth(strata, d * depth_m)};
     }
-    return upload_filtered_2d(GL_RGB16F, kStrataTexels, 1, GL_RGB, &colors[0].x, true);
+    return upload_filtered_2d(GL_RGBA16F, kStrataTexels, 1, GL_RGBA, &colors[0].x, true);
 }
 
 } // namespace
