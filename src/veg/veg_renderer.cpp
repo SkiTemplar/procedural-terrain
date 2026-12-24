@@ -332,15 +332,34 @@ glm::vec3 canopy_tint(float hue_r, float value_r, float dryness, float climate,
     return t * (1.0f + 0.16f * variety * (value_r - 0.5f)) * (1.0f + 0.30f * vigor);
 }
 
-// Hoja de clima frío: corta, cerosa y con poca clorofila, da un verde más gris
-// y pardo que la del bosque templado. Devuelve el tinte que lo consigue.
-constexpr float kColdFoliageGrey = 0.55f;
-glm::vec3 cold_foliage(const glm::vec3& tint, const glm::vec3& foliage, float cold) {
+// Hoja apagada hacia un tono (proporción sobre su luminancia). Devuelve el
+// tinte que lo consigue sobre el follaje de la especie.
+glm::vec3 muted_foliage(const glm::vec3& tint, const glm::vec3& foliage, const glm::vec3& tone,
+                        float amount) {
     const glm::vec3 c = tint * foliage;
     const float luma = glm::dot(c, glm::vec3{0.2126f, 0.7152f, 0.0722f});
-    const glm::vec3 dull = luma * glm::vec3{1.02f, 1.02f, 0.78f};
-    return glm::mix(c, dull, kColdFoliageGrey * glm::clamp(cold, 0.0f, 1.0f))
+    return glm::mix(c, luma * tone, glm::clamp(amount, 0.0f, 1.0f))
          / glm::max(foliage, glm::vec3{1e-3f});
+}
+
+// Hoja de clima frío: corta, cerosa y con poca clorofila, da un verde más gris
+// y pardo que la del bosque templado.
+constexpr float kColdFoliageGrey = 0.55f;
+constexpr glm::vec3 kColdFoliageTone{1.02f, 1.02f, 0.78f};
+glm::vec3 cold_foliage(const glm::vec3& tint, const glm::vec3& foliage, float cold) {
+    return muted_foliage(tint, foliage, kColdFoliageTone,
+                         kColdFoliageGrey * glm::clamp(cold, 0.0f, 1.0f));
+}
+
+// Mata de clima seco (artemisa, sabina rastrera): hoja pequeña cubierta de
+// pelo o cera que refleja la luz, gris oliva. Junto al cauce la raíz llega al
+// freático y la mata sigue verde.
+constexpr float kAridFoliageGrey = 0.75f;
+constexpr float kAridScrubFull = 0.30f; // scrub_cover a partir del cual es matorral seco
+constexpr glm::vec3 kAridFoliageTone{0.99f, 1.07f, 0.83f};
+float arid_foliage(terrain::Biome biome, float riparian) {
+    return kAridFoliageGrey * std::min(terrain::scrub_cover(biome) / kAridScrubFull, 1.0f)
+         * (1.0f - glm::clamp(riparian, 0.0f, 1.0f));
 }
 
 // Probabilidades del sitio para los árboles y arbustos según el rodal:
@@ -748,7 +767,7 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                 // la copa frondosa (a la sombra del dosel); con el tinte de
                 // copa tal cual de cerca se leía como una bola verde lima.
                 const bool living = look == nullptr || look->living;
-                const glm::vec3 t =
+                const glm::vec3 green =
                     (living ? canopy_tint(hue_r, value_r, site_dry, site_climate,
                                           look != nullptr && look->conifer,
                                           look == nullptr || look->deciduous, vigor, stand_cast,
@@ -756,6 +775,11 @@ VegRenderer::VegRenderer(const terrain::TerrainData& data,
                                   * glm::vec3{0.82f, 0.86f, 0.98f}
                             : glm::vec3{0.85f + 0.30f * value_r})
                     * veg_light;
+                const glm::vec3 t =
+                    living && look != nullptr
+                        ? muted_foliage(green, look->foliage, kAridFoliageTone,
+                                        arid_foliage(biome, niche.riparian))
+                        : green;
                 const render::Instance inst{{wx, wy - 0.08f, wz, scale}, {t.r, t.g, t.b, yaw}};
                 (shrub ? cell.species[static_cast<std::size_t>(*shrub)] : cell.bushes)
                     .push_back(inst);

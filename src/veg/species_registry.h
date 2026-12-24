@@ -9,6 +9,10 @@
 
 namespace veg {
 
+// Color medio de hoja de assets/models/shrub_sage.glb. El tinte de clima seco se
+// calcula sobre él: si no es el de la malla, la mata sale de otro color.
+inline constexpr glm::vec3 kSageFoliage{0.270f, 0.374f, 0.215f};
+
 // Niveles de detalle de una malla: [0] el de máximo detalle, siempre presente;
 // los siguientes, más simples, solo si el kit los trae.
 using ModelLods = std::vector<ModelData>;

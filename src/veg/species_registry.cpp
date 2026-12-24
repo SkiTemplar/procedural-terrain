@@ -290,7 +290,7 @@ SpeciesVisual look_of(Species species) {
             const glm::vec3 tint{1.85f, 1.22f, 2.2f};
             return conifer(species,
                            recolored(stretched(make_bush(), {1.0f, 0.75f, 1.0f}), tint, nullptr),
-                           0.7f, bush_foliage * tint, 0.9f);
+                           0.7f, kSageFoliage, 0.9f);
         }
         case Species::CactusSaguaro:
             return conifer(species, make_column(0.32f, 0.26f, 7.5f, kCactusGreen), 0.4f,

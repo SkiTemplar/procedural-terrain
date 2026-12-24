@@ -1,4 +1,5 @@
 #include "veg/model_loader.h"
+#include "veg/species_registry.h"
 #include "veg/veg_lod.h"
 #include "render/frustum.h"
 #include "render/mesh_weld.h"
@@ -173,6 +174,24 @@ TEST(CargadorModelos, NormalesUnitariasColorPresenteYOrientacionCoherente) {
             EXPECT_EQ(inverted, 0u);
         }
     }
+}
+
+TEST(CargadorModelos, ElColorDeHojaDeLaArtemisaEsElDeSuMalla) {
+    const auto dir = veg::find_models_directory(PT_SOURCE_DIR);
+    if (!dir) {
+        GTEST_SKIP() << "sin assets/models";
+    }
+    const veg::ModelLoadResult sage = veg::load_species_model(*dir, "shrub_sage", 0, 0);
+    ASSERT_TRUE(sage.ok()) << sage.error;
+    ASSERT_FALSE(sage.model.vertices.empty());
+    glm::vec3 color{0.0f};
+    for (const render::Vertex& v : sage.model.vertices) {
+        color += v.color;
+    }
+    color /= static_cast<float>(sage.model.vertices.size());
+    EXPECT_NEAR(color.r, veg::kSageFoliage.r, 0.02f);
+    EXPECT_NEAR(color.g, veg::kSageFoliage.g, 0.02f);
+    EXPECT_NEAR(color.b, veg::kSageFoliage.b, 0.02f);
 }
 
 TEST(CargadorModelos, FicheroInexistenteDaErrorExplicito) {
