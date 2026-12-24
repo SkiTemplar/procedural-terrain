@@ -75,7 +75,9 @@ inline constexpr SkyParams kMarsSky{
     .sun_angular_radius_rad = 0.00305f,
     .water_clouds = 0.0f,
     .valley_fog = 0.0f,
-    .ambient_sky_rgb = {0.82f, 0.68f, 0.55f},
+    // Con τ = 0.5 de polvo y el sol a 24° solo llega directo el 30 % de la luz:
+    // el cielo, difuso, alumbra las umbrías mucho más que en la Tierra.
+    .ambient_sky_rgb = {1.20f, 1.03f, 0.88f},
     .ambient_ground_rgb = {0.34f, 0.25f, 0.18f},
     .sun_rgb = {1.0f, 0.93f, 0.84f},
     .horizon_ground_rgb = {0.46f, 0.28f, 0.17f},
