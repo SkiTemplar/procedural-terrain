@@ -165,7 +165,7 @@ struct ErosionParams {
     float k_loose = 3.0e-5f;      // piroclasto suelto
     float weathering_yr = 8000.0f;
     float area_exponent = 0.5f;
-    float deposition_g = 1.0f;    // G de Yuan (adimensional)
+    float deposition_g = 1.6f;    // G de Yuan; mediana natural (Guérit et al. 2019)
     // Reptación y salpicadura sobre ceniza y escoria sueltas (no cohesivas):
     // fija el espaciado de los barrancos frente a la incisión.
     float diffusion_m2_yr = 0.05f;

@@ -360,6 +360,9 @@ std::vector<Event> recent_history(Rng& rng, glm::vec2 summit, glm::vec2 rift) {
         }
         events.push_back(e);
     }
+    // La incertidumbre de la datación puede cruzar dos erupciones cercanas.
+    std::stable_sort(events.begin(), events.end(),
+                     [](const Event& a, const Event& b) { return a.time_yr < b.time_yr; });
     return events;
 }
 

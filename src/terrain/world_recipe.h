@@ -245,8 +245,13 @@ struct WorldRecipe {
                     .has_atmosphere = false, .has_life = false,
                     .sun_altitude_deg = 14.0f, .sharp_normals = true};
         case WorldKind::Volcano:
+            // Los barrancos los talla la historia del edificio
+            // (volcano_erosion.cpp). La lluvia sobre escoria y ceniza se
+            // infiltra: con las gotas, todo el cono salía peinado en surcos
+            // iguales y equiespaciados.
             return {.has_ocean = false, .sim_margin = 0.25f, .hillslope_noise = false,
-                    .surface_lakes = false, .sharp_normals = true, .sky = kVolcanoSky};
+                    .surface_lakes = false, .droplet_erosion = false, .sharp_normals = true,
+                    .sky = kVolcanoSky};
         case WorldKind::Mars:
             // Sin agua líquida ni vida hoy; el cañón y los estratos son de
             // la época fluvial antigua (worlds/mars.cpp) y la superficie
