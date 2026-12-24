@@ -374,7 +374,6 @@ std::vector<float> run_lem(const std::vector<float>& uplift,
     };
     std::vector<std::uint32_t> receiver(n);
     std::vector<float> rcv_dist(n);
-    std::vector<float> area(n);
     // Stack topológico de Braun & Willett: donantes en CRS (ndon/delta/donors)
     // y recorrido BFS desde los nodos base. Sustituye al sort por altura:
     // O(n) exacto por iteración y el receptor SIEMPRE se resuelve antes que
@@ -384,13 +383,23 @@ std::vector<float> run_lem(const std::vector<float>& uplift,
     std::vector<std::uint32_t> donors(n);
     std::vector<std::uint32_t> stack(n);
     std::vector<float> lap(n);
-    // Sedimentación: alturas al inicio del paso, coeficiente implícito por
-    // celda (<0 = sin incisión) y flujo de sedimento acumulado.
-    std::vector<float> h_prev(n);
-    std::vector<float> fcoef(n);
-    std::vector<double> qs(n);
-    std::vector<float> area_geom(n);
-    std::vector<double> qsg(n);    // Σ volumen·G de las fuentes
+    std::vector<float> h_prev(n);  // alturas al inicio del paso
+    std::vector<float> fcoef(n);   // coeficiente implícito (<0 = sin incisión)
+    std::vector<float> area_geom;  // solo si se exporta el drenaje
+    // Copias en orden de stack de lo que usa el solver. En ese orden los
+    // receptores avanzan a la vez que las celdas, así que cada barrido lee la
+    // memoria en secuencia; por índice de rejilla saltaba por todo el grid, y
+    // con margen simulado (que ya no cabe en caché) dominaba la generación.
+    std::vector<std::uint32_t> s_rcv(n); // posición del receptor en el stack
+    std::vector<float> s_h(n);
+    std::vector<float> s_h_prev(n);
+    std::vector<float> s_up(n);
+    std::vector<float> s_fcoef(n);
+    std::vector<float> s_g(n);
+    std::vector<float> s_area(n);
+    std::vector<float> s_area_geom(n);
+    std::vector<double> s_qs(n);   // sedimento acumulado
+    std::vector<double> s_qsg(n);  // Σ volumen·G de las fuentes
     std::vector<float> alluvium(n, 0.0f);
     std::vector<float> g_src(n, kDeposition);
     if (!lithology.empty()) {
@@ -403,6 +412,14 @@ std::vector<float> run_lem(const std::vector<float>& uplift,
 
     const auto idx = [res](int x, int z) {
         return static_cast<size_t>(z) * static_cast<size_t>(res) + static_cast<size_t>(x);
+    };
+    // Bucle paralelo sobre las n celdas, sin dependencias entre ellas.
+    const auto for_cells = [&](const auto& body) {
+        std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int z) {
+            for (size_t i = idx(0, z), end = i + static_cast<size_t>(res); i < end; ++i) {
+                body(i);
+            }
+        });
     };
 
     // Serie estratificada: las leyes por celda se reevalúan en cada paso con
@@ -494,12 +511,14 @@ std::vector<float> run_lem(const std::vector<float>& uplift,
         size_t top = 0;
         for (std::uint32_t b = 0; b < static_cast<std::uint32_t>(n); ++b) {
             if (receiver[b] == b) {
+                s_rcv[top] = static_cast<std::uint32_t>(top);
                 stack[top++] = b;
             }
         }
         for (size_t s = 0; s < top; ++s) { // top crece durante el recorrido
             const std::uint32_t c = stack[s];
             for (std::uint32_t k = delta[c]; k < delta[c] + ndon[c]; ++k) {
+                s_rcv[top] = static_cast<std::uint32_t>(s);
                 stack[top++] = donors[k];
             }
         }
@@ -509,23 +528,22 @@ std::vector<float> run_lem(const std::vector<float>& uplift,
         //    aporta su área × su lluvia — los valles de sotavento llevan menos
         //    agua y tallan menos, los de barlovento más.
         const float cell_area = cell_size_m * cell_size_m;
-        for (size_t i = 0; i < n; ++i) {
-            area[i] = cell_area * rain_w[i];
-        }
-        std::fill(area_geom.begin(), area_geom.end(), cell_area);
-        if (has_inflow) {
-            // La cuenca exterior llega con su agua pero sin su sedimento: el
-            // río alóctono entra con carga en equilibrio con su caudal.
-            for (size_t i = 0; i < n; ++i) {
-                area[i] += options.inflow_m2[i];
-                area_geom[i] += options.inflow_m2[i];
-            }
-        }
-        for (size_t s = n; s-- > 0;) {
+        for_cells([&](size_t s) {
             const std::uint32_t i = stack[s];
-            if (receiver[i] != i) {
-                area[receiver[i]] += area[i];
-                area_geom[receiver[i]] += area_geom[i];
+            s_area[s] = cell_area * rain_w[i];
+            s_area_geom[s] = cell_area;
+            if (has_inflow) {
+                // La cuenca exterior llega con su agua pero sin su sedimento:
+                // el río alóctono entra con carga en equilibrio con su caudal.
+                s_area[s] += options.inflow_m2[i];
+                s_area_geom[s] += options.inflow_m2[i];
+            }
+        });
+        for (size_t s = n; s-- > 0;) {
+            const std::uint32_t r = s_rcv[s];
+            if (r != s) {
+                s_area[r] += s_area[s];
+                s_area_geom[r] += s_area_geom[s];
             }
         }
 
@@ -542,76 +560,84 @@ std::vector<float> run_lem(const std::vector<float>& uplift,
         //    incisión ya escalada por (1+G) sobreerosionaba y el barrido
         //    oscilaba (cumbres a la mitad).
         h_prev = h;
-        for (size_t i = 0; i < n; ++i) {
-            fcoef[i] = -1.0f;
-            if (receiver[i] == i) {
-                continue; // pit: se rellena y drenará
-            }
-            if (has_seabed ? h_prev[i] <= 0.0f : uplift[i] < kBaseUplift) {
-                continue; // mar: sin incisión fluvial
+        for_cells([&](size_t s) {
+            const std::uint32_t i = stack[s];
+            const float up = uplift_per_iter * uplift[i];
+            s_h[s] = h[i];
+            s_h_prev[s] = h[i];
+            s_up[s] = up;
+            s_g[s] = g_src[i];
+            s_fcoef[s] = -1.0f;
+            // Sin incisión: un pit (se rellena y drenará) o el mar.
+            const bool sea = has_seabed ? h[i] <= 0.0f : uplift[i] < kBaseUplift;
+            if (s_rcv[s] == s || sea) {
+                return;
             }
             // El divisor de dureza hace S ∝ u^(1+kHardness): erosiona más
             // deprisa la roca blanda de poco uplift, menos el núcleo.
             const float hardness =
                 std::pow(std::max(uplift[i], 0.05f), kHardness);
-            fcoef[i] = (1.0f + g_src[i]) * k_dt * k_use[i]
-                     * std::pow(std::max(area[i], a0_use[i]) / a0_use[i], concavity)
-                     / (rcv_dist[i] * hardness);
-        }
+            s_fcoef[s] = (1.0f + g_src[i]) * k_dt * k_use[i]
+                       * std::pow(std::max(s_area[s], a0_use[i]) / a0_use[i], concavity)
+                       / (rcv_dist[i] * hardness);
+        });
         for (int sweep = 0; sweep < kDepositionSweeps; ++sweep) {
-            for (size_t i = 0; i < n; ++i) {
-                qs[i] = fcoef[i] < 0.0f
-                            ? 0.0
-                            : static_cast<double>(h_prev[i]
-                                                  + uplift_per_iter * uplift[i]
-                                                  - h[i])
-                                  * cell_area;
-                qsg[i] = qs[i] * g_src[i];
-            }
+            for_cells([&](size_t s) {
+                s_qs[s] = s_fcoef[s] < 0.0f
+                              ? 0.0
+                              : static_cast<double>(s_h_prev[s] + s_up[s] - s_h[s])
+                                    * cell_area;
+                s_qsg[s] = s_qs[s] * s_g[s];
+            });
             for (size_t s = n; s-- > 0;) {
-                const std::uint32_t i = stack[s];
-                const std::uint32_t r = receiver[i];
+                const std::uint32_t r = s_rcv[s];
                 // El sedimento que llega al mar o a un pit se queda allí:
                 // solo viaja entre celdas con incisión.
-                if (r != i && fcoef[r] >= 0.0f) {
-                    qs[r] += qs[i];
-                    qsg[r] += qsg[i];
+                if (r != s && s_fcoef[r] >= 0.0f) {
+                    s_qs[r] += s_qs[s];
+                    s_qsg[r] += s_qsg[s];
                 }
             }
             for (size_t s = 0; s < n; ++s) {
-                const std::uint32_t i = stack[s];
-                const float up = uplift_per_iter * uplift[i];
-                if (fcoef[i] < 0.0f) {
+                if (s_fcoef[s] < 0.0f) {
                     // Nivel de base clásico clavado a 0; fondo marino (solo
                     // tectónica + difusión) o pit: suben con el uplift.
-                    h[i] = (!has_seabed && uplift[i] < kBaseUplift)
-                               ? 0.0f
-                               : h_prev[i] + up;
+                    s_h[s] = (!has_seabed && uplift[stack[s]] < kBaseUplift)
+                                 ? 0.0f
+                                 : s_h_prev[s] + s_up[s];
                     continue;
                 }
                 // Con batimetría, el nivel de base fluvial es el MAR (h=0): un
                 // río que desemboca no talla su lecho por debajo del receptor
                 // sumergido — grada a la superficie del agua.
-                const std::uint32_t r = receiver[i];
-                const float hr = has_seabed ? std::max(h[r], 0.0f) : h[r];
+                const float h_rcv = s_h[s_rcv[s]];
+                const float hr = has_seabed ? std::max(h_rcv, 0.0f) : h_rcv;
                 // G·Qs/A con G la media de las fuentes: Σ(e·G)/A.
                 const float dep =
-                    static_cast<float>(std::max(qsg[i], 0.0) / area_geom[i]);
+                    static_cast<float>(std::max(s_qsg[s], 0.0) / s_area_geom[s]);
                 const float target =
-                    (h_prev[i] + up + fcoef[i] * hr + dep) / (1.0f + fcoef[i]);
+                    (s_h_prev[s] + s_up[s] + s_fcoef[s] * hr + dep) / (1.0f + s_fcoef[s]);
                 if (sweep == 0) {
-                    h[i] = target;
+                    s_h[s] = target;
                 } else {
                     // Relajación 1/(1+G): sin ella el barrido NO converge con
                     // G > 1 — una perturbación de toda una cuenca vuelve
                     // multiplicada por ≈ −G y el resultado salta entre dos
                     // estados (cumbre 1090 m con 3 barridos, 342 m con 10).
                     // Las mesetas, paredes y lagos de b583495 eran eso.
-                    const double gq = qs[i] > 0.0 ? qsg[i] / qs[i] : g_src[i];
+                    const double gq = s_qs[s] > 0.0 ? s_qsg[s] / s_qs[s] : s_g[s];
                     const float g_mix = static_cast<float>(std::clamp(gq, 0.0, 16.0));
-                    h[i] += (target - h[i]) / (1.0f + g_mix);
+                    s_h[s] += (target - s_h[s]) / (1.0f + g_mix);
                 }
             }
+        }
+        for_cells([&](size_t s) {
+            h[stack[s]] = s_h[s];
+            fcoef[stack[s]] = s_fcoef[s];
+        });
+        if (stats != nullptr && options.export_drainage && it == iterations - 1) {
+            area_geom.resize(n);
+            for_cells([&](size_t s) { area_geom[stack[s]] = s_area_geom[s]; });
         }
         // Aluvión: la agradación neta lo engrosa; la erosión lo consume
         // antes de morder la roca.

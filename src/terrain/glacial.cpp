@@ -4,6 +4,7 @@
 #include <cmath>
 #include <execution>
 #include <functional>
+#include <future>
 #include <limits>
 #include <numeric>
 #include <queue>
@@ -66,6 +67,7 @@ public:
         inflow_.assign(n_, 0.0f);
         rate_.assign(n_, 0.0f);
         done_.resize(n_);
+        fill_done_.resize(n_);
         margin_.assign(n_, 0);
         if (p_.inflow_m2_yr > 0.0f) {
             mark_regional_border();
@@ -82,8 +84,10 @@ public:
     }
 
     void solve(const std::vector<float>& bed, float ela_m) {
+        // Dos frentes de avance independientes sobre el mismo lecho.
+        std::future<void> fill = std::async(std::launch::async, [&] { fill_to_margin(bed); });
         plastic_surface(bed);
-        fill_to_margin(bed);
+        fill.get();
         balance_flux(bed, ela_m);
     }
 
@@ -237,11 +241,11 @@ private:
     // Labio de cada cubeta del lecho: relleno por prioridad desde el margen.
     void fill_to_margin(const std::vector<float>& bed) {
         MinHeap heap;
-        std::fill(done_.begin(), done_.end(), std::uint8_t{0});
+        std::fill(fill_done_.begin(), fill_done_.end(), std::uint8_t{0});
         for (size_t i = 0; i < n_; ++i) {
             if (margin_[i]) {
                 filled_[i] = bed[i];
-                done_[i] = 1;
+                fill_done_[i] = 1;
                 heap.emplace(bed[i], static_cast<std::uint32_t>(i));
             }
         }
@@ -257,10 +261,10 @@ private:
                     continue;
                 }
                 const size_t ni = static_cast<size_t>(nz) * res_ + nx;
-                if (done_[ni]) {
+                if (fill_done_[ni]) {
                     continue;
                 }
-                done_[ni] = 1;
+                fill_done_[ni] = 1;
                 filled_[ni] = std::max(bed[ni], level + kFillEpsilon);
                 heap.emplace(filled_[ni], static_cast<std::uint32_t>(ni));
             }
@@ -399,6 +403,7 @@ private:
     float plastic_m_; // τ_y/(ρ·g): |∇s|·H del hielo plástico
     std::vector<std::uint8_t> margin_;
     std::vector<std::uint8_t> done_;
+    std::vector<std::uint8_t> fill_done_;
     std::vector<float> surface_;
     std::vector<float> filled_;
     std::vector<float> thickness_;
