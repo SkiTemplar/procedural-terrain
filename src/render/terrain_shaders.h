@@ -571,7 +571,7 @@ void main() {
                * (1.0 - smoothstep(0.02, 0.07, albedo.g - max(albedo.r, albedo.b)))
                * (1.0 - smoothstep(0.58, 0.72, dot(albedo, vec3(0.2126, 0.7152, 0.0722))));
     if (rock > 0.01) {
-        albedo *= rock_relief(v_world_pos, dist_cam, rock, normal);
+        albedo *= rock_relief(v_world_pos, dist_cam, rock, n_map, u_has_strata == 0, normal);
     }
 #endif
 
