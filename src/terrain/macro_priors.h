@@ -30,6 +30,7 @@ struct MacroPriors {
     // relieve, su edad de superficie (años) y su balance de erosión.
     std::vector<float> relief;
     std::vector<float> surface_age_yr;
+    std::vector<float> ground_heat_c;  // calor del suelo (TerrainData::ground_heat_c)
     LemStats relief_stats;
 };
 

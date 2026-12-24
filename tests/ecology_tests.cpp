@@ -64,6 +64,23 @@ TEST(Ecologia, OhmuraReproduceSuRelacion) {
     }
 }
 
+TEST(Ecologia, ElCalorDelSueloSubeLaNieveYDejaRocaDesnuda) {
+    const EcoInputs cold = neutral_slope();
+    EcoInputs warm = cold;
+    warm.ground_heat_c = 2.0f;
+    // 2 °C a 6.5 °C/km: unos 308 m (paso de búsqueda, 5 m).
+    EXPECT_NEAR(snowline_of(warm) - snowline_of(cold), 2.0f / terrain::kLapseRateCPerM, 5.0f);
+    EcoInputs low = warm;
+    low.height_m = 200.0f;
+    const auto bare = terrain::evaluate_ecology(low, default_climate());
+    EXPECT_FLOAT_EQ(bare.rock_frac, 1.0f);
+    EXPECT_FLOAT_EQ(bare.forest, 0.0f);
+    low.ground_heat_c = 0.0f;
+    const auto living = terrain::evaluate_ecology(low, default_climate());
+    EXPECT_LT(living.rock_frac, 0.5f);
+    EXPECT_GT(living.forest, 0.5f);
+}
+
 TEST(Ecologia, LaTemperaturaBajaConElGradienteAmbiental) {
     const EcoClimate c = default_climate();
     EcoInputs in = neutral_slope();

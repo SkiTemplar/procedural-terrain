@@ -78,6 +78,9 @@ struct TerrainData {
     // derrubio) en el grid macro litho_res². Solo la tienen los mundos que
     // la simulan (volcán); vacío = superficie antigua en todo el dominio.
     std::vector<float> surface_age_yr;
+    // Calor que sube del subsuelo (fumarolas), en °C de aire que fundirían la
+    // misma nieve; grid macro litho_res². Vacío = suelo frío en todo el dominio.
+    std::vector<float> ground_heat_c;
     // Cotas reales del mundo generado — anclas de la paleta (los gradientes
     // de color se normalizan contra ellas, nunca contra cotas absolutas).
     float max_height_m = 0.0f;  // cumbre tras erosión

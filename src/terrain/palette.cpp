@@ -1,6 +1,7 @@
 #include "terrain/palette.h"
 
 #include "terrain/biome_field.h"
+#include "terrain/ecology.h"
 #include "terrain/regolith_palette.h"
 #include "terrain/stand.h"
 #include "terrain/value_noise.h"
@@ -40,6 +41,7 @@ constexpr glm::vec3 kWetGravel{0.34f, 0.33f, 0.29f}; // grava de cauce mojada
 constexpr glm::vec3 kAlluvialMud{0.29f, 0.25f, 0.17f};
 constexpr float kSnowBelowM = 280.0f;   // m bajo la línea de nieve con neveros
 constexpr float kSnowSunShiftM = 110.0f; // m que la solana sube la nieve
+constexpr float kSnowHeatM = 1.0f / kLapseRateCPerM; // m que sube la nieve por °C de calor del suelo
 constexpr float kSnowDriftM = 70.0f;     // m de ondulación del límite por ventisqueros
 constexpr float kSnowReliefFrac = 0.66f; // fracción del relieve que ancla los neveros
 constexpr float kSnowHollowM = 90.0f;  // m que un canal baja la nieve (una arista la sube)
@@ -667,7 +669,8 @@ float Palette::snow_cover(const FaceCtx& f) const {
     // Orientación y pendiente de la LADERA (relieve a ~12 m), no de la cara:
     // con la normal de una faceta de 1-2 m el rizado fino decidía nieve o
     // roca cara a cara y la cumbre salía en confeti blanco y gris.
-    const float eff_y = f.y - kSnowSunShiftM * f.relief.sunny + drift + hollow;
+    const float heat = kSnowHeatM * field_at(data_->ground_heat_c, data_->litho_res, f.cx, f.cz, 0.0f);
+    const float eff_y = f.y - kSnowSunShiftM * f.relief.sunny + drift + hollow - heat;
     const float alt = glm::smoothstep(anchor - kSnowBelowM, anchor + 40.0f, eff_y);
     return alt * (1.0f - snow_shed(f.y, f.relief.tan_slope));
 }

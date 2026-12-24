@@ -14,7 +14,7 @@ namespace terrain {
 namespace {
 
 constexpr std::uint32_t kMagic = 0x43575450; // "PTWC"
-constexpr std::uint32_t kVersion = 15; // 15: volcán sin surcos de gotas; 14: bancos en los estratos; 13: caudal creciente en los efluentes de lago; 12: cauce abierto en llano; 11: sección, encaje y continuidad de los torrentes; 10: troncal del cañón, barlovento de las dunas e impactos de Marte; 9: lagos cortados por el borde de la selva; 8: arroyos y orillas de la selva; 7: dunas costeras; 6: albedo, estratos, edad de superficie, arena eólica y bioma por celda
+constexpr std::uint32_t kVersion = 16; // 16: calor del cráter; 15: volcán sin surcos de gotas; 14: bancos en los estratos; 13: caudal creciente en los efluentes de lago; 12: cauce abierto en llano; 11: sección, encaje y continuidad de los torrentes; 10: troncal del cañón, barlovento de las dunas e impactos de Marte; 9: lagos cortados por el borde de la selva; 8: arroyos y orillas de la selva; 7: dunas costeras; 6: albedo, estratos, edad de superficie, arena eólica y bioma por celda
 
 // Escritor/lector binario mínimo: escalares triviales y vectores de ellos.
 // El lector arrastra un flag de error en vez de lanzar.
@@ -124,6 +124,7 @@ void visit_fields(IO& io, Data& d) {
     io.vec(d.dryness);
     io.vec(d.surface_albedo);
     io.pod(d.albedo_res);
+    io.vec(d.ground_heat_c);
 }
 
 std::string config_key(const TerrainConfig& cfg) {

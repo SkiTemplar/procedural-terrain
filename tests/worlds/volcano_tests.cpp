@@ -258,6 +258,34 @@ TEST(MundoVolcano, DISABLED_MedidasDelPreset) {
                 *std::max_element(depth.begin(), depth.end()));
 }
 
+TEST(MundoVolcano, SoloElCraterDeLaCumbreEstaCaliente) {
+    const auto& data = volcano_world();
+    const int lres = data.litho_res;
+    ASSERT_EQ(data.ground_heat_c.size(), static_cast<std::size_t>(lres) * lres);
+    const auto hottest =
+        std::max_element(data.ground_heat_c.begin(), data.ground_heat_c.end());
+    const auto at = static_cast<int>(hottest - data.ground_heat_c.begin());
+    EXPECT_GT(*hottest, 1.5f);
+    EXPECT_LT(*hottest, 10.0f);
+    const float cell = data.height.size() / static_cast<float>(lres - 1);
+    float summit = 0.0f; // cota máxima, para situar el foco en la cumbre
+    float vent = 0.0f;
+    for (int z = 0; z < lres; ++z) {
+        for (int x = 0; x < lres; ++x) {
+            const int k = (data.height.resolution() - 1) / (lres - 1);
+            const float h = data.height.at(x * k, z * k);
+            const float r = cell * std::hypot(static_cast<float>(x - at % lres),
+                                              static_cast<float>(z - at / lres));
+            summit = std::max(summit, h);
+            vent = r < 1.0f ? h : vent;
+            if (r > 1500.0f) {
+                ASSERT_EQ(data.ground_heat_c[static_cast<std::size_t>(z) * lres + x], 0.0f);
+            }
+        }
+    }
+    EXPECT_GT(vent, 0.8f * summit);
+}
+
 TEST(MundoVolcano, LaLavaMasJovenNoTieneBosqueYLaViejaPuede) {
     const auto& data = volcano_world();
     const int res = data.height.resolution();

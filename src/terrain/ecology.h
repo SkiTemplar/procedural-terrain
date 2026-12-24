@@ -51,6 +51,7 @@ struct EcoInputs {
     // Años desde que se formó la superficie (colada, piroclasto): el suelo
     // no ha tenido más tiempo que este para formarse. Por defecto, antigua.
     float surface_age_yr = 1.0e9f;
+    float ground_heat_c = 0.0f;  // calor del subsuelo, en °C de aire equivalentes
 };
 
 // Clima de referencia del mundo, derivado de la config.

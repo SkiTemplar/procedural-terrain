@@ -618,8 +618,10 @@ void build_base_relief(TerrainData& data, const Noise& noise, const TerrainConfi
         data.lem_stats.denudation = crop(data.lem_stats.denudation);
         data.lem_stats.drainage_m2 = crop(data.lem_stats.drainage_m2);
         priors.surface_age_yr = crop(priors.surface_age_yr);
+        priors.ground_heat_c = crop(priors.ground_heat_c);
     }
     data.surface_age_yr = std::move(priors.surface_age_yr);
+    data.ground_heat_c = std::move(priors.ground_heat_c);
     // La litología pasa al TerrainData: la paleta del render tiñe la roca por
     // formación REAL (la misma que el LEM talló), no por un ruido inventado.
     data.lithology = std::move(priors.lithology);

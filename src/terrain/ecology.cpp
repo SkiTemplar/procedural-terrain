@@ -114,6 +114,10 @@ constexpr float kCurvGain = 0.5f;
 // la superficie) entre un suelo esquelético y uno que ya cubre la roca.
 constexpr float kRockSoilLoM = 0.04f;
 constexpr float kRockSoilHiM = 0.20f;
+// Suelo fumarólico: el CO2 y el SO2 desplazan el oxígeno de la zona de raíces
+// y acidifican el suelo; no agarra nada donde el flujo ya funde la nieve.
+constexpr float kFumaroleBareLoC = 0.4f;
+constexpr float kFumaroleBareHiC = 1.2f;
 // Balance hídrico. La radiación sube la PET (Hargreaves: ∝ radiación
 // extraterrestre). El excedente P − ET drena ladera abajo; como en TOPMODEL
 // (Beven & Kirkby 1979), la recarga lateral escala con a/tanβ = exp(TWI)
@@ -319,7 +323,8 @@ EcoCell evaluate_ecology(const EcoInputs& in, const EcoClimate& climate) noexcep
                     + kJitterC * in.jitter;
 
     out.soil_m = soil_thickness(in, climate, t_air);
-    out.rock_frac = 1.0f - smooth01(kRockSoilLoM, kRockSoilHiM, out.soil_m);
+    const float gassed = smooth01(kFumaroleBareLoC, kFumaroleBareHiC, in.ground_heat_c);
+    out.rock_frac = std::max(1.0f - smooth01(kRockSoilLoM, kRockSoilHiM, out.soil_m), gassed);
     water_balance(in, climate, t_air, out);
 
     const float f_t = smooth01(kTreelineIsothermC - 0.3f,
@@ -331,7 +336,7 @@ EcoCell evaluate_ecology(const EcoInputs& in, const EcoClimate& climate) noexcep
                    * smooth01(kExposureLo, kExposureHi, in.wind_exposure);
     const float f_bog = 1.0f - kBogForest * out.waterlog;
     out.forest =
-        glm::clamp(f_t * f_w * f_s * f_x * f_bog + kEdgeAmp * in.edge, 0.0f, 1.0f);
+        glm::clamp(f_t * f_w * f_s * f_x * f_bog + kEdgeAmp * in.edge, 0.0f, 1.0f) * (1.0f - gassed);
 
     // Nieve estacional: persiste donde la temperatura de la escena (con la
     // radiación que la funde) queda bajo la temperatura de equilibrio que
@@ -343,7 +348,7 @@ EcoCell evaluate_ecology(const EcoInputs& in, const EcoClimate& climate) noexcep
     const float t_crit =
         ela_summer_temp_c(climate.mean_precip_mm * glm::clamp(p_eff, 0.75f, 1.35f));
     out.snow_margin_c = t_crit - (t_snow - climate.season_shift_c)
-                      - kSnowSlopeC * in.slope;
+                      - kSnowSlopeC * in.slope - in.ground_heat_c;
     if (in.slope >= kMaxSnowSlope) {
         out.snow_margin_c = std::min(out.snow_margin_c, -0.01f);
     }
@@ -647,6 +652,7 @@ EcoInputs EcoProbe::inputs_at(int x, int z) const {
     in.convexity = convexity_at(x, z);
     in.denudation = grid_at(denudation_, d.litho_res, x, z, 0.0f);
     in.alluvium_m = grid_at(d.lem_stats.alluvium_m, d.litho_res, x, z, 0.0f);
+    in.ground_heat_c = grid_at(d.ground_heat_c, d.litho_res, x, z, 0.0f);
     // La edad es categórica (cada superficie tiene su fecha): vecino más
     // cercano. Interpolada, el margen de una colada joven heredaba la edad
     // media con la superficie vieja de al lado y criaba bosque.
