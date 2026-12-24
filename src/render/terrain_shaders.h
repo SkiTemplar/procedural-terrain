@@ -4,6 +4,7 @@
 #include "render/clouds_glsl.h"
 #include "render/forest_floor_glsl.h"
 #include "render/ground_layers_glsl.h"
+#include "render/regolith_glsl.h"
 #include "render/rock_relief_glsl.h"
 #include "render/shadow_shaders.h"
 #include "render/stony_ground_glsl.h"
@@ -171,7 +172,7 @@ vec2 material_warp(vec2 w) {
     return vec2(nx, nz) * 2.0 * k;
 }
 
-)glsl" "#ifndef PT_VEG\n" PT_GLSL_GROUND_LAYERS PT_GLSL_STONY_GROUND PT_GLSL_TURF "#endif\n" R"glsl(
+)glsl" "#ifndef PT_VEG\n" PT_GLSL_GROUND_LAYERS PT_GLSL_STONY_GROUND PT_GLSL_REGOLITH PT_GLSL_TURF "#endif\n" R"glsl(
 // Texturas PBR cercanas. Coste en lecturas de textura por fragmento:
 // - caso común (un material, planar): 4 texelFetch R8UI + 2 albedo + 2 normal
 //   = 8 (donde el peso antitiling es 0 o 1 solo se hace una de las dos
@@ -535,25 +536,13 @@ void main() {
             normal = normalize(normal + vec3(wdir.x * slope_r, 0.0, wdir.y * slope_r));
         }
     }
-    // Micro-regolito a ras de suelo en cuerpos sin atmósfera (Luna): grano
-    // submétrico fino que la malla de 2.4 m no resuelve, desvanecido al alejarse.
-    if (u_airless > 0.5 && u_smooth_blend > 0.5 && dist_cam < 80.0) {
-        float mfade = 1.0 - smoothstep(10.0, 80.0, dist_cam);
-        if (mfade > 0.0) {
-            vec2 p = v_world_pos.xz;
-            mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-            vec2 q = rot * p;
-            float e = 0.14;
-            float h0 = 0.55 * value_noise(p * 2.1) + 0.45 * value_noise(q * 5.3 + vec2(13.7, -5.2));
-            float hx = 0.55 * value_noise((p + vec2(e, 0.0)) * 2.1)
-                     + 0.45 * value_noise((rot * (p + vec2(e, 0.0))) * 5.3 + vec2(13.7, -5.2));
-            float hz = 0.55 * value_noise((p + vec2(0.0, e)) * 2.1)
-                     + 0.45 * value_noise((rot * (p + vec2(0.0, e))) * 5.3 + vec2(13.7, -5.2));
-            vec2 g = vec2(hx - h0, hz - h0) * (0.030 * mfade / e);
-            normal = normalize(normal - vec3(g.x, 0.0, g.y));
-            albedo *= 1.0 + (h0 - 0.5) * 0.10 * mfade;
-        }
+#ifndef PT_VEG
+    // Suelo picado de los cuerpos sin atmósfera (Luna).
+    if (u_airless > 0.5 && u_smooth_blend > 0.5) {
+        float footprint = max(length(dpdx), length(dpdy));
+        if (footprint < 0.9) albedo *= regolith(v_world_pos, footprint, normal);
     }
+#endif
 
     float rock = 0.0;
 #ifndef PT_VEG
