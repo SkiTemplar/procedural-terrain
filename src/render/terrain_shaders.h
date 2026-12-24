@@ -7,6 +7,7 @@
 #include "render/regolith_glsl.h"
 #include "render/rock_relief_glsl.h"
 #include "render/shadow_shaders.h"
+#include "render/soil_grain_glsl.h"
 #include "render/stony_ground_glsl.h"
 #include "render/terrain_shader_constants.h"
 #include "render/turf_glsl.h"
@@ -172,7 +173,7 @@ vec2 material_warp(vec2 w) {
     return vec2(nx, nz) * 2.0 * k;
 }
 
-)glsl" "#ifndef PT_VEG\n" PT_GLSL_GROUND_LAYERS PT_GLSL_STONY_GROUND PT_GLSL_REGOLITH PT_GLSL_TURF "#endif\n" R"glsl(
+)glsl" "#ifndef PT_VEG\n" PT_GLSL_GROUND_LAYERS PT_GLSL_STONY_GROUND PT_GLSL_REGOLITH PT_GLSL_TURF PT_GLSL_SOIL_GRAIN "#endif\n" R"glsl(
 // Texturas PBR cercanas. Coste en lecturas de textura por fragmento:
 // - caso común (un material, planar): 4 texelFetch R8UI + 2 albedo + 2 normal
 //   = 8 (donde el peso antitiling es 0 o 1 solo se hace una de las dos
@@ -561,6 +562,14 @@ void main() {
                * (1.0 - smoothstep(0.58, 0.72, dot(albedo, vec3(0.2126, 0.7152, 0.0722))));
     if (rock > 0.01) {
         albedo *= rock_relief(v_world_pos, dist_cam, rock, n_map, u_has_strata == 0, normal);
+    }
+    // Suelo de cerca: ni roca, ni nieve, ni fondo sumergido.
+    if (u_soil_grain > 0.0 && blend > 0.0) {
+        float footprint = max(length(dpdx), length(dpdy));
+        float ground = u_soil_grain * blend * (1.0 - rock) * (1.0 - underwater)
+                     * (1.0 - smoothstep(0.5 * kSoilFarFootprintM, kSoilFarFootprintM, footprint))
+                     * (1.0 - smoothstep(0.58, 0.72, dot(albedo, vec3(0.2126, 0.7152, 0.0722))));
+        if (ground > 0.01) albedo *= soil_grain(albedo, v_world_pos, footprint, ground, normal);
     }
 #endif
 
