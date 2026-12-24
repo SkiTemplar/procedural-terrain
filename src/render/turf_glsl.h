@@ -11,7 +11,7 @@ const float kTurfPatchM[kTurfPatches] = float[](130.0, 37.0, 10.5);
 const float kTurfPatchWeight[kTurfPatches] = float[](0.34, 0.38, 0.28);
 const vec3 kTurfLush = vec3(0.74, 0.86, 0.80);   // hierba densa y húmeda
 const vec3 kTurfWorn = vec3(1.24, 1.06, 1.02);   // rala, con tallo seco a la vista
-const float kTurfGrey = 0.16;      // la hoja al sol refleja cielo: verde menos puro
+const float kTurfGrey = 0.27;      // la hoja al sol refleja cielo: verde menos puro
 const int kTussockSizes = 2;
 const float kTussockM[kTussockSizes] = float[](2.3, 0.62);
 const float kTussockTilt = 0.20;
@@ -19,7 +19,7 @@ const float kTussockTone = 0.34;
 
 // Fracción de hierba de un color: verde dominante.
 float turf_amount(vec3 albedo) {
-    return smoothstep(0.02, 0.08, albedo.g - max(albedo.r, albedo.b));
+    return smoothstep(0.0, 0.05, albedo.g - max(albedo.r, albedo.b));
 }
 // Devuelve el albedo y gira `normal`. `footprint` = metros por píxel.
 vec3 turf(vec3 albedo, vec3 pos, float footprint, float amount, inout vec3 normal) {

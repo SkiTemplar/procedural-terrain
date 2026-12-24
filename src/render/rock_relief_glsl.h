@@ -16,6 +16,7 @@ const float kRockPixelRad = 0.0013; // ángulo de un píxel a 1080p
 const int kRockFallOctaves = 2;     // escalas que siguen la línea de caída
 const float kRockFallStretch = 0.13; // ancho entre largo de un canal
 const float kRockFallWanderM = 22.0; // serpenteo del canal
+const float kRockGrainTone = 0.28;   // contraste del grano fino en roca sin estratos
 const float kRockFallTone = 0.34;    // canal oscuro (agua, líquenes), espolón claro
 const float kRockSectorRad = 0.39269908; // 22,5°
 
@@ -90,6 +91,6 @@ float rock_relief(vec3 pos, float dist, float amount, vec3 slope_n, bool chutes,
     }
     grad -= normal * dot(grad, normal);
     normal = normalize(normal - amount * grad);
-    return 1.0 + amount * (0.16 * clamp(height, -0.8, 0.8) + kRockFallTone * clamp(tone, -0.8, 0.8));
+    return 1.0 + amount * ((chutes ? kRockGrainTone : 0.16) * clamp(height, -0.8, 0.8) + kRockFallTone * clamp(tone, -0.8, 0.8));
 }
 )glsl"
